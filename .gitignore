@@ -1,0 +1,8 @@
+bin/
+obj/
+/app/
+/dist/
+data/
+*.user
+.vs/
+docs/

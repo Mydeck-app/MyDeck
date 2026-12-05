@@ -1,0 +1,361 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows.Media.Animation;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using WPath = System.Windows.Shapes.Path;
+
+namespace MyDeck
+{
+    /// web/icons.json 의 선 아이콘(24x24)을 WPF 도형으로
+    static class Icons
+    {
+        static readonly Dictionary<string, Geometry> Map = new(StringComparer.OrdinalIgnoreCase);
+
+        public static void Load()
+        {
+            try
+            {
+                var d = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(Path.Combine(Paths.Web, "icons.json")));
+                foreach (var kv in d)
+                {
+                    try { var g = Geometry.Parse(kv.Value); g.Freeze(); Map[kv.Key] = g; }
+                    catch (Exception e) { Log.Write($"아이콘 {kv.Key} 해석 실패: {e.Message}"); }
+                }
+            }
+            catch (Exception e) { Log.Write("icons.json 읽기 실패: " + e.Message); }
+        }
+
+        public static FrameworkElement Make(string name, Brush stroke, double size, double thickness = 2)
+        {
+            if (string.IsNullOrEmpty(name) || !Map.TryGetValue(name, out var g)) return null;
+            var path = new WPath
+            {
+                Data = g, Stroke = stroke, StrokeThickness = thickness,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+            };
+            var canvas = new Canvas { Width = 24, Height = 24 };
+            canvas.Children.Add(path);
+            return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform };
+        }
+
+        static readonly string[] ImageExts = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" };
+        public static bool IsImageFile(string path) => ImageExts.Contains(Path.GetExtension(path ?? "").ToLowerInvariant());
+
+        /// 이미지 파일을 아이콘 폴더로 복사하고 "/icons/xxx.png" 주소를 돌려줌
+        public static string Import(string file)
+        {
+            if (!IsImageFile(file) || !File.Exists(file)) throw new Exception("png, jpg, gif, webp, bmp 이미지만 가능");
+            if (new FileInfo(file).Length > 100L * 1024 * 1024) throw new Exception("100MB 초과 이미지 불가");
+            var ext = Path.GetExtension(file).ToLowerInvariant().Replace(".jpeg", ".jpg").TrimStart('.');
+            return Save(File.ReadAllBytes(file), ext);
+        }
+
+        public const int MaxSide = 512;              // 버튼에 넣는 그림의 긴 변 (확대 300%까지 깨끗하게)
+        public const int MaxGifIn = 60 * 1024 * 1024;   // 넣을 수 있는 움직이는 GIF 원본
+        public const int MaxGifOut = 15 * 1024 * 1024;  // 줄인 뒤에도 이보다 크면 거절 (장면이 너무 많음)
+
+        /// 이미지 바이트를 아이콘 폴더에 저장. 큰 그림은 긴 변 512px로 줄여 PNG로 (메모리·용량 절약)
+        public static string Save(byte[] bytes, string ext, int maxSide = MaxSide)
+        {
+            ext = ext.ToLowerInvariant() switch { "jpeg" => "jpg", var x => x };
+            if (ext == "gif")
+            {
+                if (bytes.Length > MaxGifIn) throw new Exception("움직이는 GIF: 60MB 이하만 가능");
+                var g = ShrinkGif(bytes);   // 움직임은 그대로, 장면마다 크기만 줄임
+                if (g != null) bytes = g;
+                if (bytes.Length > MaxGifOut) throw new Exception("GIF 길이 초과 (줄여도 15MB 초과)");
+            }
+            else if (ext != "svg" && ext != "ico")
+            {
+                var small = Shrink(bytes, maxSide, out var readable);
+                if (small != null) { bytes = small; ext = maxSide > MaxSide ? "jpg" : "png"; }
+                else if (!readable && bytes.Length > 4 * 1024 * 1024) throw new Exception("이미지 읽기 실패 (png·jpg로 변환 필요)");
+            }
+            var name = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant() + "." + ext;
+            File.WriteAllBytes(Path.Combine(Paths.Icons, name), bytes);
+            return "/icons/" + name;
+        }
+
+        /// 긴 변이 maxSide보다 크거나 용량이 크면 줄인 그림, 아니면(이미 작으면) null. 못 읽으면 null + readable=false
+        /// 배경용(maxSide가 512보다 큼)은 사진이 많아 JPG(품질 92)로 — PNG는 2560px 사진이면 10MB를 넘기도 함
+        static byte[] Shrink(byte[] bytes, int maxSide, out bool readable)
+        {
+            readable = false;
+            try
+            {
+                int w, h;
+                using (var ms = new MemoryStream(bytes))
+                {
+                    var dec = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+                    w = dec.Frames[0].PixelWidth; h = dec.Frames[0].PixelHeight;
+                }
+                readable = true;
+                bool big = maxSide > MaxSide;
+                if (Math.Max(w, h) <= maxSide && bytes.Length <= (big ? 3 : 1) * 1024 * 1024) return null;
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                bi.StreamSource = new MemoryStream(bytes);
+                if (w >= h) bi.DecodePixelWidth = Math.Min(w, maxSide); else bi.DecodePixelHeight = Math.Min(h, maxSide);
+                bi.EndInit();
+                bi.Freeze();
+                BitmapEncoder enc = big ? new JpegBitmapEncoder { QualityLevel = 92 } : new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(bi));
+                using var outMs = new MemoryStream();
+                enc.Save(outMs);
+                return outMs.ToArray();
+            }
+            catch { return null; }
+        }
+
+        public static FrameworkElement FromImage(string url, double size, bool cover = false)
+        {
+            var f = Paths.IconFile(url);
+            if (f == null || f.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) return null;
+            try
+            {
+                // 꽉 채우기(cover)는 Image의 UniformToFill이 가운데가 아니라 왼쪽 위를 보여 줘서(크기를 정해 두면 넘친 부분이 오른쪽·아래로 잘림),
+                // 가운데를 기준으로 채우는 ImageBrush로 그림
+                var img = new Image { Width = size, Height = size, Stretch = Stretch.Uniform };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                ImageBrush brush = null;
+                FrameworkElement shown = img;
+                if (cover)
+                {
+                    brush = new ImageBrush { Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Center, AlignmentY = AlignmentY.Center };
+                    var box = new Border { Width = size, Height = size, Background = brush };
+                    RenderOptions.SetBitmapScalingMode(box, BitmapScalingMode.HighQuality);
+                    shown = box;
+                }
+                var anim = f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ? Gif(f) : null;
+                if (anim != null)
+                {
+                    // 움직이는 GIF: 프레임을 미리 합쳐 두고 Source를 돌려 가며 보여 줌 (창이 숨으면 멈춤)
+                    if (brush != null) brush.ImageSource = anim.Value.frames[0]; else img.Source = anim.Value.frames[0];
+                    var a = new ObjectAnimationUsingKeyFrames { Duration = anim.Value.total, RepeatBehavior = RepeatBehavior.Forever };
+                    // 그리는 속도를 GIF 장면 속도로 제한 (안 하면 모니터 주사율(예: 160Hz)로 창 전체를 계속 다시 그려 CPU 한 코어를 씀)
+                    var minDelay = anim.Value.delays.Where(d => d.TotalMilliseconds >= 10).DefaultIfEmpty(TimeSpan.FromMilliseconds(100)).Min();
+                    Timeline.SetDesiredFrameRate(a, (int)Math.Clamp(Math.Ceiling(1000 / minDelay.TotalMilliseconds), 5, 30));
+                    var t = TimeSpan.Zero;
+                    for (int i = 0; i < anim.Value.frames.Count; i++)
+                    {
+                        a.KeyFrames.Add(new DiscreteObjectKeyFrame(anim.Value.frames[i], KeyTime.FromTimeSpan(t)));
+                        t += anim.Value.delays[i];
+                    }
+                    var clock = a.CreateClock();
+                    if (brush != null) brush.ApplyAnimationClock(ImageBrush.ImageSourceProperty, clock);
+                    else img.ApplyAnimationClock(Image.SourceProperty, clock);
+                    shown.Tag = clock;
+                    lock (Animated) Animated.Add(new WeakReference<FrameworkElement>(shown));
+                    return shown;
+                }
+                // 한 번 읽은 그림은 기억해 둠 (장을 넘길 때마다 파일에서 다시 읽으면 넘기기가 끊김)
+                var at = File.GetLastWriteTimeUtc(f);
+                BitmapSource bi;
+                lock (ImgCache)
+                {
+                    if (!ImgCache.TryGetValue(f, out var hit) || hit.at != at)
+                    {
+                        var b = new BitmapImage();
+                        b.BeginInit();
+                        b.CacheOption = BitmapCacheOption.OnLoad;
+                        b.UriSource = new Uri(f);
+                        b.DecodePixelWidth = 256;
+                        b.EndInit();
+                        b.Freeze();
+                        if (ImgCache.Count > 200) ImgCache.Clear();
+                        ImgCache[f] = hit = (at, b);
+                    }
+                    bi = hit.img;
+                }
+                if (brush != null) brush.ImageSource = bi; else img.Source = bi;
+                return shown;
+            }
+            catch { return null; }
+        }
+
+        static readonly Dictionary<string, (DateTime at, BitmapSource img)> ImgCache = new(StringComparer.OrdinalIgnoreCase);
+        static readonly List<WeakReference<FrameworkElement>> Animated = new();
+        static readonly Dictionary<string, (List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)> GifCache = new();
+
+        /// 이 창 안의 움직이는 이미지를 멈추거나 다시 움직임
+        public static void SetAnimating(Window w, bool on)
+        {
+            lock (Animated)
+            {
+                Animated.RemoveAll(r => !r.TryGetTarget(out _));
+                foreach (var r in Animated)
+                    if (r.TryGetTarget(out var img) && img.Tag is AnimationClock c && Window.GetWindow(img) == w)
+                    {
+                        if (on) c.Controller?.Resume(); else c.Controller?.Pause();
+                    }
+            }
+        }
+
+        /// GIF 프레임을 전체 크기로 합침 (프레임마다 위치·지우기 방식 반영). 한 장이면 null
+        static (List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)? Gif(string file)
+        {
+            lock (GifCache) if (GifCache.TryGetValue(file, out var cached)) return cached;
+            var dec = new GifBitmapDecoder(new Uri(file), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            if (dec.Frames.Count < 2) return null;
+            var (frames, delays) = Compose(dec, 256, 300);
+            var total = TimeSpan.FromTicks(delays.Sum(d => d.Ticks));
+            var res = (frames, delays, total);
+            lock (GifCache) { if (GifCache.Count > 40) GifCache.Clear(); GifCache[file] = res; }
+            return res;
+        }
+
+        /// 큰 GIF를 움직임 그대로 긴 변 512px로 줄여 다시 만듦. 이미 작거나 줄일 수 없으면 null
+        static byte[] ShrinkGif(byte[] bytes)
+        {
+            byte[] result = null;
+            // WPF 그리기는 STA 스레드에서만 돼서 (서버 요청은 다른 스레드) 따로 STA 스레드에서 처리
+            var th = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var dec = new GifBitmapDecoder(new MemoryStream(bytes), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    if (dec.Frames.Count < 2) return;
+                    int W = dec.Metadata?.GetQuery("/logscrdesc/Width") is ushort lw ? lw : dec.Frames[0].PixelWidth;
+                    int H = dec.Metadata?.GetQuery("/logscrdesc/Height") is ushort lh ? lh : dec.Frames[0].PixelHeight;
+                    if (Math.Max(W, H) <= MaxSide && bytes.Length <= 3 * 1024 * 1024) return;   // 이미 충분히 작음
+                    var (frames, delays) = Compose(dec, MaxSide, 600);
+                    var outBytes = WriteGif(frames, delays);
+                    if (outBytes.Length < bytes.Length || Math.Max(W, H) > MaxSide) result = outBytes;
+                }
+                catch { }
+            });
+            th.SetApartmentState(System.Threading.ApartmentState.STA);
+            th.IsBackground = true;
+            th.Start();
+            th.Join(TimeSpan.FromSeconds(60));
+            return result;
+        }
+
+        /// 합친 장면들로 움직이는 GIF 만들기 (무한 반복, 장면마다 시간·투명 유지)
+        static byte[] WriteGif(List<BitmapSource> frames, List<TimeSpan> delays)
+        {
+            using var o = new MemoryStream();
+            int w = frames[0].PixelWidth, h = frames[0].PixelHeight;
+            o.Write(System.Text.Encoding.ASCII.GetBytes("GIF89a"));
+            o.WriteByte((byte)(w & 255)); o.WriteByte((byte)(w >> 8)); o.WriteByte((byte)(h & 255)); o.WriteByte((byte)(h >> 8));
+            o.WriteByte(0x70); o.WriteByte(0); o.WriteByte(0);   // 전체 색표 없음 (장면마다 따로)
+            o.Write(new byte[] { 0x21, 0xFF, 0x0B }); o.Write(System.Text.Encoding.ASCII.GetBytes("NETSCAPE2.0")); o.Write(new byte[] { 3, 1, 0, 0, 0 });
+            for (int i = 0; i < frames.Count; i++)
+            {
+                var src = new FormatConvertedBitmap(frames[i], PixelFormats.Bgra32, null, 0);
+                // 투명한 곳이 있으면 색표 맨 앞에 '투명'을 넣어 둠 (안 그러면 투명한 곳이 검게 나옴)
+                var px = new byte[src.PixelWidth * src.PixelHeight * 4];
+                src.CopyPixels(px, src.PixelWidth * 4, 0);
+                bool hasAlpha = false;
+                for (int q = 3; q < px.Length; q += 4) if (px[q] < 128) { hasAlpha = true; break; }
+                BitmapPalette pal;
+                BitmapSource idx;
+                if (hasAlpha)
+                {
+                    // 색표 0번 = 투명, 나머지 255색은 그림에서 뽑음. 투명한 점은 직접 0번으로
+                    var opaque = new BitmapPalette(src, 255);
+                    var conv = new FormatConvertedBitmap(src, PixelFormats.Indexed8, opaque, 0);
+                    int w2 = src.PixelWidth, h2 = src.PixelHeight;
+                    var ind = new byte[w2 * h2];
+                    conv.CopyPixels(ind, w2, 0);
+                    for (int q = 0; q < ind.Length; q++) ind[q] = px[q * 4 + 3] < 128 ? (byte)0 : (byte)Math.Min(255, ind[q] + 1);
+                    var cols = new List<Color> { Colors.Transparent };
+                    cols.AddRange(opaque.Colors.Take(255));
+                    pal = new BitmapPalette(cols);
+                    idx = BitmapSource.Create(w2, h2, 96, 96, PixelFormats.Indexed8, pal, ind, w2);
+                }
+                else
+                {
+                    pal = new BitmapPalette(src, 256);
+                    idx = new FormatConvertedBitmap(src, PixelFormats.Indexed8, pal, 0);
+                }
+                var enc = new GifBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(idx));
+                using var one = new MemoryStream();
+                enc.Save(one);
+                var b = one.ToArray();
+                // 한 장짜리 GIF에서 색표와 그림 데이터만 떼어 옴
+                int packed = b[10], p = 13;
+                byte[] table = null;
+                if ((packed & 0x80) != 0) { int n = 3 * (1 << ((packed & 7) + 1)); table = b[p..(p + n)]; p += n; }
+                int tableBits = packed & 7;
+                byte[] desc = null, data = null;
+                while (p < b.Length && b[p] != 0x3B)
+                {
+                    if (b[p] == 0x21) { p += 2; while (b[p] != 0) p += b[p] + 1; p++; continue; }
+                    if (b[p] != 0x2C) break;
+                    desc = b[p..(p + 10)]; int ip = b[p + 9]; p += 10;
+                    if ((ip & 0x80) != 0) { int n = 3 * (1 << ((ip & 7) + 1)); table = b[p..(p + n)]; tableBits = ip & 7; p += n; }
+                    int st = p; p++;
+                    while (b[p] != 0) p += b[p] + 1;
+                    p++;
+                    data = b[st..p];
+                    break;
+                }
+                if (desc == null || data == null || table == null) throw new Exception("gif");
+                int trans = -1;
+                for (int c = 0; c < pal.Colors.Count; c++) if (pal.Colors[c].A < 128) { trans = c; break; }
+                int cs = (int)Math.Max(2, Math.Round(delays[i].TotalMilliseconds / 10));
+                // 장면 정보: 다음 장면 전에 이 자리를 비움(투명한 곳에 이전 장면이 남지 않게), 시간, 투명 색
+                o.Write(new byte[] { 0x21, 0xF9, 4, (byte)((2 << 2) | (trans >= 0 ? 1 : 0)), (byte)(cs & 255), (byte)(cs >> 8), (byte)(trans >= 0 ? trans : 0), 0 });
+                o.WriteByte(0x2C); o.Write(new byte[] { 0, 0, 0, 0 }); o.Write(desc, 5, 4);
+                o.WriteByte((byte)(0x80 | ((desc[9] & 0x40)) | tableBits));
+                o.Write(table);
+                o.Write(data);
+            }
+            o.WriteByte(0x3B);
+            return o.ToArray();
+        }
+
+        /// GIF 장면을 하나씩 합쳐서(위치·지우기 방식 반영) 긴 변 maxSide로 줄인 그림 목록으로
+        static (List<BitmapSource> frames, List<TimeSpan> delays) Compose(GifBitmapDecoder dec, int maxSide, int maxFrames)
+        {
+            int W = dec.Metadata?.GetQuery("/logscrdesc/Width") is ushort lw ? lw : dec.Frames[0].PixelWidth;
+            int H = dec.Metadata?.GetQuery("/logscrdesc/Height") is ushort lh ? lh : dec.Frames[0].PixelHeight;
+            double scale = Math.Min(1, (double)maxSide / Math.Max(W, H));
+            int ow = Math.Max(1, (int)Math.Round(W * scale)), oh = Math.Max(1, (int)Math.Round(H * scale));
+            var frames = new List<BitmapSource>(); var delays = new List<TimeSpan>();
+            BitmapSource canvas = null;   // 다음 프레임을 그릴 바탕 (원래 크기)
+
+            static RenderTargetBitmap Draw(int w, int h, Action<DrawingContext> f)
+            {
+                var dv = new DrawingVisual();
+                using (var dc = dv.RenderOpen()) f(dc);
+                var r = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                r.Render(dv); r.Freeze();
+                return r;
+            }
+
+            foreach (var fr in dec.Frames.Take(maxFrames))
+            {
+                var md = fr.Metadata as BitmapMetadata;
+                int x = md?.GetQuery("/imgdesc/Left") is ushort l ? l : 0, y = md?.GetQuery("/imgdesc/Top") is ushort tp ? tp : 0;
+                int disposal = md?.GetQuery("/grctlext/Disposal") is byte dsp ? dsp : 0;
+                int delay = md?.GetQuery("/grctlext/Delay") is ushort dl ? dl : 10;
+                var rect = new Rect(x, y, fr.PixelWidth, fr.PixelHeight);
+                var full = new Rect(0, 0, W, H);
+                var bgNow = canvas;
+                var composed = Draw(W, H, dc => { if (bgNow != null) dc.DrawImage(bgNow, full); dc.DrawImage(fr, rect); });
+                frames.Add(Draw(ow, oh, dc => dc.DrawImage(composed, new Rect(0, 0, ow, oh))));
+                delays.Add(TimeSpan.FromMilliseconds(Math.Max(20, (delay < 2 ? 10 : delay) * 10)));
+                // 다음 프레임의 바탕: 2(이 프레임 자리를 비움) / 3(그리기 전으로 되돌림) / 그 외(그대로 남김)
+                if (disposal == 2)
+                    canvas = Draw(W, H, dc =>
+                    {
+                        dc.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(full), new RectangleGeometry(rect)));
+                        dc.DrawImage(composed, full);
+                    });
+                else if (disposal != 3) canvas = composed;
+            }
+            return (frames, delays);
+        }
+    }
+}

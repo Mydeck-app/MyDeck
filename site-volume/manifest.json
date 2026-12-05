@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "My Deck 사이트 볼륨",
+  "version": "1.0.0",
+  "description": "치지직·숲·유튜브 탭의 영상 볼륨을 My Deck에서 조절해요. 이 PC의 My Deck(127.0.0.1:8787)하고만 연결해요.",
+  "permissions": ["alarms"],
+  "host_permissions": [
+    "*://chzzk.naver.com/*",
+    "*://*.sooplive.co.kr/*",
+    "*://*.sooplive.com/*",
+    "*://www.youtube.com/*",
+    "*://m.youtube.com/*",
+    "*://music.youtube.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["*://chzzk.naver.com/*", "*://*.sooplive.co.kr/*", "*://*.sooplive.com/*",
+                  "*://www.youtube.com/*", "*://m.youtube.com/*", "*://music.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["*://www.youtube.com/*", "*://m.youtube.com/*", "*://music.youtube.com/*"],
+      "js": ["youtube-main.js"],
+      "run_at": "document_idle",
+      "all_frames": false,
+      "world": "MAIN"
+    }
+  ]
+}

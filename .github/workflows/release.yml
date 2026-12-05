@@ -1,0 +1,39 @@
+# 버전(src/MyDeck/MyDeck.csproj 의 <Version>)이 올라간 채로 main 에 올라오면
+# 포터블 zip 을 빌드해서 릴리스 v{버전} 으로 게시 → 프로그램들이 자동 업데이트로 받음
+name: release
+on:
+  push:
+    branches: [main]
+    paths: ['src/MyDeck/MyDeck.csproj']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: version
+        id: v
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content src/MyDeck/MyDeck.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          "ver=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" *> $null
+          "exists=$([int]($LASTEXITCODE -eq 0))" >> $env:GITHUB_OUTPUT
+          exit 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: build
+        if: steps.v.outputs.exists == '0'
+        shell: pwsh
+        run: ./build-portable.ps1
+      - name: publish
+        if: steps.v.outputs.exists == '0'
+        shell: pwsh
+        run: gh release create "v${{ steps.v.outputs.ver }}" dist/MyDeck-portable.zip --title "v${{ steps.v.outputs.ver }}" --notes "v${{ steps.v.outputs.ver }}"
+        env:
+          GH_TOKEN: ${{ github.token }}

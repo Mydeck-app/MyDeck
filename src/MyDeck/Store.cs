@@ -1,0 +1,344 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace MyDeck
+{
+    static class Paths
+    {
+        public static readonly string AppDir = AppContext.BaseDirectory;
+        public static readonly string Web = Path.Combine(AppDir, "web");
+        // 설정은 프로그램 옆 data 폴더에 둠. (AppData는 실행한 방식에 따라 다른 곳으로 바뀌어 보일 수 있어서 쓰지 않음)
+        // 폴더째 다른 PC로 복사하면 설정도 같이 감.
+        public static readonly string Data = Path.Combine(AppContext.BaseDirectory, "data");
+        public static readonly string Icons = Path.Combine(Data, "icons");
+        public static readonly string Config = Path.Combine(Data, "config.json");
+        public static readonly string Tokens = Path.Combine(Data, "tokens.json");
+        public static readonly string Window = Path.Combine(Data, "window.json");
+        public static readonly string Log = Path.Combine(Data, "deck.log");
+        public static readonly string WebView = Path.Combine(Data, "webview2");
+
+        static Paths()
+        {
+            bool fresh = !File.Exists(Path.Combine(Data, "config.json"));
+            Directory.CreateDirectory(Icons);
+            if (fresh) MigrateOld();
+        }
+
+        /// 예전 위치(AppData\Roaming\MyDeck, 패키지 앱이 바꿔 놓은 LocalCache 사본)에서 가장 최근 설정을 가져옴
+        static void MigrateOld()
+        {
+            try
+            {
+                var cands = new List<string> { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyDeck") };
+                var pk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+                if (Directory.Exists(pk))
+                    foreach (var d in Directory.GetDirectories(pk))
+                    {
+                        var c = Path.Combine(d, "LocalCache", "Roaming", "MyDeck");
+                        if (Directory.Exists(c)) cands.Add(c);
+                    }
+                var found = cands.Where(c => File.Exists(Path.Combine(c, "config.json")))
+                                 .OrderByDescending(c => File.GetLastWriteTime(Path.Combine(c, "config.json"))).ToList();
+                if (found.Count == 0) return;
+                var best = found[0];
+                foreach (var f in new[] { "config.json", "tokens.json", "window.json", "editor.json" })
+                {
+                    var src = Path.Combine(best, f);
+                    if (File.Exists(src)) File.Copy(src, Path.Combine(Data, f), true);
+                }
+                foreach (var c in found)   // 올렸던 이미지는 모든 사본에서 모음
+                {
+                    var ic = Path.Combine(c, "icons");
+                    if (!Directory.Exists(ic)) continue;
+                    foreach (var f in Directory.GetFiles(ic))
+                    {
+                        var dst = Path.Combine(Icons, Path.GetFileName(f));
+                        if (!File.Exists(dst)) File.Copy(f, dst);
+                    }
+                }
+                File.AppendAllText(Path.Combine(Data, "deck.log"), $"{DateTime.Now:MM-dd HH:mm:ss} 예전 설정을 가져옴: {best}\n", Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        /// "/icons/abc.png" -> 실제 파일 경로 (없으면 null)
+        public static string IconFile(string url)
+        {
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("/icons/")) return null;
+            var name = url.Substring(7);
+            if (name.Contains('/') || name.Contains('\\') || name.Contains("..")) return null;
+            var p = Path.Combine(Icons, name);
+            return File.Exists(p) ? p : null;
+        }
+    }
+
+    static class Log
+    {
+        static readonly object L = new object();
+        public static void Write(string msg)
+        {
+            try
+            {
+                lock (L)
+                {
+                    var fi = new FileInfo(Paths.Log);
+                    if (fi.Exists && fi.Length > 512 * 1024) File.Move(Paths.Log, Paths.Log + ".old", true);
+                    File.AppendAllText(Paths.Log, $"{DateTime.Now:MM-dd HH:mm:ss} {msg}\n", Encoding.UTF8);
+                }
+            }
+            catch { }
+        }
+    }
+
+    static class J
+    {
+        public static readonly JsonSerializerOptions Pretty = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+        public static readonly JsonSerializerOptions Compact = new JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+
+        public static string Str(this JsonNode n, string key, string def = "")
+        {
+            try
+            {
+                var v = n?[key];
+                if (v == null) return def;
+                if (v is JsonValue jv && jv.TryGetValue(out string s)) return s;
+                return v.ToJsonString();
+            }
+            catch { return def; }
+        }
+
+        public static int Int(this JsonNode n, string key, int def = 0)
+        {
+            try
+            {
+                var v = n?[key];
+                if (v is JsonValue jv)
+                {
+                    if (jv.TryGetValue(out int i)) return i;
+                    if (jv.TryGetValue(out double d)) return (int)d;
+                    if (jv.TryGetValue(out string s) && int.TryParse(s, out var p)) return p;
+                }
+            }
+            catch { }
+            return def;
+        }
+
+        public static double Num(this JsonNode n, string key, double def = 0)
+        {
+            try
+            {
+                if (n?[key] is JsonValue jv)
+                {
+                    if (jv.TryGetValue(out double d)) return d;
+                    if (jv.TryGetValue(out int i)) return i;
+                    if (jv.TryGetValue(out string s) && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var p)) return p;
+                }
+            }
+            catch { }
+            return def;
+        }
+
+        public static bool Bool(this JsonNode n, string key, bool def = false)
+        {
+            try
+            {
+                var v = n?[key];
+                if (v is JsonValue jv && jv.TryGetValue(out bool b)) return b;
+            }
+            catch { }
+            return def;
+        }
+
+        public static IEnumerable<JsonObject> Objs(this JsonNode n, string key)
+        {
+            if (n?[key] is JsonArray a)
+                foreach (var x in a) if (x is JsonObject o) yield return o;
+        }
+    }
+
+
+    /// 설정(config.json)을 들고 있고, 바뀌면 알려줌. PC 창 / 웹 서버가 같이 씀.
+    class Store
+    {
+        public static Store I;
+        readonly object _lock = new object();
+        JsonObject _cfg;
+        Dictionary<string, JsonObject> _tokens;
+
+        public event Action<int> Changed;      // 새 버전
+        public event Action TokensCleared;
+
+        public Store()
+        {
+            I = this;
+            if (File.Exists(Paths.Config))
+            {
+                try { _cfg = JsonNode.Parse(File.ReadAllText(Paths.Config, Encoding.UTF8)) as JsonObject; }
+                catch (Exception e) { Log.Write("config 읽기 실패, 백업 후 새로 만듦: " + e.Message); File.Copy(Paths.Config, Paths.Config + ".broken", true); }
+                if (_cfg?["pages"] is JsonArray) Backup("before-schema2");   // 예전 구조 → 새 구조로 옮기기 전 원본 보관
+            }
+            if (_cfg == null)
+            {
+                _cfg = Defaults.Config();
+                Model.Normalize(_cfg);
+                Write(Paths.Config, _cfg);
+                Log.Write("기본 설정 생성");
+            }
+            else if (Model.Normalize(_cfg)) Write(Paths.Config, _cfg);
+            try { _tokens = JsonSerializer.Deserialize<Dictionary<string, JsonObject>>(File.ReadAllText(Paths.Tokens)); } catch { }
+            _tokens ??= new Dictionary<string, JsonObject>();
+        }
+
+        /// data\backups 에 지금 설정 사본 (최근 30개만 남김)
+        static void Backup(string tag)
+        {
+            try
+            {
+                var dir = Path.Combine(Paths.Data, "backups");
+                Directory.CreateDirectory(dir);
+                if (File.Exists(Paths.Config)) File.Copy(Paths.Config, Path.Combine(dir, $"config-{DateTime.Now:yyyyMMdd-HHmmss}-{tag}.json"), true);
+                foreach (var old in new DirectoryInfo(dir).GetFiles("config-*.json").OrderByDescending(f => f.LastWriteTime).Skip(30)) old.Delete();
+            }
+            catch { }
+        }
+
+        DateTime _lastBackup = DateTime.MinValue;
+
+        static void Write(string path, JsonNode node)
+        {
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, node.ToJsonString(J.Pretty), new UTF8Encoding(false));
+            File.Move(tmp, path, true);
+        }
+
+        /// 복사본을 돌려줌 (마음대로 읽어도 됨)
+        public JsonObject Get() { lock (_lock) return (JsonObject)_cfg.DeepClone(); }
+        public int Version { get { lock (_lock) return _cfg.Int("version"); } }
+        public JsonObject Settings { get { lock (_lock) return (JsonObject)_cfg["settings"].DeepClone(); } }
+        public string Pin { get { lock (_lock) return _cfg["settings"].Str("pin"); } }
+
+        public JsonObject FindKey(string keyId)
+        {
+            lock (_lock) return (JsonObject)Model.FindKey(_cfg, keyId)?.DeepClone();
+        }
+
+        public static string Validate(JsonObject c)
+        {
+            if (c == null) return "설정 없음";
+            if (c["settings"] is not JsonObject) return "settings 없음";
+            if (c["devices"] is not JsonArray devs || devs.Count == 0) return "기기 없음";
+            if (c["profiles"] is not JsonArray profs || profs.Count == 0) return "프로필 없음";
+            var ids = new HashSet<string>();
+            foreach (var p in profs)
+            {
+                if (p is not JsonObject po || string.IsNullOrEmpty(po.Str("id"))) return "프로필 형식 오류";
+                if (!ids.Add(po.Str("id"))) return "프로필 id 중복";
+                if (po["pages"] is not JsonArray pages || pages.Count == 0 || pages.Count > Model.MaxPages) return "페이지 수: 1~10개";
+                foreach (var pg in pages)
+                    if (pg is not JsonObject pgo || pgo["keys"] is not JsonObject) return "페이지 형식 오류";
+            }
+            return null;
+        }
+
+        /// 저장. 다른 곳에서 먼저 바뀌었으면 (false, 현재버전)
+        public (bool ok, int version, string error) Save(JsonObject next, int baseVersion, string newPin = null)
+        {
+            var err = Validate(next);
+            if (err != null) return (false, Version, err);
+            int ver; bool pinChanged = false;
+            lock (_lock)
+            {
+                var cur = _cfg.Int("version");
+                if (baseVersion != cur) return (false, cur, "conflict");
+                var settings = (JsonObject)next["settings"];
+                var oldPin = _cfg["settings"].Str("pin");
+                settings["pin"] = string.IsNullOrEmpty(newPin) ? oldPin : newPin;
+                pinChanged = settings.Str("pin") != oldPin;
+                next["version"] = cur + 1;
+                Model.Normalize(next);
+                if (DateTime.Now - _lastBackup > TimeSpan.FromMinutes(10)) { Backup("auto"); _lastBackup = DateTime.Now; }   // 자동 백업
+                // 되돌리기(Ctrl+Z) 기록: 바뀌기 전 설정을 쌓아 둠. 새로 바꾸면 다시하기 기록은 버림
+                _undo.Add(_cfg);
+                if (_undo.Count > MaxUndo) _undo.RemoveAt(0);
+                _redo.Clear();
+                _cfg = next;
+                Write(Paths.Config, _cfg);
+                ver = cur + 1;
+            }
+            if (pinChanged) ClearTokens();
+            Changed?.Invoke(ver);
+            return (true, ver, null);
+        }
+
+        const int MaxUndo = 50;
+        readonly List<JsonObject> _undo = new(), _redo = new();
+
+        /// 한 단계 되돌리기(back=true) / 다시하기. PIN은 지금 것을 그대로 둠. 기록이 없으면 false
+        public (bool ok, int version) Step(bool back)
+        {
+            int ver;
+            lock (_lock)
+            {
+                var from = back ? _undo : _redo;
+                var to = back ? _redo : _undo;
+                if (from.Count == 0) return (false, _cfg.Int("version"));
+                var prev = from[^1];
+                from.RemoveAt(from.Count - 1);
+                to.Add(_cfg);
+                var next = (JsonObject)prev.DeepClone();
+                ver = _cfg.Int("version") + 1;
+                next["version"] = ver;
+                ((JsonObject)next["settings"])["pin"] = _cfg["settings"].Str("pin");
+                _cfg = next;
+                Write(Paths.Config, _cfg);
+            }
+            Changed?.Invoke(ver);
+            return (true, ver);
+        }
+        public (int undo, int redo) History { get { lock (_lock) return (_undo.Count, _redo.Count); } }
+
+        /// PC 창에서 바꾸는 작은 수정용
+        public void Mutate(Action<JsonObject> f)
+        {
+            var c = Get();
+            f(c);
+            Save(c, c.Int("version"));
+        }
+
+        public bool TokenValid(string t) { if (string.IsNullOrEmpty(t)) return false; lock (_lock) return _tokens.ContainsKey(t); }
+
+        public string AddToken(string ip, string ua)
+        {
+            var t = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            lock (_lock)
+            {
+                _tokens[t] = new JsonObject { ["created"] = DateTimeOffset.Now.ToUnixTimeSeconds(), ["ip"] = ip, ["ua"] = ua?.Length > 120 ? ua.Substring(0, 120) : ua };
+                File.WriteAllText(Paths.Tokens, JsonSerializer.Serialize(_tokens, J.Pretty));
+            }
+            return t;
+        }
+
+        public void ClearTokens()
+        {
+            lock (_lock)
+            {
+                _tokens.Clear();
+                File.WriteAllText(Paths.Tokens, "{}");
+            }
+            TokensCleared?.Invoke();
+        }
+    }
+}

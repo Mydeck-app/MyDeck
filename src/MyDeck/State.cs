@@ -1,0 +1,274 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+using System.Threading;
+
+namespace MyDeck
+{
+    /// 키 상태를 주기적으로 계산해서 알림 (400ms)
+    ///  on:   키id → 켜짐(두 번째 상태)
+    ///  off:  키id → 대상이 연결 안 됨 (흐리게, 누를 수 없음)
+    ///  run:  키id → 프로그램 실행 중 (초록 점)
+    ///  active: 기기id → 지금 쓰는 프로필 id (스마트 프로필·프로필 전환 반영)
+    static class State
+    {
+        public static event Action<JsonObject> Changed;
+        public static JsonObject Current { get; private set; } = new JsonObject();
+
+        static readonly ConcurrentDictionary<string, bool> Toggles = new();
+        static readonly AutoResetEvent Wake = new(false);
+        static string _last = "";
+        static HashSet<string> _procs = new(StringComparer.OrdinalIgnoreCase);
+        static DateTime _procsAt = DateTime.MinValue, _displayAt = DateTime.MinValue, _devAt = DateTime.MinValue;
+        static List<Audio.Device> _outs = new(), _ins = new();
+
+        public static int MonValue(string monitor, string what)
+        {
+            var mon = Current["mon"] as JsonObject;
+            if (mon == null || mon.Count == 0) return -1;
+            var node = (!string.IsNullOrEmpty(monitor) && monitor != "all" ? mon[monitor] : null) ?? mon.First().Value;
+            return node.Int(what == "contrast" ? "c" : "b", -1);
+        }
+
+        public static void Start() => new Thread(Loop) { IsBackground = true, Name = "state" }.Start();
+        public static void Poke() => Wake.Set();
+        public static void Flip(string id) => Toggles.AddOrUpdate(id, true, (_, v) => !v);
+
+        static void Loop()
+        {
+            while (true)
+            {
+                try { Compute(); } catch (Exception e) { Log.Write("state: " + e.Message); }
+                Wake.WaitOne(400);
+            }
+        }
+
+        public static bool IsOn(JsonNode key) => Current["on"]?[key.Str("id")]?.GetValue<bool>() ?? false;
+        public static bool IsOff(JsonNode key) => Current["off"]?[key.Str("id")]?.GetValue<bool>() ?? false;
+
+        // ---------- 앞에 있는 프로그램 (스마트 프로필) ----------
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        static string _fgName = ""; static uint _fgPid;
+
+        static string ForegroundApp()
+        {
+            try
+            {
+                GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
+                if (pid == _fgPid) return _fgName;
+                _fgPid = pid;
+                using var p = Process.GetProcessById((int)pid);
+                _fgName = p.ProcessName;
+                // 내 스트림덱 창(버튼판·편집)이 앞에 오면 바로 전 앱 기준 유지
+                if (p.Id == Environment.ProcessId) return _lastOther;
+                _lastOther = _fgName;
+            }
+            catch { }
+            return _fgName;
+        }
+        static string _lastOther = "";
+
+        static string Proc(string s)
+        {
+            s = (s ?? "").Trim().Trim('"');
+            if (s.Contains('\\') || s.Contains('/')) s = Path.GetFileName(s);
+            if (s.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) s = s[..^4];
+            return s;
+        }
+
+        static bool Has(List<Audio.Device> list, string name) =>
+            !string.IsNullOrWhiteSpace(name) && list.Any(d => d.Id == name || d.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0);
+
+        static void Compute()
+        {
+            int vol = -1, micVol = -1; bool outMuted = false, micMuted = false; string output = "", input = "";
+            try { (vol, outMuted) = Audio.GetVolMute(false); } catch { }
+            try { (micVol, micMuted) = Audio.GetVolMute(true); } catch { }
+            if (Audio.MicHwMuted) micMuted = true;
+            try { output = Audio.Default(false)?.Name ?? ""; } catch { }
+            try { input = Audio.Default(true)?.Name ?? ""; } catch { }
+           
+            if (DateTime.Now - _devAt > TimeSpan.FromSeconds(2))
+            {
+                _devAt = DateTime.Now;
+                try { _outs = Audio.List(false); _ins = Audio.List(true); } catch { }
+            }
+
+           
+            var cfg = Store.I.Get();
+            var dyn = Dyn.Compute(cfg);
+            var keys = Model.AllKeys(cfg).Select(x => x.key)
+                .Concat(dyn.Select(kv => kv.Value?["items"]).OfType<JsonArray>().SelectMany(a => a.OfType<JsonObject>())).ToList();
+
+            bool needProcs = false, needDisplay = false;
+            foreach (var k in keys)
+            {
+                var a = k["action"]; var at = a.Str("type"); var tg = a.Str("target"); var lb = k.Str("label");
+                if (k["state"].Str("source") == "appRunning" || at == "program" || at == "close" || at == "rgb") needProcs = true;
+                if (at == "display" || tg == "brightness" || tg == "contrast" || lb.Contains("{brightness}") || lb.Contains("{contrast}")) needDisplay = true;
+            }
+           
+            if (needDisplay && DateTime.Now - _displayAt > TimeSpan.FromSeconds(5)) { _displayAt = DateTime.Now; try { Display.ReadAll(); } catch { } }
+            if (needProcs && DateTime.Now - _procsAt > TimeSpan.FromSeconds(2))
+            {
+                _procsAt = DateTime.Now;
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in Process.GetProcesses()) { try { set.Add(p.ProcessName); } catch { } p.Dispose(); }
+                _procs = set;
+            }
+           
+            var mons = needDisplay ? Display.List() : new List<Display.Mon>();
+            var mvs = Mv.Current();
+
+            var on = new JsonObject(); var off = new JsonObject(); var run = new JsonObject();
+            foreach (var k in keys)
+            {
+                var id = k.Str("id");
+                var a = k["action"];
+                // 연결 안 된 대상 → 흐리게
+               
+                if (Unavailable(a, mons, mvs)) off[id] = true;
+                // 프로그램 실행 중 표시
+                if (a.Str("type") == "program" && a.Bool("showRunning", true))
+                {
+                    var pn = Proc(a.Str("process") != "" ? a.Str("process") : a.Str("path"));
+                    if (pn != "" && _procs.Contains(pn)) run[id] = true;
+                }
+                var st = k["state"];
+                var src = st.Str("source", "none");
+                bool v;
+                switch (src)
+                {
+                    case "toggle": v = Toggles.TryGetValue(id, out var t) && t; break;
+                    case "micMuted": v = micMuted; break;
+                    case "outputMuted": v = outMuted; break;
+                    case "outputDevice": v = st.Str("device") != "" && output.IndexOf(st.Str("device"), StringComparison.OrdinalIgnoreCase) >= 0; break;
+                    case "inputDevice": v = st.Str("device") != "" && input.IndexOf(st.Str("device"), StringComparison.OrdinalIgnoreCase) >= 0; break;
+                    case "appRunning": v = Proc(st.Str("process")) is var pn2 && pn2 != "" && _procs.Contains(pn2); break;
+                    case "siteMuted": v = Site.Muted(st.Str("site")); break;
+                    default:
+                        if (!src.StartsWith("mv")) continue;   // 멀티뷰 상태만 (아니면 멀티뷰 상태를 괜히 복사함)
+                        var mv = Mv.On(src, k);
+                        if (mv == null) continue;
+                        v = mv.Value; break;
+                }
+                on[id] = v;
+            }
+
+           
+            // 기기마다 지금 쓰는 프로필: 스마트 프로필(앞에 있는 프로그램) > 직접 전환 > 기본
+            var fg = ForegroundApp();
+            var active = new JsonObject();
+            foreach (var d in Model.Devices(cfg))
+            {
+                var devId = d.Str("id");
+                var smart = fg == "" ? null : Model.Profiles(cfg, devId).FirstOrDefault(p =>
+                    (p["apps"] as JsonArray)?.Any(x => x is JsonValue xv && xv.TryGetValue(out string sx) && Proc(sx).Equals(fg, StringComparison.OrdinalIgnoreCase)) == true);
+                var manual = Profiles.Manual(devId);
+                var pid = smart?.Str("id") ?? (Model.Profile(cfg, manual) != null ? manual : d.Str("profile"));
+                active[devId] = pid;
+            }
+
+            var obj = new JsonObject
+            {
+                ["vol"] = vol, ["micVol"] = micVol, ["rgbNow"] = Rgb.Now, ["outMuted"] = outMuted, ["micMuted"] = micMuted, ["output"] = output, ["input"] = input,
+                ["on"] = on, ["off"] = off, ["run"] = run, ["active"] = active, ["fg"] = fg,
+            };
+            if (needDisplay) { try { obj["mon"] = Display.Snapshot(); } catch { } }
+            if (mons.Count > 0)   // 밝기·명암 버튼에 작게 보여 줄 모니터 제품명
+            {
+                var names = new JsonObject();
+                foreach (var m in mons) names[m.Key] = m.Name;
+                obj["monNames"] = names;
+            }
+            if (mvs != null) obj["mv"] = mvs;
+            var site = Site.Snapshot();
+            if (site != null) obj["site"] = site;
+            if (dyn.Count > 0) obj["dyn"] = dyn;
+           
+            var s = obj.ToJsonString();
+            if (s == _last) return;
+            _last = s;
+            Current = obj;
+            Changed?.Invoke(obj);
+        }
+
+        /// 이 동작의 대상이 지금 연결돼 있지 않은지
+        static bool Unavailable(JsonNode a, List<Display.Mon> mons, JsonObject mvs)
+        {
+            switch (a.Str("type"))
+            {
+                case "audioOut": return !Has(_outs, a.Str("device"));
+                case "audioIn": return !Has(_ins, a.Str("device"));
+                case "mic": return _ins.Count == 0;
+                case "display": return !MonOk(a.Str("monitor", "all"), mons);
+                case "mv": return mvs == null;
+                case "siteVol": return !Site.Has(a.Str("site", "all"));
+                case "rgb": return !Rgb.Available || !_procs.Contains("OpenRGB");
+                case "slider":
+                    var tg = a.Str("target");
+                    if (tg == "brightness" || tg == "contrast") return !MonOk(a.Str("monitor", "all"), mons);
+                    if (tg == "mic") return _ins.Count == 0;
+                    if (tg == "site") return !Site.Has(a.Str("site", "all"));
+                    if (tg == "mvTile") return mvs == null || Mv.Tile(a.Int("slot", 0)) == null;
+                    return false;
+            }
+            return false;
+        }
+
+        static bool MonOk(string monitor, List<Display.Mon> mons) =>
+            mons.Count > 0 && (monitor == "all" || monitor == "" || mons.Any(m => m.Key == monitor || m.Name == monitor));
+    }
+
+    /// 기기마다 직접 전환한 프로필 (프로그램을 다시 켜면 기본 프로필로)
+    static class Profiles
+    {
+        static readonly ConcurrentDictionary<string, string> Chosen = new();
+        public static string Manual(string device) => Chosen.TryGetValue(device ?? "", out var p) ? p : null;
+        public static void Set(string device, string profile) { Chosen[device ?? ""] = profile; State.Poke(); }
+        public static string Active(string device) => State.Current["active"].Str(device ?? "");
+    }
+
+    /// 키 누르기 (PC 창 / 폰 공통). how: press | double | hold
+    static class Runner
+    {
+        public static (bool ok, string message) Press(string keyId, string how, string folderId, string device, string who)
+        {
+            var k = Store.I.FindKey(keyId) ?? Dyn.Find(folderId, keyId);
+            if (k == null) return (false, "키 없음 (설정 변경됨)");
+            if (State.IsOff(k)) return (false, "연결 안 됨");
+            var st = k["state"];
+            JsonNode act = k["action"];
+            if (how == "double") act = k["logic"]?["double"];
+            else if (how == "hold")
+            {
+                act = k["logic"]?["hold"];
+                // 프로그램 열기 키를 길게 누르면: 아무것도 안 함 / 닫기 / 강제 종료 (정품 Open Application)
+                var main = k["action"];
+                if (act == null && main.Str("type") == "program" && main.Str("hold", "none") != "none")
+                    act = new JsonObject { ["type"] = "close", ["path"] = main.Str("process") != "" ? main.Str("process") : main.Str("path"), ["force"] = main.Str("hold") == "kill" };
+            }
+            else if (State.IsOn(k) && st?["action"] is JsonObject a2 && a2.Str("type", "none") != "none") act = a2;
+            if (act == null) return (false, "이 누르기 방식에 지정된 동작 없음");
+            try
+            {
+                var msg = Actions.Run(act, 0, device);
+                if (how == "press" && st.Str("source") == "toggle") State.Flip(k.Str("id"));
+                Log.Write($"[{who}] {k.Str("label")} ({how}) => OK {msg}");
+                return (true, msg);
+            }
+            catch (Exception e)
+            {
+                Log.Write($"[{who}] {k.Str("label")} ({how}) => ERR {e.Message}");
+                return (false, e.Message);
+            }
+            finally { State.Poke(); }
+        }
+    }
+}

@@ -1,0 +1,3201 @@
+// My Deck — 폰·아이패드 버튼판 + 편집 화면 (정품 Stream Deck 배치)
+// 구조: 기기 → 프로필 → 페이지 → 키 (폴더는 키 안에 keys)
+'use strict';
+
+const qs = new URLSearchParams(location.search);
+const S = {
+  cfg: null, local: false, state: { on: {}, off: {}, run: {}, active: {} }, online: true, es: null,
+  editorMode: qs.has('editor'), edit: qs.has('editor'),
+  devId: null, profId: null, page: 0, folders: [], sub: 0, pinned: false,
+  sel: null, logicTab: 'press', stateTab: 1, fontOpen: false,
+  clip: null, lib: null, pushing: false, dirty: false, hashDone: false,
+  dw: null, dwNew: false, placing: null, advOpen: false, varsOpen: false,   // dw: 고치는 중인 서랍 버튼 id
+};
+let ICONS = {};
+
+const PALETTE = ['#262626', '#3a3a3a', '#5c5c5c', '#d9d9d9', '#9b2c2c', '#a3532a', '#8c6d1f', '#4d6b2a',
+  '#2f6b4f', '#2b6266', '#2c4f7c', '#4a3f78', '#6b3a63', '#000000'];
+const TEXT_PALETTE = ['#f0f0f0', '#151515', '#e89234', '#e8c547', '#7fd18b', '#6fb7e8', '#e88a8a', '#c9a3e8'];
+const MV_CMDS = [['focus', '이 칸 크게 보기 · 해제'], ['solo', '이 칸만 소리'], ['mute', '이 칸 음소거 전환'], ['vol', '이 칸 볼륨'],
+  ['chat', '이 칸 채팅 보기'], ['ff', '이 칸 지연 줄이기'], ['reload', '이 칸 새로고침'], ['muteAll', '전체 음소거 전환'],
+  ['chatPanel', '채팅 패널 열기 · 닫기'], ['sync', '전체 싱크'], ['unfocus', '크게 보기 해제'], ['full', '크게 보는 칸 전체화면 · 해제']];
+const RGB_COMMON = [['흰색', '#ffffff'], ['빨강', '#ff0000'], ['주황', '#ff6a00'], ['노랑', '#ffd000'], ['초록', '#00ff40'],
+  ['하늘', '#00e0ff'], ['파랑', '#0040ff'], ['보라', '#8000ff'], ['분홍', '#ff3aa0']];
+const SITES = [['all', '모든 사이트'], ['chzzk', '치지직'], ['soop', '숲'], ['youtube', '유튜브']];
+const UP_DOWN_SET = [['up', '올리기'], ['down', '내리기'], ['set', '지정한 값으로']];
+
+// 동작 종류: [필드 이름, 라벨, 종류, 기본/선택지]
+const TYPES = {
+  program: { name: '열기 (프로그램·파일·폴더)', fields: [
+    ['path', '경로', 'path', 'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe'], ['args', '실행 인수', 'text', ''],
+    ['hold', '길게 누르면', 'select', [['none', '아무것도 안 함'], ['close', '닫기'], ['kill', '강제 종료']]],
+    ['showRunning', '실행 중이면 초록 점 표시', 'check']], hint: '.exe, 바로가기(.lnk), 문서, 폴더' },
+  close: { name: '프로그램 닫기', fields: [['process', '프로그램 (이름이나 경로)', 'text', 'obs64'], ['force', '강제 종료', 'check']] },
+  url: { name: '웹사이트', fields: [['url', '주소', 'text', 'https://'], ['background', '브라우저를 열지 않고 요청만 보내기 (웹훅)', 'check']] },
+  hotkey: { name: '단축키', fields: [['keys', '단축키', 'keys', 'ctrl+shift+m'], ['preset', '자주 쓰는 단축키', 'hotpreset']],
+    hint: '연속 입력: <code>ctrl+k, ctrl+c</code><br>PC 버튼판은 포커스를 가져가지 않음 (사용 중인 창에 입력)' },
+  text: { name: '텍스트', fields: [['text', '입력할 내용', 'textarea', ''], ['mode', '입력 방식', 'select', [['type', '한 글자씩 입력'], ['paste', '붙여넣기']]],
+    ['enter', '끝나면 Enter 누르기', 'check']] },
+  media: { name: '멀티미디어', fields: [['what', '', 'select', [['playpause', '재생 / 일시정지'], ['next', '다음 곡'], ['prev', '이전 곡'],
+    ['stop', '정지'], ['mute', '음소거'], ['volup', '볼륨 +'], ['voldown', '볼륨 -']]]] },
+  command: { name: '명령 실행', fields: [['command', '명령', 'text', '"%USERPROFILE%\\pc.bat" sleep'],
+    ['wait', '끝날 때까지 기다리고 결과 알림 띄우기', 'check'], ['showWindow', '명령 창 보이기', 'check']],
+    hint: '명령 프롬프트(cmd) 형식 · <code>%MYDECK%</code> = 프로그램 폴더' },
+  system: { name: '시스템', fields: [['what', '', 'select', [['lock', 'PC 잠금'], ['monitorOff', '모니터 끄기']]]] },
+  volume: { name: '컴퓨터 볼륨', fields: [['mode', '', 'select', [...UP_DOWN_SET, ['mute', '음소거 전환'], ['muteOn', '음소거'], ['muteOff', '음소거 해제']]], ['amount', '양 (%)', 'number', '2']] },
+  slider: { name: '슬라이더 (끌어서 조절)', fields: [['target', '대상', 'select', [['output', '컴퓨터 볼륨'], ['mic', '마이크 볼륨'], ['site', '사이트 볼륨'],
+    ['mvTile', '멀티뷰 칸 볼륨'], ['brightness', '모니터 밝기'], ['contrast', '모니터 명암']]],
+    ['site', '사이트', 'siteselect'], ['slot', '멀티뷰 칸 번호', 'slotnum'], ['monitor', '모니터', 'monitorselect'], ['step', '마우스 휠 한 칸 (%)', 'number', '2']],
+    hint: '누른 채 위아래로 끌어 조절 · 짧게 누르면 음소거 (밝기: 0 ↔ 원래 값)' },
+  mic: { name: '마이크', fields: [['mode', '', 'select', [['toggle', '켜기/끄기 전환'], ['off', '끄기'], ['on', '켜기']]]], hint: '윈도우 기본 녹음 장치 켜기/끄기' },
+  audioOut: { name: '출력 장치', fields: [['device', '장치 이름 (일부만 입력 가능)', 'device', '']] },
+  audioIn: { name: '입력 장치 (마이크)', fields: [['device', '장치 이름 (일부만 입력 가능)', 'indevice', '']] },
+  siteVol: { name: '사이트 볼륨', fields: [['site', '사이트', 'siteselect'], ['mode', '', 'select', [...UP_DOWN_SET, ['mute', '음소거 전환']]], ['amount', '양 (%)', 'number', '5']],
+    hint: '크롬 확장 "My Deck 사이트 볼륨" 필요 · 열린 사이트 탭의 영상 볼륨 조절' },
+  display: { name: '모니터 밝기·명암', fields: [['what', '', 'select', [['brightness', '밝기'], ['contrast', '명암']]],
+    ['mode', '', 'select', UP_DOWN_SET], ['amount', '양 (%)', 'number', '5'], ['monitor', '모니터', 'monitorselect']] },
+  rgb: { name: '조명 (OpenRGB)', fields: [['mode', '', 'select', [['color', '색 지정'], ['pick', '색 고르기 창'], ['profile', '프로필 불러오기'],
+    ['next', '다음 프로필'], ['prev', '이전 프로필'], ['dark', '어둡게 전환'], ['off', '끄기'], ['sleep', '끄기 (기억해 두기)'], ['wake', '기억한 조명으로'], ['now', '지금 프로필 보기']]],
+    ['color', '색', 'rgbcolor'], ['profile', '프로필', 'profileselect']], hint: 'OpenRGB 실행 및 SDK 서버 켜기 필요' },
+  mv: { name: '멀티뷰', fields: [['cmd', '', 'select', MV_CMDS], ['slot', '칸 번호 (왼쪽 위부터 1, 2, 3…)', 'slotnum'],
+    ['mode', '볼륨', 'mvvolmode'], ['amount', '양 (%)', 'mvamount']],
+    hint: '멀티뷰 화면 열기 및 확장 팝업의 <b>My Deck 연동</b> 켜기 필요' },
+  sound: { name: '소리 재생', fields: [['file', '소리 파일 (mp3, wav)', 'path', ''], ['volume', '볼륨 (%)', 'number', '100'], ['stopOthers', '재생 중인 다른 소리 멈추기', 'check']] },
+  soundStop: { name: '소리 모두 멈추기', fields: [] },
+  folder: { name: '폴더', fields: [], hint: '누르면 폴더 열기 · 왼쪽 위 칸: 뒤로 (길게 누르면 맨 위로) · 편집 화면: 두 번 클릭' },
+  nav: { name: '페이지 이동', fields: [['to', '', 'select', [['next', '다음 페이지'], ['prev', '이전 페이지'], ['page', '정한 페이지로']]], ['page', '페이지 번호', 'pagenum']] },
+  pageIndicator: { name: '페이지 번호 표시', fields: [], hint: '현재 페이지 번호 표시' },
+  profile: { name: '프로필 바꾸기', fields: [['profile', '프로필', 'profsel']] },
+  deck: { name: '가상 버튼판 보이기·숨기기', fields: [['device', '버튼판', 'vdeviceselect']] },
+  macro: { name: '멀티 액션 (여러 동작 차례로)', fields: [['gap', '동작 사이 간격 (ms)', 'number', '0']] },
+  delay: { name: '기다리기', fields: [['ms', '시간 (ms, 1000 = 1초)', 'number', '500']] },
+  none: { name: '동작 없음', fields: [] },
+};
+const ALL = Object.keys(TYPES).filter(t => t !== 'delay');
+const STEP = ['program', 'close', 'url', 'hotkey', 'text', 'media', 'command', 'system', 'volume', 'mic', 'audioOut', 'audioIn', 'siteVol', 'display', 'rgb', 'mv', 'sound', 'soundStop', 'delay'];
+const NO_REPEAT = ['slider', 'rgb', 'folder', 'nav', 'pageIndicator', 'profile', 'deck', 'macro', 'none'];
+const SOURCES = [['none', '없음 (상태 1개)'], ['toggle', '누를 때마다 바뀜 (켜짐/꺼짐)'], ['micMuted', '마이크가 꺼져 있을 때'],
+  ['outputMuted', '컴퓨터 소리가 음소거일 때'], ['outputDevice', '이 출력 장치를 쓰는 중일 때'], ['inputDevice', '이 입력 장치를 쓰는 중일 때'],
+  ['appRunning', '프로그램이 실행 중일 때'], ['siteMuted', '사이트 소리가 음소거일 때'],
+  ['mvFocus', '멀티뷰: 이 칸을 크게 보는 중'], ['mvSolo', '멀티뷰: 이 칸만 소리'], ['mvMuted', '멀티뷰: 이 칸 음소거'],
+  ['mvAllMuted', '멀티뷰: 전체 음소거'], ['mvChat', '멀티뷰: 채팅 패널 열림'], ['mvFull', '멀티뷰: 전체화면'], ['mvOpen', '멀티뷰가 열려 있을 때']];
+const HOT_PRESETS = [['', '고르기…'], ['ctrl+c', '복사'], ['ctrl+v', '붙여넣기'], ['ctrl+x', '잘라내기'], ['ctrl+z', '되돌리기'], ['ctrl+s', '저장'],
+  ['win+shift+s', '화면 캡처 (영역)'], ['printscreen', '화면 캡처'], ['alt+tab', '창 바꾸기'], ['win+d', '바탕화면 보기'], ['alt+f4', '창 닫기'],
+  ['ctrl+shift+esc', '작업 관리자'], ['win+e', '파일 탐색기'], ['win+l', 'PC 잠금'], ['win+g', 'Xbox Game Bar']];
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clone = o => JSON.parse(JSON.stringify(o));
+const newId = () => Math.random().toString(16).slice(2, 12);
+const getP = (o, p) => p.split('.').reduce((x, k) => x?.[k], o);
+function setP(o, p, v) { const ks = p.split('.'); let x = o; for (let i = 0; i < ks.length - 1; i++) x = x[ks[i]] ??= {}; x[ks.at(-1)] = v; }
+function delP(o, p) { const ks = p.split('.'); const x = getP(o, ks.slice(0, -1).join('.')) ?? (ks.length === 1 ? o : null); if (x) delete x[ks.at(-1)]; }
+const svg = (name, w = 2) => ICONS[name] ? `<svg class="i" viewBox="0 0 24 24" stroke-width="${w}"><path d="${ICONS[name]}"/></svg>` : '';
+const narrow = () => innerWidth < 900;
+
+// ---------------- 구조 ----------------
+const devById = (id, cfg = S.cfg) => cfg.devices.find(d => d.id === id);
+const profById = (id, cfg = S.cfg) => cfg.profiles.find(p => p.id === id);
+const profsOf = (dev, cfg = S.cfg) => cfg.profiles.filter(p => p.device === dev);
+const dev = () => devById(S.devId);
+const prof = (cfg = S.cfg) => profById(S.profId, cfg) || profsOf(S.devId, cfg)[0];
+const cap = () => (dev()?.cols || 5) * (dev()?.rows || 3);
+const keyEntries = c => Object.entries(c?.keys || {}).filter(([p, k]) => k && !isNaN(+p)).map(([p, k]) => [+p, k]).sort((a, b) => a[0] - b[0]);
+const isFolderKey = k => k?.action?.type === 'folder';
+
+/// 지금 보는 키 묶음: 페이지 / 폴더 키 / 고정 키(편집에서 '고정' 선택 시)
+function contOf(cfg = S.cfg) {
+  const p = prof(cfg);
+  if (!p) return { keys: {} };
+  if (S.pinned) { p.pinned ??= {}; return { keys: p.pinned, _pinned: true }; }
+  S.page = Math.max(0, Math.min(S.page, p.pages.length - 1));
+  let c = p.pages[S.page];
+  for (const fid of S.folders) {
+    const k = keyEntries(c).map(x => x[1]).find(x => x.id === fid);
+    if (!k) break;
+    k.keys ??= {};
+    c = k;
+  }
+  return c;
+}
+function folderChain() {
+  const out = []; let c = prof()?.pages[S.page];
+  for (const fid of S.folders) { const k = keyEntries(c).map(x => x[1]).find(x => x.id === fid); if (!k) break; out.push(k); c = k; }
+  return out;
+}
+const inFolder = () => S.folders.length > 0 && !S.pinned;
+
+/// 자동 폴더(멀티뷰·조명 프로필) 배치: 서버 Dyn.Place와 같은 규칙
+function placeAuto(folder, dyn, cols) {
+  cols = Math.max(1, cols);
+  const res = [], used = new Set([0]);
+  const items = (dyn?.items || []).map(x => ({ ...clone(x), ...(folder.decor || {}) }));
+  const own = keyEntries(folder).map(([, k]) => clone(k));
+  // 옮겨 둔 버튼은 기억한 자리에 먼저
+  const fixed = folder.place || {};
+  for (const b of [...items, ...own]) {
+    const p = fixed[b.id];
+    if (Number.isInteger(p) && p >= 1 && !used.has(p)) { used.add(p); b._pos = p; res.push(b); }
+  }
+  const gc = dyn?.cols || 0;
+  let next = 1;
+  const grid = gc > 0 && gc <= cols - 1 && items.some(x => (x.r ?? -1) >= 0 && !res.includes(x));
+  if (grid) {
+    let maxRow = -1;
+    for (const b of items.filter(x => (x.r ?? -1) >= 0 && !res.includes(x))) {
+      const pos = b.r * cols + 1 + b.c;
+      if (used.has(pos)) continue;
+      used.add(pos); b._pos = pos; res.push(b); maxRow = Math.max(maxRow, b.r);
+    }
+    next = (maxRow + 1) * cols + 1;
+  }
+  const take = () => { while (used.has(next)) next++; used.add(next); return next++; };
+  for (const b of items.filter(x => !res.includes(x))) { b._pos = take(); res.push(b); }
+  if (res.length && cols > 1) { const row = Math.floor((next - 1) / cols) + ((next - 1) % cols ? 1 : 0); next = Math.max(next, row * cols + 1); }
+  for (const c of own) { if (res.includes(c)) continue; c._pos = take(); res.push(c); }
+  return res.map(b => [b._pos, b]);
+}
+
+/// 화면 칸: [{pos, key, kind}] kind: key | empty | back | prev | next   (폴더가 넘치면 오른쪽 아래 두 칸이 이전·다음)
+function cells() {
+  const c = contOf(), d = dev(), n = cap(), cols = d?.cols || 5;
+  const folder = inFolder();
+  let items;
+  if (folder && c.auto) items = placeAuto(c, S.state.dyn?.[c.id], cols);
+  else {
+    items = keyEntries(c);
+    if (!folder && !S.pinned) for (const [p, k] of keyEntries({ keys: prof()?.pinned || {} })) if (!items.some(x => x[0] === p)) items.push([p, { ...k, _pinned: true }]);
+  }
+  const max = items.reduce((m, x) => Math.max(m, x[0]), -1) + 1;
+  const out = [];
+  const start = folder ? 1 : 0;
+  if (!folder || max <= n || n < start + 1) {
+    S.subPages = 1; S.sub = 0;
+    for (let i = 0; i < n; i++) {
+      if (folder && i === 0) { out.push({ pos: -1, kind: 'back' }); continue; }
+      const it = items.find(x => x[0] === i);
+      out.push(it ? { pos: i, key: it[1], kind: 'key' } : { pos: i, kind: 'empty' });
+    }
+    return out;
+  }
+  // 폴더가 넘치면 화면을 여러 장으로 (넘기기·아래 점으로 이동, 이전/다음 칸은 두지 않음)
+  const per = n - start;
+  S.subPages = Math.ceil((max - start) / per);
+  S.sub = Math.max(0, Math.min(S.sub, S.subPages - 1));
+  for (let s = 0; s < n; s++) {
+    if (s === 0) out.push({ pos: -1, kind: 'back' });
+    else { const pos = start + S.sub * per + (s - start); const it = items.find(x => x[0] === pos); out.push(it ? { pos, key: it[1], kind: 'key' } : { pos, kind: 'empty' }); }
+  }
+  return out;
+}
+
+// ---------------- 서버 ----------------
+async function api(path, body) {
+  const opt = { credentials: 'same-origin', headers: {} };
+  if (body !== undefined) { opt.method = 'POST'; opt.headers = { 'Content-Type': 'application/json', 'X-Deck': '1' }; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  let j = {};
+  try { j = await r.json(); } catch (_) { }
+  if (r.status === 401) { showLogin(); throw Object.assign(new Error('PIN 필요'), { status: 401 }); }
+  if (!r.ok) throw Object.assign(new Error(j.error || j.message || ('오류 ' + r.status)), { status: r.status, data: j });
+  return j;
+}
+
+function pickDevice() {
+  const saved = localStorage.getItem('deck.dev');
+  if (S.editorMode && saved && devById(saved)) return saved;
+  if (!S.editorMode && saved && devById(saved) && devById(saved).kind !== 'virtual') return saved;
+  const kind = S.editorMode ? 'virtual' : innerWidth < 600 ? 'phone' : 'tablet';
+  return (S.cfg.devices.find(d => d.kind === kind) || S.cfg.devices[0]).id;
+}
+
+async function load() {
+  try {
+    const j = await api('/api/state');
+    S.cfg = j.config; S.local = j.local; if (j.state) S.state = j.state;
+    if (!S.devId || !devById(S.devId)) S.devId = pickDevice();
+    if (!S.profId || !profById(S.profId) || profById(S.profId).device !== S.devId) S.profId = S.state.active?.[S.devId] || dev().profile;
+    setOnline(true);
+    if (!S.hashDone) { S.hashDone = true; if (location.hash.length > 1) applyHash(false); }
+    render();
+    connect();
+    keepAwake();
+  } catch (e) {
+    if (e.status !== 401) { setOnline(false); setTimeout(load, 3000); }
+  }
+}
+
+/// PC 버튼판의 '편집…'에서 옴: #device=..&profile=..&page=n&folder=a,b&key=id | new=칸
+function applyHash(doRender = true) {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('device') && devById(h.get('device'))) S.devId = h.get('device');
+  if (h.get('profile') && profById(h.get('profile'))) S.profId = h.get('profile');
+  else S.profId = S.state.active?.[S.devId] || dev().profile;
+  S.page = +(h.get('page') || 0); S.pinned = false;
+  S.folders = (h.get('folder') || '').split(',').filter(Boolean);
+  S.sel = null;
+  if (h.has('key')) { const e = keyEntries(contOf()).find(x => x[1].id === h.get('key')); if (e) S.sel = e[0]; }
+  if (h.has('new')) S.sel = +h.get('new');
+  S.edit = true;
+  if (doRender) render();
+}
+addEventListener('hashchange', () => { if (S.cfg && location.hash.length > 1) applyHash(); });
+
+function connect() {
+  if (S.es && S.es.readyState !== 2) return;
+  const es = new EventSource('/api/events');
+  S.es = es;
+  es.addEventListener('hello', e => { setOnline(true); if (S.cfg && +e.data !== S.cfg.version && !S.pushing && !S.dirty) load(); });
+  es.addEventListener('config', e => { if (S.cfg && +e.data !== S.cfg.version && !S.pushing && !S.dirty) load(); });
+  es.addEventListener('state', e => {
+    let st; try { st = JSON.parse(e.data); } catch (_) { return; }
+    const before = S.state.active?.[S.devId];
+    S.state = st;
+    // 스마트 프로필 등으로 이 기기의 프로필이 바뀌면 (버튼판 보기에서만) 따라감
+    if (!S.edit && st.active?.[S.devId] && st.active[S.devId] !== before) { S.profId = st.active[S.devId]; S.page = 0; S.folders = []; }
+    if (!dragging && !S.swiping) renderGrid({ soft: true });
+  });
+  es.addEventListener('logout', () => { es.close(); showLogin(); });
+  es.onopen = () => setOnline(true);
+  es.onerror = () => { setOnline(false); if (es.readyState === 2) setTimeout(() => { if (S.es === es) load(); }, 3000); };
+}
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.cfg && !S.dirty) load(); });
+
+let wakeLock = null;
+async function keepAwake() {
+  if (S.editorMode || wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } catch (_) { }
+}
+
+function setOnline(v) {
+  S.online = v; const o = $('.offline'); if (o) o.hidden = v;
+  const c = $('.top .acts .conn'); if (c) { c.classList.toggle('on', !!v); c.title = v ? 'PC와 연결됨' : 'PC와 연결 끊김'; }
+}
+/// 폰·태블릿: PC와 연결됐는지 (초록 휴대폰 / 빨간 빗금 휴대폰)
+const connHTML = () => S.local ? '' : `<span class="conn ${S.online ? 'on' : ''}" title="${S.online ? 'PC와 연결됨' : 'PC와 연결 끊김'}"><svg class="i" viewBox="0 0 24 24" stroke-width="2"><path d="M8 3h8v18h-8z M11 18h2"/><path class="slash" d="M4 4l16 16"/></svg></span>`;
+
+/// 고치기: 바로 화면에 반영하고, 잠시 뒤 서버에 저장 (정품처럼 저장 버튼 없음)
+let pushTimer = null;
+function edit(mutate, { inspector = true } = {}) {
+  mutate(S.cfg);
+  S.dirty = true;
+  renderGrid();
+  if (inspector) drawInspector(true);
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(push, 350);
+}
+async function push() {
+  if (S.pushing) { clearTimeout(pushTimer); pushTimer = setTimeout(push, 200); return; }
+  S.pushing = true; S.dirty = false;
+  const body = clone(S.cfg);
+  delete body.settings.pin;
+  try {
+    const r = await api('/api/config', { config: body, baseVersion: S.cfg.version });
+    S.cfg.version = r.version;
+  } catch (e) {
+    if (e.status === 409) { toast('다른 기기에서 변경됨 · 새로 불러옴 (방금 수정한 내용은 다시 적용 필요)', true); S.pushing = false; await load(); return; }
+    if (e.status !== 401) toast(e.message, true);
+  } finally { S.pushing = false; }
+}
+/// 한 번에 저장 (설정 창 등)
+async function save(mutate, extra = {}) {
+  const draft = clone(S.cfg);
+  mutate(draft);
+  delete draft.settings.pin;
+  try {
+    const r = await api('/api/config', { config: draft, baseVersion: S.cfg.version, ...extra });
+    draft.version = r.version;
+    draft.settings.pin = extra.newPin && S.local ? extra.newPin : S.cfg.settings.pin;
+    S.cfg = draft;
+    render();
+    return true;
+  } catch (e) {
+    if (e.status === 409) { await load(); toast('다른 기기에서 변경됨 · 새로 불러옴', true); }
+    else if (e.status !== 401) toast(e.message, true);
+    return false;
+  }
+}
+
+let toastT;
+function toast(msg, err) {
+  const t = $('#toast');
+  t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.className = '', err ? 3500 : 1800);
+}
+
+// ---------------- 키 그리기 ----------------
+function lightBg(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.62;
+}
+function monVal(monitor, what) {
+  const m = S.state.mon;
+  if (!m) return -1;
+  const node = (monitor && monitor !== 'all' && m[monitor]) || Object.values(m)[0];
+  return node ? (what === 'contrast' ? node.c : node.b) ?? -1 : -1;
+}
+const siteVal = site => { const s = S.state.site; if (!s) return -1; const n = site && site !== 'all' ? site : ['chzzk', 'soop', 'youtube'].find(x => s[x]?.tabs > 0); return n ? s[n]?.vol ?? -1 : -1; };
+const tileVal = slot => S.state.mv?.tiles?.find(t => t.slot === +slot)?.vol ?? -1;
+function levelOf(a) {
+  switch (a?.target) {
+    case 'brightness': case 'contrast': return monVal(a.monitor, a.target);
+    case 'mic': return S.state.micVol ?? -1;
+    case 'site': return siteVal(a.site);
+    case 'mvTile': return tileVal(a.slot);
+    default: return S.state.vol ?? -1;
+  }
+}
+const isSlider = k => k?.action?.type === 'slider';
+function fillLabel(label, k) {
+  if (!label || !label.includes('{')) return label;
+  const a = k.action || {}, n = x => x >= 0 ? x : '-';
+  const sl = isSlider(k) ? levelOf(a) : null;
+  const slot = a.slot || k.state?.slot || 0;
+  const tile = S.state.mv?.tiles?.find(t => t.slot === +slot);
+  return label.replaceAll('{volume}', n(sl !== null && (a.target === 'output' || !a.target) ? sl : S.state.vol))
+    .replaceAll('{micvolume}', n(S.state.micVol)).replaceAll('{brightness}', n(monVal(a.monitor, 'brightness')))
+    .replaceAll('{contrast}', n(monVal(a.monitor, 'contrast'))).replaceAll('{sitevolume}', n(siteVal(a.site)))
+    .replaceAll('{tilevolume}', n(tileVal(slot))).replaceAll('{page}', String(S.page + 1)).replaceAll('{rgbnow}', S.state.rgbNow || '-')
+    .replaceAll('{mvname}', slot ? (tile?.name?.trim() || `${slot}번 칸`) : '-');
+}
+/// 값 자동 표시: 슬라이더는 이름 뒤에 지금 값, 멀티뷰 칸 버튼은 이름이 비면 방송인, 페이지 번호는 번호.
+/// 이름에 {…}를 직접 넣은 경우는 그대로 (예전 방식)
+const AUTO_TOK = { '': '{volume}', output: '{volume}', mic: '{micvolume}', site: '{sitevolume}', mvTile: '{tilevolume}', brightness: '{brightness}', contrast: '{contrast}' };
+const MV_SLOT_CMDS = ['focus', 'solo', 'mute', 'vol', 'chat', 'ff', 'reload'];
+function autoLabel(label, k) {
+  label = String(label ?? '');
+  if (label.includes('{')) return label;
+  const a = k.action || {};
+  if (a.type === 'pageIndicator') return label || '{page}';
+  if (a.type === 'slider') {
+    const t = AUTO_TOK[a.target || ''];
+    if (!t) return label;
+    const head = label || (a.target === 'mvTile' ? '{mvname}' : '');
+    return (head ? head + ' ' : '') + t + '%';
+  }
+  if (a.type === 'mv' && MV_SLOT_CMDS.includes(a.cmd) && !label) return '{mvname}';
+  if (a.type === 'rgb' && a.mode === 'now') return label ? label + ' {rgbnow}' : '{rgbnow}';
+  return label;
+}
+/// 설정 창 제목·서랍 목록용 이름: 적힌 이름, 없으면 하는 일로
+const SLIDER_NAMES = { '': '컴퓨터 볼륨', output: '컴퓨터 볼륨', mic: '마이크 볼륨', site: '사이트 볼륨', mvTile: '멀티뷰 칸 볼륨', brightness: '밝기', contrast: '명암' };
+function keyName(k) {
+  const raw = String(k.label || '').replace(/\{\w+\}%?/g, '').replace(/\s+/g, ' ').trim();
+  const a = k.action || {};
+  if (raw) return raw;
+  if (a.type === 'slider') return SLIDER_NAMES[a.target || ''] || '슬라이더';
+  if (a.type === 'program' && a.path) return a.path.split(/[\/]/).pop().replace(/\.[^.]+$/, '');
+  return TYPES[a.type]?.name || '버튼';
+}
+function look(k, forceOn) {
+  const on = forceOn ?? !!(k.state && S.state.on?.[k.id]);
+  let { icon = '', image = '', color = '', label = '' } = k;
+  if (k.color === undefined) color = '#262626';
+  const st = k.state;
+  if (on && st) {
+    if (st.icon) { icon = st.icon; image = ''; }
+    if (st.image) image = st.image;
+    if (st.color) color = st.color;
+    if (st.label) label = st.label;
+  }
+  if (!(on && st?.label)) label = autoLabel(label, k);
+  return { icon, image, color, label: fillLabel(String(label), k), on };
+}
+
+// ---------------- 꾸미기 효과 ----------------
+/// fx: '' | glass(유리) | bevel(입체) | glow(빛남) | frost(흐린 반투명)
+/// keyOpacity(버튼 전체 투명도) blur(뒤 흐림) radius(둥글기 %) shadow(그림자·빛 세기) border(테두리 두께) borderColor color2(그라데이션)
+const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
+const hexA = (h, a) => `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)},${a})`;
+const clampN = (v, a, b, d = 0) => { const n = +v; return Number.isFinite(n) ? Math.max(a, Math.min(b, n)) : d; };
+function decorVars(k, L, bgA) {
+  const fx = k.fx || '', v = [], bs = [], bsi = [], cls = [];
+  // 전체 투명도는 바탕(색·효과·테두리·그림자)에만. 아이콘·글씨는 그대로 또렷하게
+  const ko = clampN(k.keyOpacity, 0, 100, 100) / 100;
+  const sh = clampN(k.shadow, 0, 100), bl = clampN(k.blur, 0, 40), bw = clampN(k.border, 0, 8);
+  const f = n => (+n).toFixed(1);
+  if (k.radius !== undefined && k.radius !== '') v.push(`--r:calc(var(--tile, 90px) * ${clampN(k.radius, 0, 50, 9)} / 100)`);
+  if (ko < 1) { v.push(`--ko:${ko}`); cls.push('ko'); }
+  if (fx) cls.push('fx-' + fx);
+  if (isHex(k.color2) && isHex(L.color)) v.push(`--cbg:linear-gradient(160deg, ${hexA(L.color, bgA)}, ${hexA(k.color2, bgA)})`);
+  // 유리: 왼쪽 위에서 비추는 부드러운 빛 + 아래쪽 그늘 + 가장자리 빛 (줄무늬 없이)
+  if (fx === 'glass') {
+    v.push('--fxbg:radial-gradient(130% 90% at 15% 0%, rgba(255,255,255,.30), rgba(255,255,255,.06) 45%, rgba(255,255,255,0) 60%), linear-gradient(180deg, rgba(255,255,255,0) 55%, rgba(0,0,0,.14))');
+    bsi.push('inset 0 1px 0 rgba(255,255,255,.55)', 'inset 0 0 0 1px rgba(255,255,255,.14)', 'inset 0 -10px 18px -12px rgba(0,0,0,.35)');
+  }
+  // 흐린 반투명: 윈도우 아크릴 (흐림 + 아주 옅은 입자 + 윗변 빛)
+  if (fx === 'frost') {
+    v.push('--fxbg:var(--noise), linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 60%)');
+    bsi.push('inset 0 1px 0 rgba(255,255,255,.22)', 'inset 0 0 0 1px rgba(255,255,255,.07)');
+  }
+  // 입체: 위가 밝고 아래가 어두운 매끈한 곡면 (가운데 끊김 없이) + 윗변 빛 + 아랫변 두께
+  if (fx === 'bevel') {
+    v.push('--fxbg:linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,.05) 40%, rgba(0,0,0,.06) 70%, rgba(0,0,0,.24))');
+    bsi.push('inset 0 1px 0 rgba(255,255,255,.38)', 'inset 0 -3px 0 rgba(0,0,0,.28)', 'inset 0 0 0 1px rgba(0,0,0,.18)');
+  }
+  // 부드러움: 말랑하게 볼록 (왼쪽 위 빛, 오른쪽 아래 그늘)
+  if (fx === 'soft') {
+    v.push('--fxbg:linear-gradient(135deg, rgba(255,255,255,.16), rgba(255,255,255,0) 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,.22))');
+    bsi.push('inset 2px 2px 3px rgba(255,255,255,.14)', 'inset -3px -3px 6px rgba(0,0,0,.22)');
+  }
+  // 금속: 빛 띠가 위아래로 지나가는 매끈한 금속 + 윗변 반사 + 얇은 테
+  if (fx === 'metal') {
+    v.push('--fxbg:linear-gradient(180deg, rgba(255,255,255,.42) 0%, rgba(255,255,255,.08) 30%, rgba(0,0,0,.12) 48%, rgba(255,255,255,.14) 68%, rgba(0,0,0,.24) 100%)');
+    bsi.push('inset 0 1px 0 rgba(255,255,255,.7)', 'inset 0 -1px 0 rgba(0,0,0,.45)', 'inset 0 0 0 1px rgba(0,0,0,.35)');
+  }
+  // 네온: 어두운 바탕 + 색 테두리 + 안팎으로 번지는 빛 (빛은 아래에서)
+  if (fx === 'neon') v.push('--fxbg:linear-gradient(rgba(8,8,10,.72), rgba(8,8,10,.72))');
+  // 반짝임: 살짝 볼록한 바탕에 빛줄기가 가끔 훑고 지나감 (움직임은 CSS)
+  if (fx === 'shine') {
+    v.push('--fxbg:linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,0) 50%, rgba(0,0,0,.14))');
+    bsi.push('inset 0 1px 0 rgba(255,255,255,.35)');
+  }
+  if (bl > 0) { v.push(`--bl:${bl}px`); cls.push('blur'); }
+  const bc = isHex(k.borderColor) ? k.borderColor : '#ffffff';
+  // 그림자: 가까운 진한 것 + 멀리 부드러운 것 두 겹
+  if (sh > 0 && fx !== 'glow' && fx !== 'neon') {
+    const a = sh / 100 * ko;
+    bs.push(`0 ${f(sh * .03)}px ${f(sh * .06)}px rgba(0,0,0,${(a * .5).toFixed(2)})`, `0 ${f(sh * .12)}px ${f(sh * .32)}px rgba(0,0,0,${(a * .45).toFixed(2)})`);
+  }
+  // 빛남 / 네온: 가까운 빛 + 먼 은은한 빛 + 안쪽 빛
+  const gc = isHex(k.borderColor) ? k.borderColor : isHex(L.color) ? L.color : '#ffffff';
+  if (fx === 'glow') {
+    bs.push(`0 0 ${f(2 + sh * .08)}px ${hexA(gc, .8 * ko)}`, `0 0 ${f(8 + sh * .34)}px ${hexA(gc, .45 * ko)}`);
+    bsi.push('inset 0 1px 0 rgba(255,255,255,.25)', `inset 0 0 ${f(6 + sh * .12)}px ${hexA(gc, .3)}`);
+  }
+  if (fx === 'neon') {
+    bs.push(`0 0 ${f(3 + sh * .06)}px ${hexA(gc, .9 * ko)}`, `0 0 ${f(10 + sh * .3)}px ${hexA(gc, .5 * ko)}`);
+    bsi.push(`inset 0 0 ${f(6 + sh * .1)}px ${hexA(gc, .55)}`);
+  }
+  // 테두리: 유리·흐림은 빛 받는 쪽이 밝은 그라데이션 테두리, 나머지는 한 색
+  if (fx === 'neon') { cls.push('edge'); v.push(`--bw:${Math.max(bw, 2)}px`, `--edge:linear-gradient(${gc}, ${gc})`); }
+  else if (bw > 0) {
+    cls.push('edge');
+    v.push(`--bw:${bw}px`);
+    v.push(`--edge:${fx === 'glass' || fx === 'frost'
+      ? `linear-gradient(160deg, ${hexA(bc, .65)}, ${hexA(bc, .14)} 42%, ${hexA(bc, .05)} 62%, ${hexA(bc, .32)})`
+      : `linear-gradient(${bc}, ${bc})`}`);
+  }
+  if (bs.length || bsi.length) v.push(`--bs:${[...bs, ...bsi].join(', ')}`);
+  if (ko < 1) { if (bs.length) v.push(`--bso:${bs.join(', ')}`); if (bsi.length) v.push(`--bsi:${bsi.join(', ')}`); }
+  return { vars: v.length ? ';' + v.join(';') : '', cls: cls.join(' ') };
+}
+const FX_LIST = [['', '없음'], ['glass', '유리'], ['frost', '흐린 반투명'], ['bevel', '입체'], ['soft', '부드러움'], ['metal', '금속'], ['glow', '빛남'], ['neon', '네온'], ['shine', '반짝임']];
+const FX_PRESET = {
+  '': { fx: undefined, blur: undefined, shadow: undefined, border: undefined, borderColor: undefined },
+  glass: { fx: 'glass', bgOpacity: 35, blur: 14, border: undefined, borderColor: undefined, shadow: 25 },
+  frost: { fx: 'frost', bgOpacity: 55, blur: 20, border: undefined, shadow: 15 },
+  bevel: { fx: 'bevel', shadow: 40, blur: undefined, border: undefined },
+  soft: { fx: 'soft', shadow: 30, blur: undefined, border: undefined },
+  metal: { fx: 'metal', shadow: 35, blur: undefined, border: undefined },
+  glow: { fx: 'glow', shadow: 55, blur: undefined },
+  neon: { fx: 'neon', shadow: 50, blur: undefined, border: 2 },
+  shine: { fx: 'shine', shadow: 30, blur: undefined, border: undefined },
+};
+/// '모두 적용'에 들어가는 모양 값 (색·아이콘·이름은 버튼마다 그대로)
+const DECOR_F = ['fx', 'keyOpacity', 'blur', 'radius', 'shadow', 'border', 'borderColor', 'bgOpacity'];
+
+function keyHTML(k, o = {}) {
+  const L = look(k, o.forceOn);
+  const G = S.cfg.settings;
+  // 화면 설정의 아이콘·폰트·그림·버튼 불투명도 (이 기기의 모든 버튼에 곱함)
+  const M = dev()?.op || {}, mo = n => clampN(M[n] ?? 100, 0, 100, 100) / 100;
+  const showLabel = G.showLabels !== false && !k.hideLabel && L.label;
+  const clear = !L.color;
+  const fg = !clear && lightBg(L.color) ? '#151515' : '#f0f0f0';
+  const cover = k.imageFit === 'cover' && L.image;
+  const lp = k.labelPos && k.labelPos !== 'below' ? k.labelPos : '';
+  const ico = L.image ? `<img src="${esc(L.image)}" alt="" draggable="false">` : svg(L.icon, 1.8);
+  const off = !o.preview && S.state.off?.[k.id];
+  const cls = ['key', showLabel ? '' : 'nolabel', L.image ? 'img' : '', cover ? 'cover' : '', showLabel && (lp || cover) ? 'lp-' + (lp || 'bottom') : '',
+    clear ? 'clear' : '', o.sel ? 'selk' : '', isSlider(k) ? 'slider' : '', off ? 'off' : '', k.bold || G.fontBold ? 'b' : '', k.italic ? 'it' : '', k.underline ? 'u' : '',
+    k._pinned ? 'pinned' : ''].join(' ');
+  const bgA = Math.max(0, Math.min(100, k.bgOpacity ?? 100)) / 100;
+  const D = decorVars(mo('key') < 1 ? { ...k, keyOpacity: clampN(k.keyOpacity, 0, 100, 100) * mo('key') } : k, L, bgA);
+  const cA = L.color && bgA < 1 && /^#[0-9a-f]{6}$/i.test(L.color) ? `rgba(${parseInt(L.color.slice(1, 3), 16)},${parseInt(L.color.slice(3, 5), 16)},${parseInt(L.color.slice(5, 7), 16)},${bgA})` : L.color;
+  const vars = `--c:${esc(cA || 'transparent')};--fg:${fg};--ic:${esc(k.iconColor || fg)};--lc:${esc(k.labelColor || G.fontColor || fg)};` +
+    `--is:${(+k.iconSize || 100) / 100};--ls:${(+k.labelSize || 100) / 100 * (+G.fontSize || 100) / 100};--io:${(k.imageOpacity ?? 100) / 100 * mo('image')};--icop:${mo('icon')};--top:${mo('text')};` +
+    `--iz:${(+k.imageZoom || 100) / 100};--ix:${+k.imageX || 0}%;--iy:${+k.imageY || 0}%` +
+    (lp === 'free' ? `;--lx:${k.labelX ?? 50}%;--ly:${k.labelY ?? 50}%` : '') + D.vars;
+  // 모든 모니터를 같이 바꾸는 밝기·명암 버튼은 이름 앞에 '전체' (모니터별 버튼과 헷갈리지 않게)
+  if (isSlider(k) && ['brightness', 'contrast'].includes(k.action.target) && (!k.action.monitor || k.action.monitor === 'all') && L.label && !String(L.label).startsWith('전체')) L.label = '전체 ' + L.label;
+  const mon = isSlider(k) && ['brightness', 'contrast'].includes(k.action.target) && k.action.monitor && k.action.monitor !== 'all' ? S.state.monNames?.[k.action.monitor] || '' : '';
+  const fill = isSlider(k) ? `<span class="fill" style="height:${Math.max(0, levelOf(k.action))}%"></span>` : '';
+  const run = !o.preview && S.state.run?.[k.id] ? '<span class="run"></span>' : '';
+  const attrs = o.preview ? '' : `data-pos="${o.pos}" data-id="${esc(k.id)}" ${o.drag ? 'draggable="true"' : ''}`;
+  return `<button class="${cls} ${D.cls}" ${attrs} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${fill}${ico ? `<span class="ico">${ico}</span>` : ''}${showLabel ? `<span class="lbl">${esc(L.label)}</span>` : ''}${run}${mon ? `<span class="mname">${esc(mon)}</span>` : ''}${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
+}
+function navKeyHTML(kind) {
+  const showLabel = S.cfg.settings.showLabels !== false;
+  if (kind === 'back') return `<button class="key back ${showLabel ? '' : 'nolabel'}" data-pos="-1" data-nav="back" style="--fg:#f0f0f0"><span class="ico">${svg('arrow-left', 1.8)}</span>${showLabel ? '<span class="lbl">뒤로</span>' : ''}</button>`;
+  const prev = kind === 'prev', dim = prev ? S.sub <= 0 : S.sub >= S.subPages - 1;
+  return `<button class="key nav ${dim ? 'navdim' : ''} ${showLabel ? '' : 'nolabel'}" data-nav="${kind}" style="--fg:${dim ? '#4a4a4a' : '#f0f0f0'}"><span class="ico">${svg(prev ? 'arrow-left' : 'arrow-right', 1.8)}</span>${showLabel ? `<span class="lbl">${prev ? '이전' : `다음 ${S.sub + 1}/${S.subPages}`}</span>` : ''}</button>`;
+}
+
+// ---------------- 화면 ----------------
+function render() {
+  if (!S.cfg) return;
+  localStorage.setItem('deck.dev', S.devId);
+  document.body.classList.toggle('edit', S.edit);
+  document.body.classList.toggle('ed-narrow', S.edit && narrow());
+  document.documentElement.style.setProperty('--kfont', S.cfg.settings.font ? `"${S.cfg.settings.font.replace(/"/g, '')}", var(--uifont)` : 'var(--uifont)');
+  document.title = S.editorMode ? 'MyDeck 편집' : 'MyDeck';
+  $('.ctx')?.remove();
+  if (S.edit) renderEditor(); else renderViewer();
+  setOnline(S.online);
+}
+
+/// 버튼판 보기 (폰·아이패드)
+function renderViewer() {
+  const p = prof(), chain = folderChain();
+  $('#app').innerHTML = `
+    <div class="top">
+      <button class="chip strong" data-act="profiles" title="프로필">${esc(p?.name || '프로필')}${profsOf(S.devId).length > 1 ? svg('arrow-down') : ''}</button>
+      ${chain.length ? `<span class="crumb">› ${esc(chain.map(k => k.label || '폴더').join(' › '))}</span>` : ''}
+      <span class="sp"></span>
+      <span class="acts"></span>
+    </div>
+    <div class="offline" hidden>PC 연결 끊김 · 다시 연결 중…</div>
+    <div class="deck"><div class="grid"></div></div>
+    <div class="pager"></div>`;
+  $('.pager').addEventListener('click', e => {
+    const b = e.target.closest('[data-go]');
+    if (!b) return;
+    const i = +b.dataset.go, cur = S.subPages > 1 ? S.sub : S.page;
+    if (i !== cur) flipTo(i);
+  });
+  $('[data-act=profiles]').onclick = profileMenu;
+  drawTopActs();
+  renderGrid();
+  bindViewer($('.grid'));
+  bindSwipe($('.deck'));
+}
+
+function profileMenu(e) {
+  const list = profsOf(S.devId);
+  if (list.length < 2) return;
+  ctxMenu(e, list.map(p => [p.name + (p.id === S.profId ? '  ✓' : ''), async () => {
+    try { await api('/api/profile', { device: S.devId, profile: p.id }); S.profId = p.id; S.page = 0; S.folders = []; render(); } catch (err) { toast(err.message, true); }
+  }]));
+}
+
+/// 칸 크기: 화면에 맞추되 기기 배열(칸×줄)은 그대로
+function sizeGrid(grid, area) {
+  const d = dev(), cols = d.cols, rows = d.rows;
+  // 폰 편집 화면은 아래로 스크롤되니까 너비에만 맞춤
+  const W = area.clientWidth - (S.edit ? 32 : 24), H = S.edit && narrow() ? 9999 : area.clientHeight - (S.edit ? 80 : 24);
+  const gapR = 4 / 76;   // 칸 사이 간격: 칸 크기의 약 5%
+  let t = Math.floor(Math.min(W / (cols + (cols - 1) * gapR), (H > 120 ? H : 9999) / (rows + (rows - 1) * gapR)));
+  if (S.edit) t = Math.min(t, 96);
+  t = Math.max(40, t);
+  grid.style.setProperty('--cols', cols);
+  grid.style.setProperty('--tile', t + 'px');
+  grid.style.setProperty('--gap', Math.max(2, Math.round(t * gapR)) + 'px');
+}
+
+let dragging = false;
+function gridHTML(list) {
+  return list.map(c => {
+    if (c.kind === 'back' || c.kind === 'prev' || c.kind === 'next') return navKeyHTML(c.kind);
+    if (c.kind === 'key') return keyHTML(c.key, { pos: c.pos, sel: S.edit && S.sel === c.pos, drag: false });
+    const hidden = !S.edit && dev().kind === 'virtual' && dev().vsd?.hideEmpty;
+    return `<div class="key slot ${hidden ? 'hidden' : ''} ${S.edit && S.sel === c.pos ? 'selk' : ''}" data-pos="${c.pos}"></div>`;
+  }).join('');
+}
+/// 배경: 프로필이 '하나로'(bgMode one)면 모든 장·폴더가 같은 배경(넘겨도 가만히), 아니면 페이지마다
+const bgOne = (p = prof()) => p?.bgMode === 'one';
+const pageBg = () => S.pinned ? '' : bgOne() ? prof()?.background || '' : !inFolder() ? prof()?.pages[S.page]?.background : '';
+// 배경 그림은 ::before 에 그려서 불투명도(버튼판 설정 '배경')를 따로 줌
+function paintBg(grid, bg) {
+  grid.classList.toggle('bgimg', !!bg);
+  grid.style.setProperty('--bgimg', bg ? `url("${bg}")` : 'none');
+  grid.style.setProperty('--bgo', clampN(dev()?.op?.bg ?? 100, 0, 100, 100) / 100);
+}
+/// soft: 상태(볼륨·켜짐 등)만 바뀌었을 때. 바뀐 버튼만 갈아 끼움
+/// (매번 전부 새로 그리면 GIF가 처음부터 다시 돌고, 흐림 효과를 폰이 전부 다시 계산해서 무거움)
+function renderGrid({ soft = false } = {}) {
+  const grid = $('.grid');
+  if (!grid || !S.cfg) return;
+  const html = gridHTML(cells());
+  if (soft && grid._h != null) {
+    if (html === grid._h && grid.children.length === grid._parts?.length) return;
+    const tpl = document.createElement('template'); tpl.innerHTML = html;
+    const nk = [...tpl.content.children], parts = nk.map(n => n.outerHTML), ok = [...grid.children];
+    if (grid._parts?.length === nk.length && ok.length === nk.length) {
+      nk.forEach((n, i) => { if (parts[i] !== grid._parts[i]) ok[i].replaceWith(n); });
+      grid._h = html; grid._parts = parts;
+      return;
+    }
+  }
+  grid.innerHTML = html;
+  grid._h = html; grid._parts = [...grid.children].map(n => n.outerHTML);
+  grid.classList.toggle('arrange', !!S.arrange && !S.edit);
+  paintBg(grid, pageBg());
+  if (S.edit) { renderPageBar(); renderCrumbs(); markEmptyHint(grid); } else renderPager();
+  sizeGrid(grid, grid.parentElement);
+}
+/// 편집 화면에서 페이지가 비어 있으면: 첫 칸이 깜빡이고 동작 목록이 그쪽으로 살짝 밀림 (끌어다 놓으라는 뜻, 글 대신)
+function markEmptyHint(grid) {
+  const empty = !grid.querySelector('.key[data-id]');
+  if (empty) grid.querySelector('.key.slot')?.classList.add('hintslot');
+  $('.ed .lib')?.classList.toggle('hint', empty && !narrow());
+}
+// 동작 목록에서 끄는 동안: 놓을 수 있는 빈 칸이 숨 쉬듯 빛남
+document.addEventListener('dragstart', e => { if (e.target.closest?.('[data-lib],[data-dw]')) document.body.classList.add('libdragging'); });
+for (const ev of ['dragend', 'drop']) document.addEventListener(ev, () => document.body.classList.remove('libdragging'));
+
+/// 버튼판 아래 페이지 표시: 점(누르면 그 페이지로) + 지금/전체. 폴더가 여러 장이면 그 장 수
+function renderPager() {
+  const box = $('.pager');
+  if (!box) return;
+  const sub = S.subPages > 1;
+  const total = sub ? S.subPages : inFolder() ? 1 : (prof()?.pages.length || 1);
+  const cur = sub ? S.sub : S.page;
+  box.hidden = total < 2;
+  if (total < 2) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="dots ${total > 6 ? 'dense' : ''}">${Array.from({ length: total }, (_, i) =>
+    `<button class="${i === cur ? 'on' : ''}" data-go="${i}" aria-label="${i + 1}페이지"><i></i></button>`).join('')}</div>
+    <span class="pgnum">${cur + 1} / ${total}</span>`;
+}
+addEventListener('resize', () => { if (S.cfg) { const g = $('.grid'); if (g) sizeGrid(g, g.parentElement); } });
+
+// ---------------- 누르기 (보기 화면) ----------------
+let quietBusy = false;
+function quietPress(k) {
+  if (quietBusy) return;
+  quietBusy = true;
+  api('/api/press', { key: k.id, how: 'press', device: S.devId, folder: inFolder() ? S.folders.at(-1) : '' }).catch(() => { }).finally(() => { quietBusy = false; });
+}
+let lvTimer = null, lvPending = null;
+function sendLevel(a, value) {
+  lvPending = { target: a.target || 'output', value, monitor: a.monitor || 'all', site: a.site || 'all', slot: a.slot || 0 };
+  if (lvTimer) return;
+  const flush = async () => {
+    const p = lvPending; lvPending = null;
+    if (!p) { lvTimer = null; return; }
+    try { await api('/api/volume', p); } catch (_) { }
+    lvTimer = setTimeout(flush, 50);
+  };
+  lvTimer = setTimeout(flush, 0);
+}
+function setLocalLevel(k, v, el) {
+  const a = k.action, t = a.target || 'output';
+  if (t === 'brightness' || t === 'contrast') { const m = S.state.mon || {}; for (const key of (a.monitor && a.monitor !== 'all' ? [a.monitor] : Object.keys(m))) if (m[key]) m[key][t === 'contrast' ? 'c' : 'b'] = v; }
+  else if (t === 'mic') S.state.micVol = v;
+  else if (t === 'site') { const s = S.state.site || {}; for (const n of (a.site && a.site !== 'all' ? [a.site] : Object.keys(s))) if (s[n]) s[n].vol = v; }
+  else if (t === 'mvTile') { const tl = S.state.mv?.tiles?.find(x => x.slot === +a.slot); if (tl) tl.vol = v; }
+  else S.state.vol = v;
+  const f = $('.fill', el); if (f) f.style.height = v + '%';
+  const l = $('.lbl', el); if (l) l.textContent = look(k).label;
+  sendLevel(a, v);
+}
+
+let rep = null, suppressUntil = 0;
+function stopRepeat() { if (!rep) return; clearTimeout(rep.t); if (rep.fired) suppressUntil = Date.now() + 400; rep = null; dragging = false; }
+for (const ev of ['pointerup', 'pointercancel', 'blur']) addEventListener(ev, stopRepeat, true);
+document.addEventListener('visibilitychange', stopRepeat);
+
+const keyAt = pos => cells().find(c => c.pos === pos && c.kind === 'key')?.key;
+const hasHold = k => !!k.logic?.hold || (k.action?.type === 'program' && k.action.hold && k.action.hold !== 'none');
+const hasDouble = k => !!k.logic?.double;
+
+let cancelPress = () => { };
+function bindViewer(grid) {
+  let sl = null, holdT = null, held = false, dbl = null, arrT = null, p0 = null;
+  cancelPress = () => {
+    clearTimeout(holdT); clearTimeout(arrT);
+    $$('.key.down').forEach(n => n.classList.remove('down'));
+    stopRepeat();
+    sl = null;
+    suppressUntil = Date.now() + 400;
+  };
+  grid.addEventListener('pointerdown', e => {
+    const nav = e.target.closest('[data-nav]');
+    if (nav) {
+      if (nav.dataset.nav === 'back') { held = false; clearTimeout(holdT); holdT = setTimeout(() => { held = true; S.folders = []; S.sub = 0; render(); }, 550); }
+      return;
+    }
+    const el = e.target.closest('.key[data-id]');
+    if (!el) return;
+    const k = keyAt(+el.dataset.pos);
+    // 옮기기 모드: 누르면 바로 들어 올려서 끌기
+    if (S.arrange) { if (movable(k)) startKeyDrag(el, e.clientX, e.clientY); return; }
+    // 아이폰처럼 꾹 누르면 옮기기 모드 (잠금이 꺼져 있을 때. 길게 누르기·계속 실행 동작이 있는 버튼은 그 동작이 먼저)
+    clearTimeout(arrT);
+    p0 = { x: e.clientX, y: e.clientY };
+    if (movable(k) && !layoutLocked() && !hasHold(k) && !(k.repeat && !NO_REPEAT.includes(k.action?.type))) {
+      arrT = setTimeout(() => {
+        if (!p0) return;
+        const pid = e.pointerId;
+        cancelPress(); held = true;
+        try { el.releasePointerCapture(pid); } catch { }
+        navigator.vibrate?.(15);
+        enterArrange();
+        startKeyDrag(el, p0.lx ?? p0.x, p0.ly ?? p0.y);
+      }, 550);
+    }
+    if (!k || S.state.off?.[k.id]) return;
+    el.classList.add('down');
+    held = false;
+    if (isSlider(k)) {
+      sl = { k, el, x: e.clientX, y: e.clientY, start: Math.max(0, levelOf(k.action)), moved: false, h: el.getBoundingClientRect().height };
+      el.setPointerCapture(e.pointerId);
+    } else if (hasHold(k)) {
+      holdT = setTimeout(() => { held = true; el.classList.remove('down'); doPress(el, k, 'hold'); }, 500);
+    } else if (k.repeat && !NO_REPEAT.includes(k.action?.type)) {
+      stopRepeat();
+      const r = rep = { fired: false, iv: 130 };
+      dragging = true;
+      const tick = () => { if (rep !== r) return; r.fired = true; quietPress(k); r.iv = Math.max(45, r.iv * 0.8); r.t = setTimeout(tick, r.iv); };
+      r.t = setTimeout(tick, 400);
+    }
+  });
+  grid.addEventListener('pointermove', e => {
+    // 꾹 누르기 도중 손가락이 움직이면 옮기기 모드 취소 (넘기기·슬라이더)
+    if (p0) { p0.lx = e.clientX; p0.ly = e.clientY; if (Math.hypot(e.clientX - p0.x, e.clientY - p0.y) > 8) { clearTimeout(arrT); p0 = null; } }
+    if (!sl || sl.off) return;
+    const dy = sl.y - e.clientY, dx = e.clientX - sl.x;
+    if (!sl.moved) {
+      // 방향을 먼저 봄: 위아래면 슬라이더 조절, 옆이면 페이지 넘기기에 양보 (넘기기와 같은 8px 기준)
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) >= Math.abs(dy)) { sl.el.classList.remove('down'); sl.off = true; return; }
+      sl.moved = true; dragging = true; S.sliding = true;
+    }
+    setLocalLevel(sl.k, Math.min(100, Math.max(0, Math.round(sl.start + dy * 100 / (sl.h * 2)))), sl.el);
+  });
+  const end = () => {
+    clearTimeout(holdT); clearTimeout(arrT); p0 = null;
+    $$('.key.down').forEach(n => n.classList.remove('down'));
+    if (sl) { const s = sl; sl = null; dragging = false; if (s.moved || s.off) suppressUntil = Date.now() + 400; }
+    S.sliding = false;
+  };
+  grid.addEventListener('pointerup', end);
+  grid.addEventListener('pointercancel', end);
+  grid.addEventListener('contextmenu', e => e.preventDefault());
+  grid.addEventListener('wheel', e => {
+    const el = e.target.closest('.key.slider[data-id]');
+    if (!el) return;
+    e.preventDefault();
+    const k = keyAt(+el.dataset.pos), step = +k.action.step || 2;
+    setLocalLevel(k, Math.min(100, Math.max(0, levelOf(k.action) + (e.deltaY < 0 ? step : -step))), el);
+  }, { passive: false });
+  grid.addEventListener('click', e => {
+    if (Date.now() < suppressUntil) return;
+    // 옮기기 모드에서는 눌러도 실행 안 함. 빈 곳을 누르면 끝
+    if (S.arrange) { if (!e.target.closest('.key[data-id]')) exitArrange(); return; }
+    const nav = e.target.closest('[data-nav]');
+    if (nav) {
+      if (held) return;
+      if (nav.dataset.nav === 'back') { S.folders.pop(); S.sub = 0; return render(); }
+      return flipSub(nav.dataset.nav === 'next' ? 1 : -1);
+    }
+    const el = e.target.closest('.key[data-id]');
+    if (!el || held) return;
+    const k = keyAt(+el.dataset.pos);
+    if (!k) return;
+    if (S.state.off?.[k.id]) return toast('연결 안 됨', true);
+    if (hasDouble(k)) {
+      if (dbl && dbl.id === k.id) { clearTimeout(dbl.t); dbl = null; return doPress(el, k, 'double'); }
+      dbl = { id: k.id, t: setTimeout(() => { dbl = null; doPress(el, k, 'press'); }, 280) };
+      return;
+    }
+    doPress(el, k, 'press');
+  });
+}
+
+// ---------------- 꾹 눌러서 옮기기 (아이폰 홈 화면처럼) ----------------
+const layoutLocked = () => !!dev()?.layoutLocked;
+const movable = k => !!k && !k._pinned && (!k.id?.startsWith('__') || (inFolder() && !!contOf().auto));
+function enterArrange() {
+  if (S.arrange) return;
+  S.arrange = true;
+  $('.grid')?.classList.add('arrange');
+  drawTopActs();
+}
+function exitArrange() {
+  if (!S.arrange) return;
+  S.arrange = false;
+  $('.grid')?.classList.remove('arrange');
+  drawTopActs();
+}
+function toggleLock() {
+  const now = !layoutLocked();
+  edit(cfg => { const d = devById(S.devId, cfg); if (d) d.layoutLocked = now; }, { inspector: false });
+  if (now) exitArrange();
+  drawTopActs();
+  toast(now ? '배치 잠금' : '배치 잠금 해제');
+}
+/// 보기 화면 위 오른쪽 버튼: 평소 = 잠금·편집·설정, 옮기기 중 = 완료
+function drawTopActs() {
+  const box = $('.top .acts');
+  if (!box) return;
+  const lk = layoutLocked();
+  box.innerHTML = S.arrange
+    ? `<span class="dim arrhint">끌어서 이동</span><button class="btn primary" data-act="arrdone">완료</button>`
+    : `${connHTML()}<button class="tool ${lk ? 'on' : ''}" data-act="lock" title="${lk ? '배치 잠김: 눌러서 풀기' : '배치 잠그기 (꾹 눌러도 안 옮겨지게)'}">${svg(lk ? 'lock' : 'unlock')}</button>
+       <button class="tool" data-act="edit" title="편집">${svg('pencil')}</button>
+       <button class="tool" data-act="settings" title="설정">${svg('sliders')}</button>`;
+  $('[data-act=arrdone]', box)?.addEventListener('click', exitArrange);
+  $('[data-act=lock]', box)?.addEventListener('click', toggleLock);
+  $('[data-act=edit]', box)?.addEventListener('click', () => { S.edit = true; S.arrange = false; S.profId = prof().id; S.sel = null; render(); });
+  $('[data-act=settings]', box)?.addEventListener('click', openSettings);
+}
+/// 지금 보고 있는 곳 (페이지·폴더·고정 키)
+const ctxNow = () => ({ page: S.page, folders: [...S.folders], pinned: !!S.pinned });
+const sameCtx = (a, b) => a.page === b.page && a.pinned === b.pinned && a.folders.join('/') === b.folders.join('/');
+/// ctx 위치의 키 묶음 (S를 잠깐 바꿔서 contOf로)
+function contAt(cfg, ctx) {
+  const sv = [S.page, S.folders, S.pinned];
+  S.page = ctx.page; S.folders = ctx.folders; S.pinned = ctx.pinned;
+  try { return contOf(cfg); } finally { [S.page, S.folders, S.pinned] = sv; }
+}
+const rerender = () => { if (S.edit) renderEditor(); else render(); };
+
+/// 버튼 하나를 들어서 손가락(마우스)을 따라 움직이고, 놓은 칸으로 옮기기 (사이 키는 한 칸씩 밀림)
+/// 들고 있는 채로: 화면 왼쪽·오른쪽 끝이나 뒤로·이전·다음 칸에 잠깐 대고 있으면 그쪽으로 넘어감. 휠로도 넘김
+function startKeyDrag(el, x, y) {
+  const from = +el.dataset.pos, r = el.getBoundingClientRect();
+  const src = ctxNow(), srcKey = keyAt(from), srcId = srcKey?.id;
+  const srcAuto = inFolder() && !!contOf().auto;
+  const canLeave = !srcAuto && !srcKey?._pinned;   // 자동 폴더 안 버튼은 그 폴더 안에서만
+  const ghost = el.cloneNode(true);
+  ghost.classList.add('ghostkey');
+  ghost.classList.remove('down', 'selk', 'lifting');
+  Object.assign(ghost.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  ghost.style.setProperty('--tile', r.width + 'px');
+  document.body.appendChild(ghost);
+  S.sliding = true;   // 끄는 동안 밀어서 넘기기 안 함
+  S.carrying = true;
+  let grid, slots = [], to = -1, toEmpty = false, last = { x, y };
+  const here = () => sameCtx(ctxNow(), src);
+  // 칸 위치는 처음 배치 기준으로 (비켜 준 키 때문에 목표 칸이 흔들리지 않게)
+  const measure = () => {
+    grid = $('.grid');
+    if (!grid) { slots = []; return; }
+    slots = $$('[data-pos]', grid).filter(c => +c.dataset.pos >= 0).map(c => ({ el: c, pos: +c.dataset.pos, rect: c.getBoundingClientRect(), x: c.offsetLeft, y: c.offsetTop }));
+    if (here()) $(`[data-pos="${from}"]`, grid)?.classList.add('lifting');
+  };
+  const rectOf = pos => slots.find(c => c.pos === pos)?.rect;
+  const slotOf = pos => slots.find(c => c.pos === pos);
+  // 다른 곳에 놓을 때: 놓은 칸부터 다음 빈 칸까지 한 칸씩 밀림 (빈 칸이 없으면 맞바꿈)
+  const chain = () => {
+    const ps = slots.map(c => c.pos).sort((a, b) => a - b), i = ps.indexOf(to);
+    if (i < 0) return null;
+    for (let j = i + 1; j < ps.length; j++) if (!slotOf(ps[j]).el.dataset.id) return ps.slice(i, j + 1);
+    return null;
+  };
+  const newPos = p => {
+    if (to < 0 || toEmpty) return p;
+    if (here()) {
+      if (to === from) return p;
+      if (from < to && p > from && p <= to) return p - 1;
+      if (from > to && p >= to && p < from) return p + 1;
+      return p;
+    }
+    const ch = chain();
+    const i = ch ? ch.indexOf(p) : -1;
+    return i >= 0 && i < ch.length - 1 ? ch[i + 1] : p;
+  };
+  const reflow = () => {
+    for (const c of slots) {
+      if (!c.el.dataset.id || (here() && c.pos === from)) continue;
+      const np = newPos(c.pos), b = slotOf(np);
+      c.el.style.translate = np !== c.pos && b ? `${b.x - c.x}px ${b.y - c.y}px` : '';
+    }
+  };
+  // ----- 넘기기 -----
+  let dwell = null, wheelAt = 0;
+  const after = () => { to = -1; measure(); setTimeout(() => { if (ghost.isConnected) { measure(); reflow(); } }, 240); };
+  const flip = d => {
+    const info = pagesInfo();
+    if (!info.sub && !canLeave) return false;
+    const before = info.cur;
+    flipSub(d);
+    if (pagesInfo().cur === before) return false;
+    after();
+    return true;
+  };
+  const goBack = () => {
+    if (!canLeave || !inFolder()) return;
+    S.folders.pop(); S.sub = 0; S.sel = null;
+    rerender(); after();
+  };
+  const clearDwell = () => { if (dwell) { clearTimeout(dwell.t); dwell.el?.classList.remove('dwell'); grid?.classList.remove('edgeL', 'edgeR'); dwell = null; } };
+  const startDwell = (kind, el2, fn) => {
+    if (dwell?.kind === kind && dwell.el === el2) return;
+    clearDwell();
+    dwell = { kind, el: el2 };
+    if (kind === 'L') grid?.classList.add('edgeL'); else if (kind === 'R') grid?.classList.add('edgeR'); else el2?.classList.add('dwell');
+    const run = () => { fn(); if (dwell) { const k = dwell.kind; clearDwell(); if (k === 'L' || k === 'R') checkEdge(last.x, last.y); } };
+    dwell.t = setTimeout(run, 600);
+  };
+  const checkEdge = (cx, cy) => {
+    if (!grid) return clearDwell();
+    const g = grid.getBoundingClientRect(), edge = Math.max(18, Math.min(40, g.width * 0.07));
+    const inY = cy >= g.top - 40 && cy <= g.bottom + 40;
+    const nav = document.elementFromPoint(cx, cy)?.closest('[data-nav]');
+    if (nav && grid.contains(nav)) {
+      const n = nav.dataset.nav;
+      if (n === 'back') { if (canLeave) return startDwell('back', nav, goBack); return clearDwell(); }
+      if (n === 'next' || n === 'prev') return startDwell(n, nav, () => flip(n === 'next' ? 1 : -1));
+    }
+    if (inY && cx < g.left + edge) return startDwell('L', null, () => flip(-1));
+    if (inY && cx > g.right - edge) return startDwell('R', null, () => flip(1));
+    clearDwell();
+  };
+  const wheel = e => {
+    e.preventDefault(); e.stopPropagation();
+    const now = Date.now();
+    if (now - wheelAt < 300 || Math.abs(e.deltaY) < 1) return;
+    wheelAt = now;
+    clearDwell();
+    flip(e.deltaY > 0 ? 1 : -1);
+  };
+  // ----- 움직이기 -----
+  const move = e => {
+    e.preventDefault?.();
+    last = { x: e.clientX, y: e.clientY };
+    ghost.style.transform = `translate(${e.clientX - x}px, ${e.clientY - y}px)`;
+    checkEdge(e.clientX, e.clientY);
+    const c = slots.find(c => e.clientX >= c.rect.left && e.clientX <= c.rect.right && e.clientY >= c.rect.top && e.clientY <= c.rect.bottom);
+    if (!c) return;   // 칸 사이 틈: 그대로
+    let t;
+    if (here() && c.pos === from) t = from;
+    else if (!c.el.dataset.id) t = c.pos;
+    else if (movable(keyAt(c.pos))) t = c.pos;
+    else return;
+    if (t === to) return;
+    to = t; toEmpty = !c.el.dataset.id;
+    reflow();
+  };
+  const up = e => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+    removeEventListener('wheel', wheel, { capture: true });
+    clearDwell();
+    S.sliding = false; S.carrying = false;
+    suppressUntil = Date.now() + 350;
+    const fin = () => { ghost.remove(); $$('.key.lifting').forEach(n => n.classList.remove('lifting')); for (const c of slots) c.el.style.translate = ''; };
+    // 편집 화면: 서랍(오른쪽 목록)에 놓으면 서랍에 넣기
+    if (S.edit && e?.type === 'pointerup' && here() && document.elementFromPoint(e.clientX, e.clientY)?.closest('.lib')) { fin(); return keyToDrawer(from); }
+    if (to < 0 || (here() && to === from)) {
+      to = -1; reflow();
+      ghost.style.transition = 'transform .15s ease-out';
+      if (here()) ghost.style.transform = 'none';
+      else { ghost.style.transition = 'opacity .15s'; ghost.style.opacity = '0'; }
+      setTimeout(fin, 160);
+      if (!here()) { Object.assign(S, { page: src.page, folders: [...src.folders], pinned: src.pinned, sub: 0 }); rerender(); }
+      return;
+    }
+    // 놓은 칸으로 쏙 들어간 뒤 저장
+    const b = rectOf(to);
+    ghost.style.transition = 'transform .15s ease-out';
+    ghost.style.transform = b ? `translate(${b.left - r.left}px, ${b.top - r.top}px)` : 'none';
+    const f = from, t = to, empty = toEmpty, same = here(), ch = same ? null : chain();
+    setTimeout(() => {
+      edit(cfg => {
+        if (same) {
+          const c = contOf(cfg);
+          if (c.auto) return placeInAuto(c, f, t, empty);
+          const k = c.keys, moving = k[f];
+          if (!moving) return;
+          delete k[f];
+          if (!empty && k[t]) {
+            if (f < t) { for (let q = f + 1; q <= t; q++) if (k[q]) { k[q - 1] = k[q]; delete k[q]; } }
+            else { for (let q = f - 1; q >= t; q--) if (k[q]) { k[q + 1] = k[q]; delete k[q]; } }
+          }
+          k[t] = moving;
+          return;
+        }
+        const sc = contAt(cfg, src), tc = contOf(cfg);
+        const moving = sc.keys?.[f];
+        if (!moving || moving.id !== srcId) return;
+        delete sc.keys[f];
+        tc.keys ??= {};
+        if (!empty && tc.keys[t]) {
+          if (ch) { for (let i = ch.length - 1; i > 0; i--) { if (tc.keys[ch[i - 1]]) tc.keys[ch[i]] = tc.keys[ch[i - 1]]; } }
+          else sc.keys[f] = tc.keys[t];   // 이 화면에 빈 칸이 없으면 맞바꿈
+        }
+        tc.keys[t] = moving;
+      }, { inspector: false });
+      if (S.edit) { S.sel = t; drawInspector?.(); }
+      fin();
+    }, 160);
+  };
+  measure();
+  ghost.style.transform = 'none';
+  addEventListener('pointermove', move, { passive: false });
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+  addEventListener('wheel', wheel, { passive: false, capture: true });
+}
+
+/// 자동 폴더(멀티뷰 등) 안에서 옮기기: 버튼마다 자리를 폴더에 기억 (place: {id: 칸})
+function placeInAuto(c, f, t, empty) {
+  const items = placeAuto(c, S.state.dyn?.[c.id], dev()?.cols || 5);
+  const np = p => {
+    if (empty || t === f) return p;
+    if (f < t && p > f && p <= t) return p - 1;
+    if (f > t && p >= t && p < f) return p + 1;
+    return p;
+  };
+  const place = {};
+  for (const [p, k] of items) place[k.id] = p === f ? t : np(p);
+  c.place = place;
+}
+
+const flipSub = d => flipTo((S.subPages > 1 ? S.sub : S.page) + d);
+/// i번째 장으로 (폴더가 여러 장이면 폴더 안의 장, 아니면 페이지)
+function flipTo(i) {
+  let d;
+  if (S.subPages > 1) { const k = Math.max(0, Math.min(S.subPages - 1, i)); if (k === S.sub) return; d = k > S.sub ? 1 : -1; S.sub = k; }
+  else if (!inFolder() && (prof()?.pages.length || 1) > 1) { const k = Math.max(0, Math.min(prof().pages.length - 1, i)); if (k === S.page) return; d = k > S.page ? 1 : -1; S.page = k; }
+  else return;
+  if (S.edit) { S.sel = null; renderEditor(); } else render();
+  const g = $('.grid'); g?.classList.add(d > 0 ? 'flipR' : 'flipL'); setTimeout(() => g?.classList.remove('flipR', 'flipL'), 220);
+}
+/// 지금 넘길 수 있는 장: {total, cur, sub(폴더 안의 장인지)}
+function pagesInfo() {
+  if (S.subPages > 1) return { total: S.subPages, cur: S.sub, sub: true };
+  if (!inFolder() && !S.pinned) return { total: prof()?.pages.length || 1, cur: S.page, sub: false };
+  return { total: 1, cur: 0, sub: false };
+}
+/// i번째 장의 칸 HTML (상태를 잠깐 바꿔서 그리고 되돌림)
+function pageHTMLAt(i, sub) {
+  const save = [S.page, S.sub, S.subPages];
+  if (sub) S.sub = i; else S.page = i;
+  const h = gridHTML(cells()), bg = pageBg();
+  [S.page, S.sub, S.subPages] = save;
+  return { h, bg };
+}
+
+/// 옆으로 밀어서 넘기기: 화면이 손가락을 그대로 따라오고, 옆 장이 붙어서 들어옴.
+/// 놓았을 때 4분의 1 넘게 밀었거나 빠르게 튕기면 넘어가고, 아니면 제자리로. 처음·끝 장에서는 고무줄처럼 조금만 밀림.
+let swipeMouse = null, swipeMouseBound = false;
+function bindSwipe(area) {
+  let t = null;   // 진행 중인 터치·마우스 끌기
+  const reset = () => {
+    if (t) { for (const g of t.ghosts || []) g?.remove(); if (t.fixBg && t.grid) { t.grid.style.backgroundPosition = ''; t.grid.style.backgroundRepeat = ''; } }
+    t = null; S.swiping = false;
+  };
+  const place = (dx, anim) => {
+    const tr = anim ? 'transform .24s cubic-bezier(.2,.8,.2,1)' : 'none';
+    // 배경 하나: 배경을 판마다 그린 채 움직인 만큼 반대로 밀어서 제자리에 있는 것처럼 보이게
+    // (배경을 따로 깔면 아이폰에서 버튼 흐림이 배경을 못 잡아 넘기는 동안 이상해짐)
+    const set = (el, x) => { if (el) { el.style.transition = anim ? tr + ', background-position .24s cubic-bezier(.2,.8,.2,1)' : tr; el.style.transform = `translate3d(${x}px,0,0)`; if (t.fixBg) el.style.backgroundPosition = `calc(50% - ${x}px) 50%`; } };
+    set(t.grid, dx); set(t.ghosts[0], dx - t.dist); set(t.ghosts[1], dx + t.dist);
+  };
+  const ghost = (i) => {
+    if (i < 0 || i >= t.info.total) return null;
+    const { h, bg } = pageHTMLAt(i, t.info.sub);
+    const g = document.createElement('div');
+    g.className = 'grid ghost';
+    g.setAttribute('style', t.grid.getAttribute('style') || '');
+    g.innerHTML = h; paintBg(g, t.fixBg || bg);
+    if (t.fixBg) g.style.backgroundRepeat = 'no-repeat';
+    g.style.position = 'absolute'; g.style.margin = '0';
+    g.style.left = t.grid.offsetLeft + 'px'; g.style.top = t.grid.offsetTop + 'px';
+    area.appendChild(g);
+    return g;
+  };
+  const begin = (x, y, ts, mouse) => {
+    if (t?.settling) return;
+    reset();
+    if (S.sliding) return;
+    t = { x0: x, y0: y, lock: null, dx: 0, hist: [[x, ts]], mouse };
+  };
+  area.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) { if (!t?.settling) reset(); return; }
+    begin(e.touches[0].clientX, e.touches[0].clientY, e.timeStamp, false);
+  }, { passive: true });
+  // PC 마우스: 보기 화면에서 끌어서 넘기기 (편집 화면에서는 마우스 끌기가 키 옮기기라서 안 함)
+  area.addEventListener('mousedown', e => {
+    if (e.button !== 0 || S.edit || e.target.closest('.pager, button:not(.key), input, select')) return;
+    begin(e.clientX, e.clientY, e.timeStamp, true);
+  });
+  // 창 전체 마우스 이벤트는 한 번만 걸고, 지금 화면의 넘기기에 넘겨줌 (다시 그릴 때마다 쌓이지 않게)
+  swipeMouse = {
+    move: e => {
+      if (!t?.mouse || t.settling) return;
+      if (!(e.buttons & 1)) return end(e);
+      move(e.clientX, e.clientY, e.timeStamp, e);
+    },
+    up: e => { if (t?.mouse) end(e); },
+  };
+  if (!swipeMouseBound) {
+    swipeMouseBound = true;
+    window.addEventListener('mousemove', e => swipeMouse?.move(e));
+    window.addEventListener('mouseup', e => swipeMouse?.up(e));
+  }
+  area.addEventListener('touchmove', e => { if (t && !t.mouse) move(e.touches[0].clientX, e.touches[0].clientY, e.timeStamp, e); }, { passive: false });
+  function move(px, py, ts, e) {
+    if (!t || t.settling) return;
+    const p = { clientX: px, clientY: py }, dx = p.clientX - t.x0, dy = p.clientY - t.y0;
+    if (!t.lock) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      // 옆으로 먼저 움직였을 때만 넘기기 (슬라이더를 위아래로 끄는 중이면 안 함)
+      const info = pagesInfo();
+      if (S.sliding || Math.abs(dx) < Math.abs(dy) || info.total < 2) { t.lock = 'no'; return; }
+      t.lock = 'x'; t.info = info;
+      t.grid = $('.grid', area);
+      if (!t.grid) { t.lock = 'no'; return; }
+      t.dist = area.clientWidth;
+      // 배경 하나로: 배경은 제자리에 두고 키만 넘어가게 (place에서 배경 위치를 반대로 밂)
+      if (bgOne() && (t.fixBg = pageBg())) t.grid.style.backgroundRepeat = 'no-repeat';
+      t.ghosts = [ghost(info.cur - 1), ghost(info.cur + 1)];
+      t.x0 = p.clientX;   // 잠긴 지점부터 따라가야 툭 튀지 않음
+      S.swiping = true;
+      cancelPress();
+    }
+    if (t.lock !== 'x') return;
+    e.preventDefault();
+    let d = p.clientX - t.x0;
+    if ((d > 0 && !t.ghosts[0]) || (d < 0 && !t.ghosts[1])) d *= 0.3;   // 끝 장: 고무줄
+    t.dx = d;
+    t.hist.push([p.clientX, ts]); if (t.hist.length > 6) t.hist.shift();
+    place(d, false);
+  }
+  function end(e) {
+    if (!t || t.lock !== 'x' || t.settling) { if (t && !t.settling) reset(); return; }
+    suppressUntil = Date.now() + 400;
+    const h = t.hist, a = h[0], b = h[h.length - 1];
+    const v = b[1] > a[1] ? (b[0] - a[0]) / (b[1] - a[1]) : 0;   // px/ms
+    let dir = 0;
+    if ((t.dx < -t.dist * 0.25 || v < -0.45) && t.ghosts[1]) dir = 1;
+    else if ((t.dx > t.dist * 0.25 || v > 0.45) && t.ghosts[0]) dir = -1;
+    t.settling = true;
+    place(dir === 0 ? 0 : -dir * t.dist, true);
+    const tt = t;
+    setTimeout(() => {
+      if (t !== tt) return;
+      if (dir) {
+        if (tt.info.sub) S.sub = tt.info.cur + dir; else S.page = tt.info.cur + dir;
+        if (S.edit) S.sel = null;
+      }
+      tt.grid.style.transition = 'none'; tt.grid.style.transform = '';
+      reset();
+      if (dir) { if (S.edit) renderEditor(); else renderGrid(); }
+    }, 250);
+  }
+  area.addEventListener('touchend', e => { if (t && !t.mouse) end(e); });
+  area.addEventListener('touchcancel', e => { if (t && !t.mouse) end(e); });
+  area.addEventListener('wheel', e => { if (e.target.closest('.key.slider')) return; if (Math.abs(e.deltaY) < 20) return; e.preventDefault(); flipSub(e.deltaY > 0 ? 1 : -1); }, { passive: false });
+}
+
+async function doPress(el, k, how) {
+  const a = how === 'press' ? (k.state && S.state.on?.[k.id] && k.state.action?.type && k.state.action.type !== 'none' ? k.state.action : k.action) : k.logic?.[how] || (how === 'hold' ? k.action : null);
+  if (!a) return;
+  if (how === 'press' || k.logic?.[how]) {
+    if (a.type === 'folder' && !k.id.startsWith('__')) { S.folders.push(k.id); S.sub = 0; return render(); }
+    if (a.type === 'nav') { if (a.to === 'next') flipSub(1); else if (a.to === 'prev') flipSub(-1); else { S.page = Math.max(0, Math.min((prof()?.pages.length || 1) - 1, (+a.page || 1) - 1)); S.folders = []; render(); } return; }
+    if (a.type === 'pageIndicator' || a.type === 'none') return;
+    if (a.type === 'rgb' && a.mode === 'pick') return openColorPicker();
+  }
+  el.classList.add('busy');
+  try {
+    const r = await api('/api/press', { key: k.id, how, device: S.devId, folder: inFolder() ? S.folders.at(-1) : '' });
+    flash(el, r.ok);
+    if (!r.ok) toast(r.message, true);
+    if (a.type === 'profile') load();
+  } catch (e) { flash(el, false); if (e.status !== 401) toast(e.data?.message || e.message || 'PC 연결 실패', true); }
+  finally { el.classList.remove('busy'); }
+}
+function flash(el, ok) {
+  const k = $(`.key[data-id="${CSS.escape(el.dataset.id)}"]`) || el;
+  k.classList.remove('ok', 'err'); void k.offsetWidth; k.classList.add(ok ? 'ok' : 'err');
+}
+
+// ---------------- 편집 화면 ----------------
+function renderEditor() {
+  const d = dev(), p = prof();
+  const narrowEd = narrow();
+  const cfgOn = !narrowEd && innerWidth >= 1100;   // 넓은 화면: 서랍 옆에 설정 칸
+  const cfgKey = `${S.devId}|${p.id}`, oldCfg = $('.ed .cfgp'), cfgScroll = oldCfg?.scrollTop || 0;
+  // 버튼판 1줄, 프로필 1줄: 전부 옆으로 나열 (기본 프로필은 작은 점)
+  const chip = (kind, x, on, dot) => `<button class="pchip ${on ? 'on' : ''}" data-${kind}="${esc(x.id)}">${dot ? '<i class="pdot"></i>' : ''}${esc(x.name)}</button>`;
+  const devRow = `<div class="prow" id="e-devs">${S.cfg.devices.map(x => chip('dev', x, x.id === S.devId)).join('')}
+      <button class="pchip add" data-dev="__add" title="가상 버튼판 추가">${svg('plus')}</button>
+      <button class="tool" data-act="dev" title="버튼판 설정">${svg('grid')}</button></div>`;
+  const profRow = `<div class="prow" id="e-profs">${profsOf(S.devId).map(x => chip('prof', x, x.id === p.id, x.id === d.profile)).join('')}
+      <button class="pchip add" data-prof="__add" title="새 프로필">${svg('plus')}</button>
+      <button class="tool" data-act="prof" title="프로필 설정">${svg('layers')}</button></div>`;
+  const actions = `
+      ${narrowEd ? `<button class="tool" data-act="lib" title="동작 목록">${svg('plus')}</button>` : ''}
+      <button class="tool" data-act="settings" title="전체 설정">${svg('sliders')}</button>
+      ${S.editorMode ? '' : `<button class="btn primary" data-act="done">완료</button>`}`;
+  // 좁은 화면(폰)은 두 줄: 위 = 편집·완료, 아래 = 기기·프로필
+  $('#app').innerHTML = (narrowEd
+    ? `<div class="top"><span class="chip strong">편집</span><span class="sp"></span>${actions}</div><div class="top sub">${devRow}</div><div class="top sub">${profRow}</div>`
+    : `<div class="top">${devRow}<span class="sp"></span>${actions}</div><div class="top sub">${profRow}</div>`) + `
+    <div class="offline" hidden>PC 연결 끊김 · 다시 연결 중…</div>
+    <div class="ed ${cfgOn ? 'wcfg' : ''}">
+      <div class="canvas"><div class="crumbs"></div><div class="grid"></div><div class="pagebar"></div></div>
+      <div class="insp"></div>
+      ${narrowEd ? '' : '<div class="lib"></div>'}
+      ${cfgOn ? '<div class="cfgp"></div>' : ''}
+    </div>`;
+  $('#e-devs').onclick = e => {
+    const v = e.target.closest('[data-dev]')?.dataset.dev;
+    if (!v || v === S.devId) return;
+    if (v === '__add') return addVirtualDevice();
+    S.devId = v; S.profId = S.state.active?.[S.devId] || dev().profile; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render();
+  };
+  $('#e-profs').onclick = e => {
+    const v = e.target.closest('[data-prof]')?.dataset.prof;
+    if (!v || v === S.profId) return;
+    if (v === '__add') return addProfile();
+    S.profId = v; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render();
+  };
+  $('[data-act=dev]')?.addEventListener('click', () => openDeviceSettings());
+  $('[data-act=prof]')?.addEventListener('click', () => openProfileSettings());
+  $('[data-act=settings]')?.addEventListener('click', () => openSettings());
+  if (cfgOn) {
+    // 페이지를 넘겨도 쓰던 설정 칸(입력 중인 값)은 그대로 둠. 기기·프로필이 바뀌면 새로 그림
+    // (떼었다 붙이면 스크롤이 맨 위로 가서 위치를 기억했다가 되돌림)
+    if (oldCfg && oldCfg.dataset.k === cfgKey) { const st = cfgScroll; $('.ed .cfgp').replaceWith(oldCfg); oldCfg.scrollTop = st; }
+    else drawCfgPanel(cfgKey);
+  }
+  $('[data-act=done]')?.addEventListener('click', () => { S.edit = false; S.sel = null; S.pinned = false; render(); });
+  $('[data-act=lib]')?.addEventListener('click', () => openLibSheet());
+  renderCrumbs();
+  renderGrid();
+  bindEditorGrid($('.grid'));
+  bindSwipe($('.canvas'));
+  if (!narrowEd) drawLib($('.lib'));
+  drawInspector();
+  loadLib();
+}
+
+function renderCrumbs() {
+  const box = $('.crumbs');
+  if (!box) return;
+  const chain = folderChain();
+  let h = S.pinned ? `<span class="cur">고정 키 (모든 페이지의 빈 칸에 표시)</span>` : `<button data-crumb="-1">${S.page + 1}페이지</button>`;
+  if (!S.pinned) chain.forEach((k, i) => { h += `<span class="dim">›</span>` + (i === chain.length - 1 ? `<span class="cur">${esc(k.label || '폴더')}${k.auto ? ' (자동)' : ''}</span>` : `<button data-crumb="${i}">${esc(k.label || '폴더')}</button>`); });
+  if (S.subPages > 1) h += `<span class="sp"></span><span class="dim">${S.sub + 1} / ${S.subPages} · 옆으로 넘기기</span>`;
+  if (S.placing) h = `<span class="placing">${svg('arrow-down')}놓을 빈 칸 선택</span><span class="sp"></span><button data-noplace>취소</button>`;
+  box.innerHTML = h;
+  $('[data-noplace]', box)?.addEventListener('click', () => { S.placing = null; renderCrumbs(); });
+  $$('[data-crumb]', box).forEach(b => b.onclick = () => { S.folders = S.folders.slice(0, +b.dataset.crumb + 1); S.sel = null; S.sub = 0; renderEditor(); });
+  const pb = $('[data-crumb="-1"]', box);
+  if (pb) pb.oncontextmenu = e => { e.preventDefault(); pageMenu(e, S.page); };
+}
+
+function renderPageBar() {
+  const bar = $('.pagebar');
+  if (!bar) return;
+  const p = prof();
+  bar.innerHTML = p.pages.map((_, i) => `<button class="pg ${!S.pinned && i === S.page ? 'on' : ''}" data-pg="${i}" title="오른쪽 클릭: 페이지 메뉴">${i + 1}</button>`).join('')
+    + (p.pages.length < 10 ? `<button class="pg add" data-pgadd title="페이지 추가">+</button>` : '')
+    + `<button class="pg pin ${S.pinned ? 'on' : ''}" data-pgpin title="모든 페이지에 나오는 고정 키">고정</button>`;
+  $$('[data-pg]', bar).forEach(b => {
+    b.onclick = () => { S.page = +b.dataset.pg; S.folders = []; S.pinned = false; S.sel = null; renderEditor(); };
+    b.oncontextmenu = e => { e.preventDefault(); pageMenu(e, +b.dataset.pg); };
+    b.ondragover = e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); b.classList.add('over'); } };
+    b.ondragleave = () => b.classList.remove('over');
+    b.ondrop = e => { b.classList.remove('over'); const f = imgFile(e.dataTransfer); if (f) { e.preventDefault(); setPageBg(+b.dataset.pg, f); } };
+  });
+  $('[data-pgadd]', bar)?.addEventListener('click', addPage);
+  $('[data-pgpin]', bar).onclick = () => { S.pinned = !S.pinned; S.folders = []; S.sel = null; renderEditor(); };
+}
+
+function addPage() {
+  edit(cfg => {
+    const p = prof(cfg);
+    if (p.pages.length >= 10) return;
+    // 페이지는 옆으로 넘기기·아래 점으로 이동 (이전/다음 키는 따로 안 만듦)
+    p.pages.push({ id: 'pg' + newId(), keys: {}, background: '' });
+    S.page = p.pages.length - 1; S.folders = []; S.pinned = false; S.sel = null;
+  }, { inspector: false });
+  renderEditor();
+}
+const navKey = to => ({ id: newId(), label: to === 'next' ? '다음' : '이전', icon: to === 'next' ? 'arrow-right' : 'arrow-left', image: '', color: '#1f1f1f', action: { type: 'nav', to } });
+function firstFreeIn(c, start = 0) { const used = new Set(keyEntries(c).map(x => x[0])); let i = start; while (used.has(i)) i++; return i; }
+
+/// 페이지 배경: 파일을 크게(2560px까지) 올려서 그 페이지 배경으로
+async function setPageBg(i, file) {
+  try {
+    const r = await api('/api/icon', { data: await shrinkImage(file, 2560, 'image/jpeg'), max: 2560 });
+    edit(cfg => { const p = prof(cfg); if (bgOne(p)) p.background = r.url; else p.pages[i].background = r.url; }, { inspector: false });
+    toast('배경 적용됨');
+  } catch (err) { toast(err.message, true); }
+}
+const bgItems = i => [
+  ['배경 이미지…', () => pickFile('image/*', f => setPageBg(i, f))],
+  ['배경 빼기', () => edit(cfg => { const p = prof(cfg); if (bgOne(p)) p.background = ''; else p.pages[i].background = ''; }, { inspector: false }),
+    bgOne() ? !prof().background : !prof().pages[i]?.background],
+  [(bgOne() ? '✓ ' : '') + '모든 페이지 같은 배경', () => edit(cfg => { const p = prof(cfg); setBgMode(p, !bgOne(p), i); }, { inspector: false })],
+];
+/// 배경: 모든 페이지 같은 배경(one) ↔ 페이지마다(page). 같은 배경으로 바꿀 때 비어 있으면 i번 페이지(없으면 처음 있는 것) 배경으로
+function setBgMode(p, one, i) {
+  p.bgMode = one ? 'one' : 'page';
+  if (one && !p.background) p.background = p.pages[i]?.background || p.pages.find(x => x.background)?.background || '';
+}
+const bgHere = () => !S.pinned && (bgOne() || !inFolder());
+const imgFile = dt => [...(dt?.files || [])].find(f => f.type.startsWith('image/'));
+
+function pageMenu(e, i) {
+  const p = prof();
+  ctxMenu(e, [
+    ...bgItems(i),
+    null,
+    ['페이지 복제', () => { edit(cfg => { const pp = prof(cfg); if (pp.pages.length >= 10) return; const c = reId(clone(pp.pages[i])); c.id = 'pg' + newId(); pp.pages.splice(i + 1, 0, c); S.page = i + 1; }, { inspector: false }); renderEditor(); }, p.pages.length >= 10],
+    ['왼쪽으로', () => { edit(cfg => { const pp = prof(cfg).pages; [pp[i - 1], pp[i]] = [pp[i], pp[i - 1]]; S.page = i - 1; }, { inspector: false }); renderEditor(); }, i === 0],
+    ['오른쪽으로', () => { edit(cfg => { const pp = prof(cfg).pages; [pp[i + 1], pp[i]] = [pp[i], pp[i + 1]]; S.page = i + 1; }, { inspector: false }); renderEditor(); }, i >= p.pages.length - 1],
+    null,
+    ['페이지 삭제', () => { if (!confirm(`${i + 1}페이지와 안의 키를 삭제하시겠습니까?`)) return; edit(cfg => { const pp = prof(cfg); pp.pages.splice(i, 1); if (!pp.pages.length) pp.pages.push({ id: 'pg' + newId(), keys: {} }); S.page = Math.max(0, i - 1); }, { inspector: false }); renderEditor(); }],
+  ]);
+}
+
+/// 키와 안쪽 키에 새 id
+function reId(x) { if (x.id) x.id = newId(); for (const k of Object.values(x.keys || {})) reId(k); return x; }
+
+function bindEditorGrid(grid) {
+  // 눌러서 5px 넘게 움직이면 들어 올려 옮기기
+  grid.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || S.placing) return;
+    const el = e.target.closest('.key[data-id]');
+    if (!el || !movable(keyAt(+el.dataset.pos))) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    const mv = ev => { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 5) { stop(); startKeyDrag(el, x0, y0); } };
+    const stop = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', stop); };
+    addEventListener('pointermove', mv);
+    addEventListener('pointerup', stop);
+  });
+  grid.addEventListener('click', e => {
+    if (Date.now() < suppressUntil) return;
+    const nav = e.target.closest('[data-nav]');
+    if (nav) { if (nav.dataset.nav === 'back') { S.folders.pop(); S.sub = 0; S.sel = null; return renderEditor(); } return flipSub(nav.dataset.nav === 'next' ? 1 : -1); }
+    const el = e.target.closest('[data-pos]');
+    if (!el) return;
+    const pos = +el.dataset.pos;
+    const k = keyAt(pos);
+    // 서랍 버튼 놓을 칸 고르는 중 (폰)
+    if (S.placing) {
+      if (pos < 0 || k) return toast('빈 칸 선택', true);
+      const id = S.placing; S.placing = null;
+      placeDrawer(id, pos); renderCrumbs();
+      return;
+    }
+    if (k?._pinned) { toast('고정 키 (아래 "고정"에서 수정)'); return; }
+    if (k?.id?.startsWith('__')) { toast('자동 생성 키'); return; }
+    const same = S.sel === pos;
+    S.sel = pos;
+    // 칸을 다시 그리지 않고 선택 표시만 바꿈 (두 번 클릭이 같은 칸에 닿게)
+    $$('.selk', grid).forEach(n => n.classList.remove('selk'));
+    el.classList.add('selk');
+    if (!same) { S.logicTab = 'press'; S.stateTab = 1; drawInspector(); }
+    if (!k && narrow()) openLibSheet();
+  });
+  grid.addEventListener('dblclick', e => {
+    const el = (e.target.closest('.key[data-id]') ? e.target : document.elementFromPoint(e.clientX, e.clientY))?.closest('.key[data-id]');
+    const k = el && keyAt(+el.dataset.pos);
+    if (k && isFolderKey(k) && !k._pinned) { S.folders.push(k.id); S.sel = null; S.sub = 0; renderEditor(); }
+  });
+  grid.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const el = e.target.closest('[data-pos]');
+    if (!el || +el.dataset.pos < 0) { if (bgHere()) pageMenu(e, S.page); return; }
+    keyMenu(e, +el.dataset.pos);
+  });
+  // 끌어다 놓기: 키 옮기기 / 동작 목록에서 놓기 / 이미지 파일
+  grid.addEventListener('dragstart', e => {
+    const el = e.target.closest('.key[data-id]');
+    if (!el) return;
+    e.dataTransfer.setData('text/plain', 'key:' + el.dataset.pos);
+    el.classList.add('dragging'); dragging = true;
+  });
+  grid.addEventListener('dragend', () => { dragging = false; grid.classList.remove('bgover'); $$('.dragging,.over').forEach(n => n.classList.remove('dragging', 'over')); });
+  grid.addEventListener('dragleave', e => { if (!grid.contains(e.relatedTarget)) grid.classList.remove('bgover'); });
+  grid.addEventListener('dragover', e => {
+    const el = e.target.closest('[data-pos]');
+    if (!el || +el.dataset.pos < 0) {
+      // 칸 사이(빈 바탕)에 이미지 파일 → 페이지 배경
+      if (bgHere() && [...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); $$('.over').forEach(n => n.classList.remove('over')); grid.classList.add('bgover'); }
+      return;
+    }
+    grid.classList.remove('bgover');
+    e.preventDefault();
+    $$('.over').forEach(n => n.classList.remove('over'));
+    el.classList.add('over');
+  });
+  grid.addEventListener('drop', async e => {
+    const el = e.target.closest('[data-pos]');
+    $$('.over').forEach(n => n.classList.remove('over'));
+    grid.classList.remove('bgover');
+    if (!el || +el.dataset.pos < 0) {
+      const f = bgHere() && imgFile(e.dataTransfer);
+      if (f) { e.preventDefault(); setPageBg(S.page, f); }
+      return;
+    }
+    e.preventDefault();
+    const to = +el.dataset.pos;
+    const data = e.dataTransfer.getData('text/plain');
+    if (data.startsWith('key:')) return moveKey(+data.slice(4), to);
+    if (data.startsWith('lib:')) return placeLib(data.slice(4), to);
+    if (data.startsWith('drawer:')) {
+      if (contOf().keys?.[to] && !confirm('이 칸의 버튼을 바꾸시겠습니까?')) return;
+      return placeDrawer(data.slice(7), to);
+    }
+    // 이미지 (파일·웹페이지 그림): 그 칸 버튼의 이미지로
+    try { const url = await imageFromTransfer(e.dataTransfer); if (url) imageToSlot(to, url); }
+    catch (err) { toast(err.message, true); }
+  });
+}
+
+function moveKey(from, to) {
+  if (from === to) return;
+  edit(cfg => {
+    const c = contOf(cfg);
+    const a = c.keys[from], b = c.keys[to];
+    if (!a) return;
+    c.keys[to] = a;
+    if (b) c.keys[from] = b; else delete c.keys[from];
+  }, { inspector: false });
+  S.sel = to; drawInspector();
+}
+
+/// 칸에 이미지 넣기 (파일이나 이미 올린 주소). 처음 넣는 이미지는 불투명도 40%
+async function imageToSlot(pos, fileOrUrl) {
+  try {
+    const url = typeof fileOrUrl === 'string' ? fileOrUrl : (await api('/api/icon', { data: await shrinkImage(fileOrUrl) })).url;
+    edit(cfg => {
+      const c = contOf(cfg), k = c.keys[pos];
+      if (k) { k.image = url; k.imageOpacity ??= 100; k.imageFit ??= cfg.settings.imageFit || 'cover'; propagate(cfg, k); return; }
+      c.keys[pos] = { id: newId(), label: '', icon: '', image: url, imageOpacity: 100, imageFit: cfg.settings.imageFit || 'cover', color: '#262626', hideLabel: true, action: { type: 'none' } };
+    });
+    S.sel = pos; drawInspector();
+  } catch (err) { toast(err.message, true); }
+}
+
+function keyMenu(e, pos) {
+  const k = keyAt(pos);
+  if (k?._pinned || k?.id?.startsWith('__')) return;
+  const set = f => edit(cfg => f(contOf(cfg)), { inspector: false });
+  const items = k ? [
+    ['복사', () => { S.clip = clone(k); toast('복사됨'); }],
+    ['잘라내기', () => { S.clip = clone(k); set(c => delete c.keys[pos]); if (S.sel === pos) drawInspector(); }],
+    ['붙여넣기 (덮어쓰기)', () => { const c2 = reId(clone(S.clip)); set(c => c.keys[pos] = c2); drawInspector(); }, !S.clip],
+    ['복제', () => { const c2 = reId(clone(k)); set(c => c.keys[firstFreeIn(c, inFolder() ? 1 : 0)] = c2); }],
+    ['내가 만든 버튼에 넣기', () => keyToDrawer(pos), !!(k.src && drawerItem(k.src))],
+    null,
+    ['이미지 바꾸기…', () => pickFile('image/*', f => imageToSlot(pos, f))],
+    ['폴더 열기', () => { S.folders.push(k.id); S.sel = null; renderEditor(); }, !isFolderKey(k)],
+    ['내보내기', () => exportKey(k)],
+    null,
+    ['삭제', () => { if (isFolderKey(k) && Object.keys(k.keys || {}).length && !confirm(`'${k.label || '폴더'}' 폴더와 안의 키를 모두 삭제하시겠습니까?`)) return; set(c => delete c.keys[pos]); drawInspector(); }],
+  ] : [
+    ['폴더 만들기', () => { set(c => c.keys[pos] = { id: newId(), label: '폴더', icon: 'folder', image: '', color: '#262626', action: { type: 'folder' }, keys: {} }); S.sel = pos; drawInspector(); }],
+    ['멀티 액션', () => { set(c => c.keys[pos] = { id: newId(), label: '멀티 액션', icon: 'layers', image: '', color: '#262626', action: { type: 'macro', steps: [] } }); S.sel = pos; drawInspector(); }],
+    ['Key Logic (누르기·두 번·길게)', () => { set(c => c.keys[pos] = { id: newId(), label: '', icon: 'grid', image: '', color: '#262626', action: { type: 'none' }, logic: { double: { type: 'none' }, hold: { type: 'none' } } }); S.sel = pos; S.logicTab = 'press'; drawInspector(); }],
+    ['붙여넣기', () => { const c2 = reId(clone(S.clip)); set(c => c.keys[pos] = c2); S.sel = pos; drawInspector(); }, !S.clip],
+    ['파일에서 가져오기…', () => pickFile('.json,application/json', f => importKeyFile(f, pos))],
+  ];
+  if (bgHere()) items.push(null, ...bgItems(S.page));
+  ctxMenu(e, items);
+}
+
+function ctxMenu(e, items) {
+  $('.ctx')?.remove();
+  const m = document.createElement('div');
+  m.className = 'ctx';
+  m.innerHTML = items.map((it, i) => it ? `<button data-i="${i}" ${it[2] ? 'disabled' : ''}>${esc(it[0])}</button>` : '<hr>').join('');
+  document.body.appendChild(m);
+  const x = Math.min(e.clientX, innerWidth - m.offsetWidth - 8), y = Math.min(e.clientY, innerHeight - m.offsetHeight - 8);
+  m.style.left = Math.max(8, x) + 'px'; m.style.top = Math.max(8, y) + 'px';
+  m.addEventListener('click', ev => { const b = ev.target.closest('button[data-i]'); if (!b) return; m.remove(); items[+b.dataset.i][1](); });
+  setTimeout(() => addEventListener('pointerdown', function off(ev) { if (!m.contains(ev.target)) { m.remove(); removeEventListener('pointerdown', off, true); } }, true), 0);
+}
+
+function pickFile(accept, cb) {
+  const i = document.createElement('input');
+  i.type = 'file'; i.accept = accept;
+  i.onchange = () => { if (i.files[0]) cb(i.files[0]); };
+  i.click();
+}
+
+// ---------------- 동작 목록 (오른쪽) ----------------
+async function loadLib() {
+  if (S.lib) return;
+  S.lib = { out: [], in: [], mons: [], rgb: { available: false, profiles: [] }, info: {} };
+  const [ad, mo, rg, inf] = await Promise.allSettled([api('/api/audio-devices'), api('/api/monitors'), api('/api/rgb'), api('/api/info')]);
+  if (ad.status === 'fulfilled') { S.lib.out = ad.value.output || []; S.lib.in = ad.value.input || []; }
+  if (mo.status === 'fulfilled') S.lib.mons = mo.value.monitors || [];
+  if (rg.status === 'fulfilled') S.lib.rgb = rg.value;
+  if (inf.status === 'fulfilled') S.lib.info = inf.value;
+  const l = $('.ed .lib'); if (l) drawLib(l);
+  if (S.sel !== null) drawInspector(true);
+}
+const devShort = n => { const m = /\((?:\d+-\s*)?(.+)\)\s*$/.exec(n); return (m ? m[1] : n).slice(0, 18); };
+
+/// 목록: [분류, [{id, name, sub, icon, color, make()}]]
+function libGroups() {
+  const L = S.lib || { out: [], in: [], mons: [], rgb: {}, info: {} };
+  const K = (label, icon, action, extra = {}) => ({ label, icon, action, ...extra });
+  const g = [];
+  g.push(['시스템', [
+    { name: '열기', icon: 'window', make: () => K('', 'window', { type: 'program', path: '', args: '', hold: 'none', showRunning: true }) },
+    { name: '프로그램 닫기', icon: 'close', make: () => K('닫기', 'close', { type: 'close', process: '' }) },
+    { name: '웹사이트', icon: 'globe', make: () => K('', 'globe', { type: 'url', url: '' }) },
+    { name: '단축키', icon: 'keyboard', make: () => K('', 'keyboard', { type: 'hotkey', keys: '' }) },
+    { name: '단축키 전환', sub: '누를 때마다 두 단축키를 번갈아', icon: 'repeat', make: () => K('', 'keyboard', { type: 'hotkey', keys: '' }, { state: { source: 'toggle', color: '#2c4f7c', icon: '', label: '', action: { type: 'hotkey', keys: '' } } }) },
+    { name: '텍스트', icon: 'text', make: () => K('', 'text', { type: 'text', text: '', mode: 'type' }) },
+    { name: '멀티미디어', icon: 'play', make: () => K('', 'play', { type: 'media', what: 'playpause' }) },
+    { name: '명령 실행', icon: 'terminal', make: () => K('', 'terminal', { type: 'command', command: '', wait: true }) },
+    { name: 'PC 잠금', icon: 'lock', make: () => K('잠금', 'lock', { type: 'system', what: 'lock' }) },
+    { name: '모니터 끄기', icon: 'monitor-off', make: () => K('모니터 끄기', 'monitor-off', { type: 'system', what: 'monitorOff' }) },
+  ]]);
+  // 자주 쓰는 사이트: 색은 그 서비스 색
+  const site = (name, url, icon, color) => ({ name, icon, color, make: () => K(name, icon, { type: 'url', url }, { color }) });
+  g.push(['사이트', [
+    site('YouTube', 'https://www.youtube.com', 'play', '#e62117'),
+    site('치지직', 'https://chzzk.naver.com', 'live', '#00a86b'),
+    site('SOOP', 'https://www.sooplive.co.kr', 'live', '#1f5bff'),
+    site('Twitch', 'https://www.twitch.tv', 'live', '#9146ff'),
+    site('Instagram', 'https://www.instagram.com', 'camera', '#d62976'),
+    site('X', 'https://x.com', 'chat', '#3a3a3a'),
+    site('Discord', 'https://discord.com/app', 'headset', '#5865f2'),
+    site('Netflix', 'https://www.netflix.com', 'film', '#c40812'),
+    site('Spotify', 'https://open.spotify.com', 'music', '#1db954'),
+    site('Gmail', 'https://mail.google.com', 'mail', '#d93025'),
+    site('네이버', 'https://www.naver.com', 'search', '#03a94d'),
+    site('Google', 'https://www.google.com', 'search', '#3b78e7'),
+    site('ChatGPT', 'https://chatgpt.com', 'chat', '#10a37f'),
+    site('Claude', 'https://claude.ai', 'star', '#d97757'),
+    site('파파고', 'https://papago.naver.com', 'globe', '#1e9e5a'),
+    site('날씨', 'https://weather.naver.com', 'cloud', '#3f86d9'),
+  ]]);
+  // 프로그램·폴더·설정 바로 열기 (폴더는 shell: 이름이라 OneDrive로 옮겨져 있어도 열림)
+  const open = (name, icon, path, args = '') => ({ name, icon, make: () => K(name, icon, { type: 'program', path, args, hold: 'none', showRunning: false }) });
+  const folder = (name, icon, shell) => open(name, icon, 'explorer.exe', `"shell:${shell}"`);
+  const setting = (name, icon, page) => ({ name, icon, make: () => K(name, icon, { type: 'command', command: `start "" ms-settings:${page}`, wait: false }) });
+  g.push(['바로 열기', [
+    open('계산기', 'grid', 'calc.exe'),
+    open('메모장', 'pencil', 'notepad.exe'),
+    open('그림판', 'image', 'mspaint.exe'),
+    open('터미널', 'terminal', 'wt.exe'),
+    folder('다운로드', 'download', 'Downloads'),
+    folder('문서', 'folder', 'Personal'),
+    folder('사진', 'image', 'My Pictures'),
+    folder('스크린샷', 'camera', 'Screenshots'),
+    folder('휴지통', 'trash', 'RecycleBinFolder'),
+    setting('소리 설정', 'volume', 'sound'),
+    setting('디스플레이 설정', 'monitor', 'display'),
+    setting('블루투스 설정', 'bluetooth', 'bluetooth'),
+    open('사운드 장치', 'speaker', 'control.exe', 'mmsys.cpl'),
+  ]]);
+  // 윈도우 단축키: 아래 작은 글씨가 실제 키
+  const kname = s => s.split('+').map(x => ({ win: 'Win', ctrl: 'Ctrl', shift: 'Shift', alt: 'Alt', esc: 'Esc', left: '←', right: '→', up: '↑', down: '↓', period: '.', printscreen: 'PrtSc' }[x] || x.toUpperCase())).join(' + ');
+  const hk = (name, keys, icon, label = name) => ({ name, sub: kname(keys), icon, make: () => K(label, icon, { type: 'hotkey', keys }) });
+  g.push(['창·화면', [
+    hk('창 왼쪽 반', 'win+left', 'arrow-left', '왼쪽 반'),
+    hk('창 오른쪽 반', 'win+right', 'arrow-right', '오른쪽 반'),
+    hk('창 최대화', 'win+up', 'window', '최대화'),
+    hk('모든 창 최소화', 'win+m', 'minus', '모두 최소화'),
+    hk('바탕화면 보기', 'win+d', 'home', '바탕화면'),
+    hk('창 바꾸기', 'alt+tab', 'shuffle'),
+    hk('창 닫기', 'alt+f4', 'close'),
+    hk('다음 가상 데스크톱', 'ctrl+win+right', 'arrow-right', '다음 데스크톱'),
+    hk('이전 가상 데스크톱', 'ctrl+win+left', 'arrow-left', '이전 데스크톱'),
+    hk('화면 캡처 (영역)', 'win+shift+s', 'scissors', '캡처'),
+    hk('화면 녹화', 'win+alt+r', 'record', '녹화'),
+    hk('클립보드 기록', 'win+v', 'copy', '클립보드'),
+    hk('이모지', 'win+period', 'smile'),
+    hk('HDR 켜기/끄기', 'win+alt+b', 'sun', 'HDR'),
+    hk('화면 전환 (프로젝터)', 'win+p', 'cast', '화면 전환'),
+    hk('작업 관리자', 'ctrl+shift+esc', 'cpu'),
+    hk('설정', 'win+i', 'sliders'),
+    hk('파일 탐색기', 'win+e', 'folder', '탐색기'),
+    hk('실행', 'win+r', 'terminal'),
+    hk('Xbox Game Bar', 'win+g', 'gamepad', 'Game Bar'),
+  ]]);
+  g.push(['편집·브라우저', [
+    hk('복사', 'ctrl+c', 'copy'),
+    hk('붙여넣기', 'ctrl+v', 'copy'),
+    hk('잘라내기', 'ctrl+x', 'scissors'),
+    hk('되돌리기', 'ctrl+z', 'arrow-left'),
+    hk('다시 실행', 'ctrl+y', 'arrow-right'),
+    hk('모두 선택', 'ctrl+a', 'check'),
+    hk('저장', 'ctrl+s', 'save'),
+    hk('찾기', 'ctrl+f', 'search'),
+    hk('새 탭', 'ctrl+t', 'plus'),
+    hk('탭 닫기', 'ctrl+w', 'close'),
+    hk('닫은 탭 다시 열기', 'ctrl+shift+t', 'refresh', '탭 복구'),
+    hk('새로 고침', 'f5', 'refresh'),
+    hk('시크릿 창', 'ctrl+shift+n', 'eye-off', '시크릿'),
+    hk('확대', 'ctrl+plus', 'plus'),
+    hk('축소', 'ctrl+minus', 'minus'),
+  ]]);
+  // 회의·통화: 그 프로그램이 앞에 있을 때 동작 (디스코드는 전역 단축키로 정해 두면 언제나)
+  g.push(['회의·통화', [
+    hk('디스코드 마이크', 'ctrl+shift+m', 'mic', '마이크'),
+    hk('디스코드 헤드셋', 'ctrl+shift+d', 'headset', '헤드셋'),
+    hk('Zoom 마이크', 'alt+a', 'mic', '마이크'),
+    hk('Zoom 카메라', 'alt+v', 'camera', '카메라'),
+    hk('Teams 마이크', 'ctrl+shift+m', 'mic', '마이크'),
+    hk('Teams 카메라', 'ctrl+shift+o', 'camera', '카메라'),
+    hk('Meet 마이크', 'ctrl+d', 'mic', '마이크'),
+    hk('Meet 카메라', 'ctrl+e', 'camera', '카메라'),
+  ]]);
+  // PC 도구: tools.ps1 (마지막 출력이 알림으로). 되돌릴 수 없는 건 길게 눌러야 실행
+  const tool = (name, arg, icon, label = name) => ({ name, icon, make: () => K(label, icon, { type: 'command', command: `"%MYDECK%\\tools.cmd" ${arg}`, wait: true }) });
+  const holdCmd = (name, icon, command, wait) => ({ name, sub: '길게 누르기', icon, make: () => K(name, icon, { type: 'none' }, { logic: { double: { type: 'none' }, hold: { type: 'command', command, wait } } }) });
+  g.push(['PC 도구', [
+    ...(L.info?.pc ? [
+      { name: '기상', sub: 'pc.ps1', icon: 'sun', make: () => K('기상', 'sun', { type: 'command', command: '"%MYDECK%\\pc.cmd" wake', wait: true }) },
+      { name: '취침', sub: 'pc.ps1', icon: 'moon', make: () => K('취침', 'moon', { type: 'command', command: '"%MYDECK%\\pc.cmd" sleep', wait: true }) }] : []),
+    tool('다크 모드 전환', 'dark', 'contrast', '다크 모드'),
+    tool('블루투스 켜기/끄기', 'bt', 'bluetooth', '블루투스'),
+    tool('전원 모드 바꾸기', 'power', 'bolt', '전원 모드'),
+    tool('내 IP 복사', 'ip', 'wifi', 'IP 복사'),
+    tool('DNS 비우기', 'dns', 'refresh'),
+    tool('탐색기 다시 시작', 'explorer', 'folder', '탐색기 재시작'),
+    tool('임시 파일 정리', 'temp', 'trash', '임시 파일'),
+    holdCmd('휴지통 비우기', 'trash', '"%MYDECK%\\tools.cmd" bin', true),
+    holdCmd('절전', 'moon', '"%MYDECK%\\tools.cmd" sleep', false),
+    holdCmd('다시 시작', 'refresh', 'shutdown /r /t 0', false),
+    holdCmd('시스템 종료', 'power', 'shutdown /s /t 0', false),
+  ]]);
+  g.push(['멀티 액션', [
+    { name: '멀티 액션', icon: 'layers', make: () => K('', 'layers', { type: 'macro', steps: [], gap: 0 }) },
+    { name: '멀티 액션 전환', sub: '두 멀티 액션을 번갈아', icon: 'repeat', make: () => K('', 'layers', { type: 'macro', steps: [] }, { state: { source: 'toggle', color: '#2c4f7c', icon: '', label: '', action: { type: 'macro', steps: [] } } }) },
+    { name: 'Key Logic', sub: '누르기·두 번·길게 따로', icon: 'grid', make: () => K('', 'grid', { type: 'none' }, { logic: { double: { type: 'none' }, hold: { type: 'none' } } }) },
+  ]]);
+  g.push(['내비게이션', [
+    { name: '폴더 만들기', icon: 'folder', make: () => K('폴더', 'folder', { type: 'folder' }, { keys: {} }) },
+    { name: '다음 페이지', icon: 'arrow-right', make: () => ({ ...navKey('next') }) },
+    { name: '이전 페이지', icon: 'arrow-left', make: () => ({ ...navKey('prev') }) },
+    { name: '페이지로 이동', icon: 'bookmark', make: () => K('1페이지', 'bookmark', { type: 'nav', to: 'page', page: 1 }) },
+    { name: '페이지 번호', icon: 'hash', make: () => K('', '', { type: 'pageIndicator' }, { labelSize: 160 }) },
+    { name: '프로필 바꾸기', icon: 'user', make: () => K('', 'user', { type: 'profile', profile: profsOf(S.devId)[0]?.id || '' }) },
+    { name: '가상 버튼판 보이기·숨기기', icon: 'grid', make: () => K('버튼판', 'grid', { type: 'deck', device: '' }) },
+  ]]);
+  g.push(['소리', [
+    { name: '컴퓨터 볼륨 슬라이더', icon: 'volume', make: () => K('', 'volume', { type: 'slider', target: 'output', step: 2 }, { state: { source: 'outputMuted', icon: 'volume-off', color: '#9b2c2c', label: '음소거' } }) },
+    { name: '볼륨 +', icon: 'volume-up', make: () => K('볼륨 +', 'volume-up', { type: 'volume', mode: 'up', amount: 2 }, { repeat: true }) },
+    { name: '볼륨 -', icon: 'volume-down', make: () => K('볼륨 -', 'volume-down', { type: 'volume', mode: 'down', amount: 2 }, { repeat: true }) },
+    { name: '음소거', icon: 'volume-off', make: () => K('음소거', 'volume', { type: 'volume', mode: 'mute' }, { state: { source: 'outputMuted', icon: 'volume-off', color: '#9b2c2c', label: '' } }) },
+    { name: '마이크 켜기/끄기', icon: 'mic', make: () => K('마이크', 'mic', { type: 'mic', mode: 'toggle' }, { state: { source: 'micMuted', icon: 'mic-off', color: '#9b2c2c', label: '마이크 꺼짐' } }) },
+    { name: '마이크 볼륨 슬라이더', icon: 'mic', make: () => K('마이크', 'mic', { type: 'slider', target: 'mic', step: 2 }) },
+    ...L.out.map(n => ({ name: devShort(n), sub: '출력 장치', icon: 'headphones', make: () => K(devShort(n), 'headphones', { type: 'audioOut', device: n }, { state: { source: 'outputDevice', device: n, color: '#2c4f7c', icon: '', label: '' } }) })),
+    ...L.in.map(n => ({ name: devShort(n), sub: '입력 장치 (마이크)', icon: 'mic', make: () => K(devShort(n), 'mic', { type: 'audioIn', device: n }, { state: { source: 'inputDevice', device: n, color: '#2c4f7c', icon: '', label: '' } }) })),
+  ]]);
+  g.push(['사이트 볼륨', [
+    ...SITES.slice(1).map(([s, name]) => ({ name: `${name} 볼륨 슬라이더`, icon: 'volume', make: () => K(name, 'volume', { type: 'slider', target: 'site', site: s, step: 5 }, { state: { source: 'siteMuted', site: s, icon: 'volume-off', color: '#9b2c2c', label: '' } }) })),
+    { name: '사이트 볼륨 +', icon: 'volume-up', make: () => K('사이트 +', 'volume-up', { type: 'siteVol', site: 'all', mode: 'up', amount: 5 }, { repeat: true }) },
+    { name: '사이트 볼륨 -', icon: 'volume-down', make: () => K('사이트 -', 'volume-down', { type: 'siteVol', site: 'all', mode: 'down', amount: 5 }, { repeat: true }) },
+  ]]);
+  g.push(['멀티뷰', [
+    { name: '멀티뷰 폴더 (자동)', sub: '열린 방송이 배치대로', icon: 'grid', make: () => K('멀티뷰', 'grid', { type: 'folder' }, { auto: 'mv', keys: {} }) },
+    ...[1, 2, 3, 4].map(s => ({ name: `${s}번 칸 볼륨 슬라이더`, icon: 'volume', make: () => K('', 'volume', { type: 'slider', target: 'mvTile', slot: s, step: 5 }, { state: { source: 'mvMuted', slot: s, icon: 'volume-off', color: '#9b2c2c', label: '' } }) })),
+    ...[1, 2, 3, 4].map(s => ({ name: `${s}번 칸 크게 보기`, icon: 'eye', make: () => K('', 'eye', { type: 'mv', cmd: 'focus', slot: s }, { state: { source: 'mvFocus', color: '#2f6b4f', icon: '', label: '' } }) })),
+    { name: '전체 음소거', icon: 'volume-off', make: () => K('전체 음소거', 'volume-off', { type: 'mv', cmd: 'muteAll' }, { state: { source: 'mvAllMuted', color: '#9b2c2c', icon: '', label: '' } }) },
+    { name: '채팅 패널', icon: 'chat', make: () => K('채팅', 'chat', { type: 'mv', cmd: 'chatPanel' }, { state: { source: 'mvChat', color: '#2c4f7c', icon: '', label: '' } }) },
+    { name: '전체 싱크', icon: 'refresh', make: () => K('싱크', 'refresh', { type: 'mv', cmd: 'sync' }) },
+    { name: '전체화면', icon: 'monitor', make: () => K('전체화면', 'monitor', { type: 'mv', cmd: 'full' }, { state: { source: 'mvFull', color: '#2c4f7c', icon: '', label: '' } }) },
+    { name: '크게 보기 해제', icon: 'grid', make: () => K('해제', 'grid', { type: 'mv', cmd: 'unfocus' }) },
+  ]]);
+  g.push(['모니터', [
+    ...L.mons.flatMap(m => [
+      { name: `${m.name} 밝기`, icon: 'sun', make: () => K('밝기', 'sun', { type: 'slider', target: 'brightness', monitor: m.key, step: 5 }) },
+      { name: `${m.name} 명암`, icon: 'contrast', make: () => K('명암', 'contrast', { type: 'slider', target: 'contrast', monitor: m.key, step: 5 }) }]),
+    { name: '모든 모니터 밝기', icon: 'sun', make: () => K('밝기', 'sun', { type: 'slider', target: 'brightness', monitor: 'all', step: 5 }) },
+  ]]);
+  // 다른 조명 프로그램(iCUE·시냅스 등): 직접 조종은 못 해서 '열기'와 '프로필 단축키' 버튼으로
+  const otherRgb = (L.rgb?.others || []).flatMap(o => [
+    { name: `${o.name} 열기`, icon: 'rgb', make: () => K(o.name, 'rgb', { type: 'program', path: o.path, args: '', hold: 'none', showRunning: true }) },
+    { name: `${o.name} 프로필 단축키`, sub: `${o.name} 프로필 단축키 입력`, icon: 'keyboard', make: () => K('조명', 'bulb', { type: 'hotkey', keys: '' }) }]);
+  if (!L.rgb?.available && otherRgb.length) g.push(['조명', otherRgb]);
+  if (L.rgb?.available) g.push(['조명', [
+    { name: '지금 조명', sub: '적용 중인 프로필 이름', icon: 'bulb', make: () => K('', 'bulb', { type: 'rgb', mode: 'now' }) },
+    { name: '색 고르기', icon: 'rgb', make: () => K('조명 색', 'rgb', { type: 'rgb', mode: 'pick' }) },
+    { name: '조명 끄기', icon: 'bulb', make: () => K('조명 끄기', 'bulb', { type: 'rgb', mode: 'off' }) },
+    { name: '다음 프로필', icon: 'arrow-right', make: () => K('다음 조명', 'arrow-right', { type: 'rgb', mode: 'next' }) },
+    { name: '이전 프로필', icon: 'arrow-left', make: () => K('이전 조명', 'arrow-left', { type: 'rgb', mode: 'prev' }) },
+    { name: '어둡게 전환', icon: 'moon', make: () => K('어둡게', 'moon', { type: 'rgb', mode: 'dark' }) },
+    { name: '조명 프로필 폴더 (자동)', icon: 'folder', make: () => K('조명 프로필', 'folder', { type: 'folder' }, { auto: 'rgbProfiles', keys: {} }) },
+    ...RGB_COMMON.map(([n, hex]) => ({ name: n, sub: '색 지정', color: hex, make: () => K(n, '', { type: 'rgb', mode: 'color', color: hex }, { color: hex, hideLabel: false }) })),
+    ...otherRgb,
+  ]]);
+  g.push(['사운드보드', [
+    { name: '소리 재생', icon: 'music', make: () => K('', 'music', { type: 'sound', file: '', volume: 100 }) },
+    { name: '소리 모두 멈추기', icon: 'stop', make: () => K('멈춤', 'stop', { type: 'soundStop' }) },
+  ]]);
+  // id 매기기
+  g.forEach(([, items], gi) => items.forEach((it, ii) => it.id = gi + '.' + ii));
+  return g;
+}
+const libItem = id => { const [gi, ii] = id.split('.').map(Number); return libGroups()[gi]?.[1][ii]; };
+
+let libQuery = '', libClosed = new Set(JSON.parse(localStorage.getItem('deck.libClosed') || '[]'));
+function drawLib(box) {
+  const q = libQuery.trim().toLowerCase();
+  const groups = libGroups().map(([name, items]) => [name, items.filter(it => !q || (it.name + ' ' + (it.sub || '') + ' ' + name).toLowerCase().includes(q))]).filter(([, it]) => it.length);
+  const dws = drawerOf().filter(d => !q || [d.label, TYPES[d.action?.type]?.name].join(' ').toLowerCase().includes(q));
+  // 이 칸 전체가 서랍. 내가 만든 버튼은 맨 위 '내가 만든 버튼' 항목에 목록으로
+  const MINE = '내가 만든 버튼';
+  const dwIcon = d => { const L = look(d); return L.image ? `<span class="ib img"><img src="${esc(L.image)}" alt="" draggable="false"></span>` : `<span class="ib" ${d.color ? `style="background:${esc(d.color)}"` : ''}>${L.icon ? svg(L.icon) : ''}</span>`; };
+  const drawerHTML = `<div class="drawer"><button class="btn primary make" data-make>${svg('plus')}버튼 만들기</button></div>
+    ${dws.length ? `<div class="cat mine ${libClosed.has(MINE) && !q ? 'closed' : ''}">
+      <button data-cat="${MINE}">${svg('arrow-down')}${MINE}</button>
+      <div class="items">${dws.map(d => `<div class="item" draggable="true" data-dw="${esc(d.id)}">
+        ${dwIcon(d)}<span>${esc(keyName(d))}</span>
+        <button class="dmore" data-dwmenu="${esc(d.id)}" title="고치기·복제·지우기">${svg('pencil')}</button></div>`).join('')}</div></div>` : ''}`;
+  box.innerHTML = `<div class="search"><input class="inp" placeholder="버튼·동작 찾기" value="${esc(libQuery)}" spellcheck="false"></div>
+    <div class="list">${drawerHTML}${groups.map(([name, items]) => `<div class="cat ${libClosed.has(name) && !q ? 'closed' : ''}">
+      <button data-cat="${esc(name)}">${svg('arrow-down')}${esc(name)}</button>
+      <div class="items">${items.map(it => `<div class="item" draggable="true" data-lib="${it.id}">
+        <span class="ib ${it.color ? 'c' : ''}" ${it.color ? `style="background:${it.color}"` : ''}>${it.icon ? svg(it.icon) : ''}</span>
+        <span>${esc(it.name)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span></div>`).join('')}</div></div>`).join('')}</div>`;
+  const inp = $('input', box);
+  inp.oninput = () => { libQuery = inp.value; const pos = inp.selectionStart; drawLib(box); const n = $('input', box); n.focus(); n.setSelectionRange(pos, pos); };
+  $$('[data-cat]', box).forEach(b => b.onclick = () => { const n = b.dataset.cat; libClosed.has(n) ? libClosed.delete(n) : libClosed.add(n); localStorage.setItem('deck.libClosed', JSON.stringify([...libClosed])); b.parentElement.classList.toggle('closed'); });
+  $$('[data-lib]', box).forEach(el => {
+    el.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'lib:' + el.dataset.lib));
+    el.addEventListener('click', () => {
+      if (!narrow()) return;   // PC: 끌어다 놓기로만 넣음 (폰은 끌기가 안 돼서 누르면 넣기)
+      const c = contOf();
+      let pos = S.sel !== null && !c.keys?.[S.sel] && S.sel >= 0 ? S.sel : firstFreeIn(c, inFolder() ? 1 : 0);
+      if (pos >= cap() && !inFolder()) return toast('빈 칸 없음 · 페이지 추가 필요', true);
+      placeLib(el.dataset.lib, pos);
+      $$('.overlay.libsheet').forEach(x => x.remove());
+    });
+  });
+  // 서랍
+  $('[data-make]', box).onclick = () => { $$('.overlay.libsheet').forEach(x => x.remove()); openMaker(); };
+  $$('[data-dw]', box).forEach(el => {
+    el.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'drawer:' + el.dataset.dw));
+    el.addEventListener('click', e => {
+      if (e.target.closest('[data-dwmenu]') || !narrow()) return;
+      const c = contOf(), id = el.dataset.dw;
+      // 빈 칸을 골라 둔 상태면 거기에, 폰은 놓을 칸 고르기, PC는 첫 빈 칸에
+      if (S.sel !== null && S.sel >= 0 && !c.keys?.[S.sel]) { placeDrawer(id, S.sel); $$('.overlay.libsheet').forEach(x => x.remove()); return; }
+      if (narrow()) return startPlacing(id);
+      const pos = firstFreeIn(c, inFolder() ? 1 : 0);
+      if (pos >= cap() && !inFolder()) return toast('빈 칸 없음 · 페이지 추가 필요', true);
+      placeDrawer(id, pos);
+    });
+    el.addEventListener('dblclick', () => openMaker(el.dataset.dw));
+  });
+  $$('[data-dwmenu]', box).forEach(b => b.onclick = e => { e.stopPropagation(); drawerMenu(e, b.dataset.dwmenu); });
+  // 칸의 버튼을 서랍으로 끌어 저장
+  const zone = box;
+  zone.ondragover = e => { if ([...e.dataTransfer.types].includes('text/plain')) { e.preventDefault(); zone.classList.add('over'); } };
+  zone.ondragleave = e => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); };
+  zone.ondrop = e => {
+    zone.classList.remove('over');
+    const data = e.dataTransfer.getData('text/plain');
+    if (!data.startsWith('key:')) return;
+    e.preventDefault();
+    keyToDrawer(+data.slice(4));
+  };
+}
+const needsInput = a => !!a && ['path', 'url', 'keys', 'text', 'command', 'file', 'process'].some(f => f in a && !a[f]);
+function placeLib(id, pos) {
+  const it = libItem(id);
+  if (!it) return;
+  const k = { id: newId(), image: '', color: '#262626', ...it.make() };
+  edit(cfg => { contOf(cfg).keys[pos] = k; }, { inspector: false });
+  S.sel = pos; S.logicTab = 'press'; S.stateTab = 1;
+  S.actFor = needsInput(k.action) ? k.id : null;
+  renderGrid(); drawInspector();
+}
+function openLibSheet() {
+  const o = sheet('<div class="lib"></div>');
+  o.classList.add('libsheet');
+  drawLib($('.lib', o));
+}
+/// 아래에서 올라오는 창. 버튼 만들기 창(.keep) 위에는 겹쳐서 뜸
+function sheet(html, onClose) {
+  $$('.overlay:not(.keep)').forEach(x => x.remove());
+  const o = document.createElement('div');
+  o.className = 'overlay';
+  o.innerHTML = `<div class="sheet">${html}</div>`;
+  o.addEventListener('pointerdown', e => { o._d = e.target === o; });
+  o.addEventListener('click', e => { if (e.target === o && o._d) { o.remove(); onClose?.(); } });
+  document.body.appendChild(o);
+  return o;
+}
+
+// ---------------- 내 버튼 서랍 ----------------
+// 직접 만든 버튼은 서랍(cfg.drawer)에 먼저 들어가고, 거기서 칸으로 끌어다 놓아요.
+// 칸에 놓인 버튼은 src로 서랍 버튼과 연결돼서, 어느 쪽을 고쳐도 같은 서랍 버튼에서 나온 버튼이 모두 같이 바뀌어요.
+// (폴더 안쪽 키는 칸마다 따로: 같이 바뀌지 않음)
+const drawerOf = (cfg = S.cfg) => (cfg.drawer ||= []);
+const drawerItem = (id, cfg = S.cfg) => id ? drawerOf(cfg).find(x => x.id === id) : null;
+const LINK_SKIP = ['id', 'src', 'keys'];
+function linkCopy(from, to) {
+  for (const f of Object.keys(to)) if (!LINK_SKIP.includes(f)) delete to[f];
+  for (const [f, v] of Object.entries(from)) if (!LINK_SKIP.includes(f)) to[f] = clone(v);
+}
+/// 모든 프로필·페이지·폴더·고정 키를 돌기
+function forEachKey(cfg, fn) {
+  const go = c => { for (const k of Object.values(c?.keys || {})) { if (!k || typeof k !== 'object') continue; fn(k); if (k.keys) go(k); } };
+  for (const p of cfg.profiles || []) { (p.pages || []).forEach(go); if (p.pinned) go({ keys: p.pinned }); }
+}
+/// 서랍 버튼 id에 연결된 놓인 버튼 수
+function linkedCount(id) { let n = 0; forEachKey(S.cfg, k => { if (k.src === id) n++; }); return n; }
+/// 키 하나가 바뀌었을 때: 서랍 버튼이면 놓인 버튼들에, 놓인 버튼이면 서랍과 다른 놓인 버튼들에 반영
+const LINK_FUNC = ['action', 'logic', 'repeat', 'label', 'state'];
+function propagate(cfg, k, dwId) {
+  if (!dwId) return;   // 놓인 버튼을 꾸민 건 그 버튼만
+  const d = drawerItem(dwId, cfg);
+  if (!d) return;
+  forEachKey(cfg, x => {
+    if (x.src !== dwId) return;
+    for (const f of LINK_FUNC) { if (d[f] === undefined) delete x[f]; else x[f] = clone(d[f]); }
+  });
+}
+/// 서랍 버튼을 칸에 놓기 (연결된 복사본)
+function placeDrawer(id, pos) {
+  const d = drawerItem(id);
+  if (!d) return;
+  const k = reId(clone(d));
+  k.src = id;
+  edit(cfg => { contOf(cfg).keys[pos] = k; }, { inspector: false });
+  S.sel = pos; S.logicTab = 'press'; S.stateTab = 1;
+  S.actFor = needsInput(k.action) ? k.id : null;
+  renderGrid(); drawInspector();
+}
+/// 칸의 버튼을 서랍에 넣기 (그 칸 버튼도 서랍과 연결됨)
+function keyToDrawer(pos) {
+  const k = contOf().keys?.[pos];
+  if (!k) return;
+  if (k.src && drawerItem(k.src)) return toast('이미 내가 만든 버튼에 있음');
+  const d = clone(k); d.id = newId(); delete d.src;
+  edit(cfg => { drawerOf(cfg).push(d); const kk = contOf(cfg).keys[pos]; if (kk) kk.src = d.id; });
+  toast('내가 만든 버튼에 추가됨');
+  redrawLib();
+}
+function redrawLib() { const l = $('.ed .lib') || $('.overlay.libsheet .lib'); if (l) drawLib(l); }
+/// 빈 칸 고르기 모드 (폰: 서랍 버튼을 누른 뒤 놓을 칸을 누름)
+function startPlacing(id) {
+  S.placing = id;
+  $$('.overlay.libsheet').forEach(x => x.remove());
+  renderCrumbs();
+  toast('놓을 빈 칸 선택');
+}
+function drawerMenu(e, id) {
+  const d = drawerItem(id);
+  if (!d) return;
+  ctxMenu(e, [
+    ['고치기', () => openMaker(id)],
+    ['복제', () => { const c = reId(clone(d)); edit(cfg => { const arr = drawerOf(cfg); arr.splice(arr.findIndex(x => x.id === id) + 1, 0, c); }, { inspector: false }); redrawLib(); }],
+    null,
+    ['목록에서 지우기', () => {
+      const n = linkedCount(id);
+      if (!confirm(n ? `목록에서 삭제하시겠습니까? (이미 놓은 버튼 ${n}개는 유지)` : '목록에서 삭제하시겠습니까?')) return;
+      edit(cfg => { cfg.drawer = drawerOf(cfg).filter(x => x.id !== id); forEachKey(cfg, k => { if (k.src === id) delete k.src; }); });
+      redrawLib();
+    }],
+  ]);
+}
+
+// ---------------- 기능 만들기 창 ----------------
+// 1단계: 무엇을 할지 고르기 → 서랍에 새 버튼이 생기고 2단계: 설정(하는 일·모양·고급) → "서랍에 넣기"
+function openMaker(editId) {
+  closeMaker(true);
+  const o = sheet('<div class="maker"></div>', () => closeMaker());
+  o.classList.add('keep', 'makersheet');
+  if (editId) { S.dw = editId; S.dwNew = false; drawMakerEdit(); }
+  else { o.classList.add('mkwide'); drawMakerPick(); }
+}
+function closeMaker(silent) {
+  $$('.overlay.makersheet').forEach(x => x.remove());
+  if (S.dw === null || S.dw === undefined) return;
+  S.dw = null; S.dwNew = false;
+  if (!silent) { drawInspector(); redrawLib(); }
+}
+// 버튼 만들기: 켤 프로그램·열 사이트를 하나 이상 고르면 → 버튼 하나 (여러 개면 차례로 다 실행)
+let MK = { items: [], tab: 'prog', q: '' };
+async function loadApps() {
+  if (S.apps) return S.apps;
+  try { S.apps = (await api('/api/apps')).apps || []; } catch (_) { S.apps = []; }
+  return S.apps;
+}
+const appIcon = (path, size = 48) => `/api/app-icon?s=${size}&p=${encodeURIComponent(path)}`;
+const siteName = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return u; } };
+function drawMakerPick(anim) {
+  const box = $('.makersheet .maker');
+  if (!box) return;
+  const q = MK.q.trim().toLowerCase();
+  const itemHTML = (it, i) => `<div class="mkit ${anim === i ? 'mkin' : ''}" data-i="${i}">
+      ${it.kind === 'program' ? `<img src="${appIcon(it.path, 32)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'gi'}))">` : `<span class="gi">${svg('globe')}</span>`}
+      <span class="nm">${esc(it.name)}</span><button class="tool" data-rm="${i}" title="빼기">${svg('close')}</button></div>`;
+  const apps = (S.apps || []).filter(a => !q || a.name.toLowerCase().includes(q));
+  const picker = MK.tab === 'site'
+    ? `<div class="mksite"><input class="inp" data-url placeholder="https://" spellcheck="false" autocomplete="off"><button class="btn primary" data-addurl>${svg('plus')}</button></div>`
+    : `<input class="inp" data-mq placeholder="찾기" value="${esc(MK.q)}" spellcheck="false" autocomplete="off">
+      <div class="mkapps">${S.apps ? apps.map(a => `<button class="mkapp" data-app="${esc(a.path)}" title="${esc(a.name)}"><img src="${appIcon(a.path)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><span>${esc(a.name)}</span></button>`).join('') : '<div class="dim mkload">…</div>'}
+        ${S.local ? `<button class="mkapp other" data-browse><span class="gi">${svg('folder')}</span><span>직접 찾기</span></button>` : ''}</div>`;
+  box.innerHTML = `<div class="pane mk">
+    <h2>버튼 만들기<span class="sp"></span><button class="tool" data-mx>${svg('close')}</button></h2>
+    <div class="mkitems ${MK.items.length ? '' : 'empty'}">${MK.items.map(itemHTML).join('')}</div>
+    <div class="seg mktabs"><button class="${MK.tab === 'prog' ? 'on' : ''}" data-tab="prog">${svg('window')}프로그램</button><button class="${MK.tab === 'site' ? 'on' : ''}" data-tab="site">${svg('globe')}사이트</button></div>
+    ${picker}
+  </div>
+  <div class="mfoot"><button class="btn" data-mx>취소</button><span class="sp"></span><button class="btn primary" data-mkdone ${MK.items.length ? '' : 'disabled'}>만들기</button></div>`;
+  const add = it => { MK.items.push(it); drawMakerPick(MK.items.length - 1); };
+  const inp = $('[data-mq]', box);
+  if (inp) inp.oninput = () => { MK.q = inp.value; const p = inp.selectionStart; drawMakerPick(); const n = $('.makersheet [data-mq]'); n.focus(); n.setSelectionRange(p, p); };
+  const url = $('[data-url]', box);
+  const addUrl = () => {
+    let u = url.value.trim();
+    if (!u) return url.focus();
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u;
+    add({ kind: 'url', url: u, name: siteName(u) });
+    $('.makersheet [data-url]')?.focus();
+  };
+  if (url) { url.onkeydown = e => { if (e.key === 'Enter') addUrl(); }; if (anim === undefined) url.focus(); }
+  box.onclick = async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.hasAttribute('data-mx')) { MK = { items: [], tab: 'prog', q: '' }; return closeMaker(); }
+    if (b.dataset.tab) { MK.tab = b.dataset.tab; return drawMakerPick(); }
+    if (b.dataset.rm !== undefined) {
+      const row = b.closest('.mkit'); row.classList.add('out');
+      setTimeout(() => { MK.items.splice(+b.dataset.rm, 1); drawMakerPick(); }, 160);
+      return;
+    }
+    if (b.dataset.app) { const a = S.apps.find(x => x.path === b.dataset.app); b.classList.add('picked'); return add({ kind: 'program', path: a.path, name: a.name }); }
+    if (b.hasAttribute('data-browse')) {
+      try { const r = await api('/api/pick-file', {}); if (r.path) add({ kind: 'program', path: r.path, name: r.path.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') }); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    if (b.hasAttribute('data-addurl')) return addUrl();
+    if (b.hasAttribute('data-mkdone')) return finishMaker(b);
+  };
+  if (!S.apps && MK.tab === 'prog') loadApps().then(() => drawMakerPick());
+}
+async function finishMaker(btn) {
+  const items = MK.items;
+  if (!items.length) return;
+  btn.disabled = true;
+  const act = it => it.kind === 'program' ? { type: 'program', path: it.path, args: '', hold: 'none', showRunning: true } : { type: 'url', url: it.url };
+  const first = items[0];
+  let image = '';
+  const prog = items.find(x => x.kind === 'program');
+  if (prog) { try { image = (await api('/api/app-key', { path: prog.path })).url || ''; } catch (_) { } }
+  const d = {
+    id: newId(), label: first.name, icon: image ? '' : first.kind === 'url' ? 'globe' : 'window', image, imageFit: 'contain', color: '#262626',
+    action: items.length === 1 ? act(first) : { type: 'macro', gap: 0, steps: items.map(act) },
+  };
+  edit(cfg => drawerOf(cfg).unshift(d), { inspector: false });
+  MK = { items: [], tab: 'prog', q: '' };
+  closeMaker();
+  S.dwNew = false;
+  redrawLib();
+  requestAnimationFrame(() => $(`.lib [data-dw="${CSS.escape(d.id)}"]`)?.classList.add('newin'));
+}
+function drawMakerEdit() {
+  const box = $('.makersheet .maker');
+  if (!box) return;
+  const n = S.dwNew ? 0 : linkedCount(S.dw);
+  box.innerHTML = `<div class="mtop"><b>${S.dwNew ? '버튼 만들기' : '버튼 고치기'}</b>${n ? `<span class="dim">놓인 버튼 ${n}개 함께 변경</span>` : ''}</div>
+    <div class="insp dw-insp"></div>
+    <div class="mfoot">${S.dwNew ? '<button class="btn" data-mcancel>취소</button>' : ''}<span class="sp"></span><button class="btn primary" data-mdone>${S.dwNew ? '만들기' : '완료'}</button></div>`;
+  $('[data-mcancel]', box)?.addEventListener('click', () => {
+    const id = S.dw;
+    edit(cfg => { cfg.drawer = drawerOf(cfg).filter(x => x.id !== id); }, { inspector: false });
+    closeMaker();
+  });
+  $('[data-mdone]', box).onclick = () => { const isNew = S.dwNew; closeMaker(); if (isNew) toast('내가 만든 버튼에 추가됨'); };
+  drawInspector();
+}
+
+// ---------------- 이미지 넣기 (끌어다 놓기·붙여넣기) ----------------
+/// 끌어다 놓은 것에서 이미지 주소 얻기: 파일, 웹페이지 그림, data: 주소
+async function imageFromTransfer(dt) {
+  const file = [...(dt?.files || [])].find(f => f.type.startsWith('image/'));
+  if (file) return (await api('/api/icon', { data: await shrinkImage(file) })).url;
+  let url = (dt?.getData('text/uri-list') || '').split('\n').map(s => s.trim()).find(s => s && !s.startsWith('#')) || '';
+  const html = dt?.getData('text/html') || '';
+  const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
+  if (m) url = m[1].replace(/&amp;/g, '&');
+  if (!url) return null;
+  if (/^data:image\//i.test(url)) return (await api('/api/icon', { data: url })).url;
+  if (/^https?:\/\//i.test(url)) return (await api('/api/icon-fetch', { url })).url;
+  return null;
+}
+const hasImageDrag = dt => [...(dt?.types || [])].some(t => t === 'Files' || t === 'text/uri-list' || t === 'text/html');
+/// 고른 키(서랍 버튼 포함)에 이미지 넣기. 흐리게는 버튼판 '그림 불투명도'로
+function setImageOnSel(url) {
+  const k = selKey();
+  if (!k) return;
+  if (k.imageOpacity === undefined) setKey('imageOpacity', 100);
+  if (k.imageFit === undefined) setKey('imageFit', S.cfg.settings.imageFit || 'cover');
+  setKey('image', url, true);
+}
+addEventListener('paste', async e => {
+  if (!S.edit || !selKey()) return;
+  const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+  if (!file) return;
+  e.preventDefault();
+  try { setImageOnSel((await api('/api/icon', { data: await shrinkImage(file) })).url); toast('이미지 적용됨'); }
+  catch (err) { toast(err.message, true); }
+});
+
+// ---------------- 속성 창 ----------------
+/// 고친 대상: 기능 만들기 창이 열려 있으면 그 서랍 버튼, 아니면 고른 칸의 키
+const selKey = () => S.dw ? drawerItem(S.dw) || null : S.sel === null ? null : contOf().keys?.[S.sel] || null;
+/// 고른 키 고치기 (경로 = 키 안의 경로). 서랍과 연결된 버튼이면 같은 서랍 버튼에서 나온 버튼 모두에 반영
+function setKey(path, v, redraw = false) {
+  const pos = S.sel, dw = S.dw;
+  edit(cfg => {
+    const k = dw ? drawerItem(dw, cfg) : contOf(cfg).keys?.[pos];
+    if (!k) return;
+    if (v === undefined) delP(k, path); else setP(k, path, v);
+    propagate(cfg, k, dw);
+  }, { inspector: redraw });
+  if (!redraw) refreshPreview();
+  if (dw) redrawLibSoon();
+}
+/// 연결된 다른 버튼에 퍼뜨리지 않고 이 칸의 키만 고치기 (연결 끊기 등)
+function setKeyRaw(path, v) {
+  const pos = S.sel;
+  edit(cfg => { const k = contOf(cfg).keys?.[pos]; if (!k) return; if (v === undefined) delP(k, path); else setP(k, path, v); });
+}
+let libT;
+function redrawLibSoon() { clearTimeout(libT); libT = setTimeout(redrawLib, 400); }
+function refreshPreview() { const k = selKey(), pv = $('#pv'); if (k && pv) pv.innerHTML = keyHTML(k, { preview: true, forceOn: S.stateTab === 2 && !!k.state }); }
+
+function iconPicker(path, cur) {
+  return `<div class="picker"><button class="none ${!cur ? 'on' : ''}" data-icon="" data-path="${path}">없음</button>${Object.keys(ICONS)
+    .map(n => `<button class="${cur === n ? 'on' : ''}" data-icon="${n}" data-path="${path}" title="${n}">${svg(n, 2)}</button>`).join('')}</div>`;
+}
+/// 배경색: 버튼 모양 네모 상자들. 누르면 바로 적용. 맨 끝 상자 = 직접 고르기
+/// 효과 칸(누르면 바로) + 세부 조절 + 테두리·빛 색 + 그라데이션 + 모두 적용
+function fxPanel(k) {
+  const rng = (p, t, min, max, val, unit = '') => `<div><span class="lab">${t} <span id="v-${p}">${val}${unit}</span></span><input type="range" min="${min}" max="${max}" step="1" data-p="${p}" data-num data-unit="${unit}" value="${val}"></div>`;
+  const cur = k.fx || '';
+  const mini = id => {
+    const pk = { ...k, ...FX_PRESET[id], label: '', image: k.image, hideLabel: true };
+    return `<div class="fxsq ${cur === id ? 'on' : ''}" data-fx="${id}" title="${FX_LIST.find(x => x[0] === id)[1]}" style="--tile:46px">${keyHTML(pk, { preview: true })}</div>`;
+  };
+  const glow = cur === 'glow' || cur === 'neon', bw = +k.border || 0;
+  return `<div class="row fxrow"><span class="lab">효과</span><div class="fxs">${FX_LIST.map(([id]) => mini(id)).join('')}</div></div>
+    <div class="fxgrid">
+      ${rng('keyOpacity', '전체 투명도', 0, 100, k.keyOpacity ?? 100, '%')}
+      ${rng('blur', '흐림', 0, 40, k.blur ?? 0)}
+      ${rng('radius', '둥글기', 0, 50, k.radius ?? 9)}
+      ${rng('shadow', glow ? '빛 세기' : '그림자', 0, 100, k.shadow ?? 0)}
+      ${rng('border', '테두리', 0, 8, bw)}
+    </div>
+    ${bw > 0 || glow ? `<div class="row"><span class="lab">${bw > 0 ? '테두리 색' : '빛 색'}</span>${colorSquares('borderColor', k.borderColor, { special: 'auto', palette: TEXT_PALETTE })}</div>` : ''}
+    <div class="row"><span class="lab">그라데이션</span>${colorSquares('color2', k.color2, { special: 'none', palette: PALETTE })}</div>
+    <div class="inline fxall"><button class="btn" data-fxall="page">이 페이지 모두</button><button class="btn" data-fxall="deck">버튼판 모두</button></div>`;
+}
+/// 고른 버튼(또는 서랍 버튼) 한 번에 여러 값 바꾸기 (undefined = 지우기)
+function setKeyMany(obj) {
+  const pos = S.sel, dw = S.dw;
+  edit(cfg => {
+    const k = dw ? drawerItem(dw, cfg) : contOf(cfg).keys?.[pos];
+    if (!k) return;
+    for (const [f, v] of Object.entries(obj)) { if (v === undefined) delete k[f]; else k[f] = v; }
+  }, { inspector: true });
+  if (dw) redrawLibSoon();
+}
+/// 이 버튼의 모양 값을 이 페이지(폴더 포함) 또는 버튼판 전체에. 자동 폴더(멀티뷰 등)는 폴더에 기억해서 만들어지는 버튼에도
+function applyDecorAll(scope) {
+  const src = selKey();
+  if (!src) return;
+  if (scope === 'deck' && !confirm('버튼판의 모든 버튼에 이 모양을 적용하시겠습니까? (색·아이콘·이름 유지)')) return;
+  let n = 0;
+  edit(cfg => {
+    const put = k => { for (const f of DECOR_F) { if (src[f] === undefined) delete k[f]; else k[f] = clone(src[f]); } n++; };
+    const go = c => {
+      for (const k of Object.values(c?.keys || {})) {
+        if (!k || typeof k !== 'object') continue;
+        put(k);
+        if (k.auto) { k.decor = {}; for (const f of DECOR_F) if (src[f] !== undefined) k.decor[f] = clone(src[f]); }
+        if (k.keys) go(k);
+      }
+    };
+    if (scope === 'page') go(contOf(cfg));
+    else { const p = prof(cfg); (p.pages || []).forEach(go); if (p.pinned) go({ keys: p.pinned }); }
+  }, { inspector: true });
+  toast(`${n}개 버튼에 적용됨`);
+}
+
+function bgSquares(path, cur, auto) {
+  // 투명은 페이지 배경 이미지가 있을 때만 의미가 있어서 그때만 (이미 투명인 버튼은 보이게 둠)
+  return colorSquares(path, cur, { special: auto ? 'auto' : pageBg() || !(cur ?? '') ? 'none' : '', autoTitle: '상태 1과 같게' });
+}
+/// 저장한 색 (모든 버튼 공용)
+const savedColors = () => (S.cfg.settings?.savedColors || []).filter(c => /^#[0-9a-f]{6}$/i.test(c)).map(c => c.toLowerCase());
+function setSavedColors(list) {
+  edit(cfg => { (cfg.settings ??= {}).savedColors = [...new Set(list)].slice(-24); }, { inspector: false });
+  drawInspector(true);
+}
+/// 버튼 모양 색 칸: 기본 색 + 저장한 색 + (고른 색이 새 색이면 '저장' 칸) + 직접 고르기(무지개, 색이 안 바뀜)
+function colorSquares(path, cur, { special = '', palette = PALETTE, autoTitle = '자동' } = {}) {
+  cur = (cur ?? '').toLowerCase();
+  const saved = savedColors().filter(c => !palette.includes(c));
+  const sq = (c, cls = '') => `<button class="bsq ${cls} ${c === cur ? 'on' : ''}" ${c ? `style="--c:${c}"` : ''} data-color="${c}" data-path="${path}" title="${c || (special === 'auto' ? autoTitle : '투명')}"></button>`;
+  const lead = special === 'auto' ? sq('', 'auto') : special === 'none' ? sq('', 'none') : '';
+  const fresh = /^#[0-9a-f]{6}$/.test(cur) && !palette.includes(cur) && !saved.includes(cur);
+  return `<div class="bsqs">${lead}${palette.map(c => sq(c)).join('')}${saved.map(c => sq(c, 'saved')).join('')}${fresh ? `<button class="bsq keep on" style="--c:${cur}" data-savecolor="${cur}" title="이 색 저장"></button>` : ''}<label class="bsq pick" title="직접 고르기"><input type="color" value="${esc(/^#[0-9a-f]{6}$/.test(cur) ? cur : '#262626')}" data-p="${path}"></label></div>`;
+}
+/// 색 네모 하나: 지금 고른 색을 보여 주고, 누르면 색 고르기 창 (attrs: 안쪽 input의 id·data-p 등)
+const hex6 = (c, d) => /^#[0-9a-f]{6}$/i.test(c || '') ? c : d;
+const colorBox = (attrs, val, { small = false, hidden = false } = {}) =>
+  `<label class="cbox ${small ? 's' : ''}" style="--c:${esc(val)}" ${hidden ? 'hidden' : ''}><input type="color" ${attrs} value="${esc(val)}"></label>`;
+// 고르는 동안 네모 색도 바로 바뀌게
+document.addEventListener('input', e => { if (e.target.matches?.('.cbox > input[type=color]')) e.target.parentElement.style.setProperty('--c', e.target.value); });
+function swatches(path, cur, { auto = false, clear = false, palette = PALETTE } = {}) {
+  cur = (cur ?? '').toLowerCase();
+  return `<div class="swatches">${auto ? `<button class="sw word ${!cur ? 'on' : ''}" data-color="" data-path="${path}">자동</button>` : ''}${clear ? `<button class="sw word ${!cur ? 'on' : ''}" data-color="" data-path="${path}">투명</button>` : ''}${palette
+    .map(c => `<button class="sw ${c === cur ? 'on' : ''}" style="background:${c}" data-color="${c}" data-path="${path}"></button>`).join('')}
+    ${colorBox(`data-p="${path}" title="직접 고르기"`, hex6(cur, '#262626'), { small: true })}</div>`;
+}
+
+function fieldsHTML(a, path) {
+  const def = TYPES[a.type] || TYPES.none;
+  const L = S.lib || { out: [], in: [], mons: [], rgb: {} };
+  let h = def.fields.map(([k, label, kind, ph]) => {
+    const p = `${path}.${k}`, v = a[k];
+    if (kind === 'check') return `<label class="check"><input type="checkbox" data-p="${p}" ${v || (v === undefined && k === 'showRunning') ? 'checked' : ''}>${label}</label>`;
+    if (a.type === 'slider' && kind === 'monitorselect' && !['brightness', 'contrast'].includes(a.target)) return '';
+    if (a.type === 'slider' && kind === 'siteselect' && a.target !== 'site') return '';
+    if (a.type === 'slider' && kind === 'slotnum' && a.target !== 'mvTile') return '';
+    if (a.type === 'mv' && kind === 'slotnum' && !['focus', 'solo', 'mute', 'chat', 'ff', 'reload', 'vol', 'full'].includes(a.cmd)) return '';
+    if (a.type === 'mv' && (kind === 'mvvolmode' || kind === 'mvamount') && a.cmd !== 'vol') return '';
+    if (a.type === 'nav' && kind === 'pagenum' && a.to !== 'page') return '';
+    if (a.type === 'rgb' && k === 'color' && a.mode !== 'color') return '';
+    if (a.type === 'rgb' && k === 'profile' && a.mode !== 'profile') return '';
+    let input;
+    const opts = (list, cur) => list.map(([val, txt]) => `<option value="${esc(val)}" ${String(cur ?? '') === String(val) ? 'selected' : ''}>${esc(txt)}</option>`).join('');
+    const sel = list => `<select class="inp" data-p="${p}">${opts(list, v)}</select>`;
+    if (kind === 'textarea') input = `<textarea class="inp" data-p="${p}" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
+    else if (kind === 'select') input = sel(ph);
+    else if (kind === 'siteselect') input = sel(SITES);
+    else if (kind === 'monitorselect') input = sel([['all', '모든 모니터'], ...L.mons.map(m => [m.key, m.name]), ...(v && v !== 'all' && !L.mons.some(m => m.key === v) ? [[v, '연결 안 된 모니터']] : [])]);
+    else if (kind === 'profsel') input = sel(S.cfg.profiles.map(x => [x.id, `${devById(x.device)?.name || x.device} · ${x.name}`]));
+    else if (kind === 'vdeviceselect') input = sel([['', '이 버튼판'], ...S.cfg.devices.filter(d => d.kind === 'virtual').map(d => [d.id, d.name])]);
+    else if (kind === 'profileselect') input = sel((L.rgb?.profiles || []).map(x => [x, x]));
+    else if (kind === 'mvvolmode') input = sel([['up', '올리기'], ['down', '내리기'], ['set', '지정한 값으로']]);
+    else if (kind === 'hotpreset') input = `<select class="inp" data-preset="${path}.keys">${opts(HOT_PRESETS, '')}</select>`;
+    else if (kind === 'rgbcolor') input = `<div class="inline">${colorBox(`data-p="${p}"`, hex6(v, '#ffffff'))}</div>`;
+    else if (['number', 'slotnum', 'pagenum', 'mvamount'].includes(kind)) input = `<input class="inp" type="number" min="0" max="60000" data-p="${p}" data-num value="${esc(v ?? (kind === 'slotnum' || kind === 'pagenum' ? 1 : ''))}" placeholder="${esc(ph || '')}">`;
+    else {
+      const list = kind === 'device' ? 'list="devlist"' : kind === 'indevice' ? 'list="indevlist"' : '';
+      input = `<input class="inp" data-p="${p}" value="${esc(v ?? '')}" placeholder="${esc(ph || '')}" spellcheck="false" autocapitalize="off" autocomplete="off" ${list}>`;
+      if (kind === 'path' && S.local) input = `<div class="inline">${input}<button class="btn" data-pick="${p}">찾아보기</button></div>`;
+      if (kind === 'keys') input = `<div class="inline">${input}<button class="btn" data-rec="${p}">녹화</button></div>`;
+    }
+    return `<div class="row">${label ? `<span class="lab">${label}</span>` : ''}${input}</div>`;
+  }).join('');
+  if (def.hint) h += `<div class="hint">${def.hint}</div>`;
+  return h;
+}
+
+function actionBox(path, types = ALL) {
+  const k = selKey();
+  const a = getP(k, path) || { type: 'none' };
+  let h = `<div class="row"><select class="inp" data-type="${path}">${types.map(t => `<option value="${t}" ${a.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select></div>`;
+  if (a.type === 'macro') {
+    a.steps ||= [];
+    h += fieldsHTML(a, path);
+    h += `<div class="steps">${a.steps.map((s, i) => `
+      <div class="step"><div class="head"><span class="num">${i + 1}</span>
+        <select class="inp" data-type="${path}.steps.${i}">${STEP.map(t => `<option value="${t}" ${s.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select>
+        <button class="btn" data-step="up" data-path="${path}" data-i="${i}" ${i ? '' : 'disabled'}>${svg('arrow-up')}</button>
+        <button class="btn" data-step="down" data-path="${path}" data-i="${i}" ${i < a.steps.length - 1 ? '' : 'disabled'}>${svg('arrow-down')}</button>
+        <button class="btn danger" data-step="rm" data-path="${path}" data-i="${i}">${svg('close')}</button></div>
+        ${fieldsHTML(s, `${path}.steps.${i}`)}</div>`).join('')}</div>
+      <div class="foot" style="margin-top:8px"><button class="btn" data-step="add" data-path="${path}" data-kind="hotkey">동작 추가</button>
+        <button class="btn" data-step="add" data-path="${path}" data-kind="delay">기다리기 추가</button></div>
+      <div class="hint">위에서부터 차례로 실행 · 멀티 액션 안에 멀티 액션 불가</div>`;
+  } else h += fieldsHTML(a, path);
+  return h;
+}
+
+function defaultAction(t) {
+  return clone(({
+    command: { type: 'command', command: '', wait: true }, program: { type: 'program', path: '', args: '', hold: 'none', showRunning: true },
+    close: { type: 'close', process: '' }, hotkey: { type: 'hotkey', keys: '' }, text: { type: 'text', text: '', mode: 'type' },
+    url: { type: 'url', url: '' }, media: { type: 'media', what: 'playpause' }, audioOut: { type: 'audioOut', device: '' }, audioIn: { type: 'audioIn', device: '' },
+    mic: { type: 'mic', mode: 'toggle' }, volume: { type: 'volume', mode: 'up', amount: 2 }, slider: { type: 'slider', target: 'output', step: 2 },
+    siteVol: { type: 'siteVol', site: 'all', mode: 'up', amount: 5 }, system: { type: 'system', what: 'lock' },
+    display: { type: 'display', what: 'brightness', mode: 'up', amount: 5, monitor: 'all' }, rgb: { type: 'rgb', mode: 'color', color: '#ffffff' },
+    mv: { type: 'mv', cmd: 'focus', slot: 1 }, sound: { type: 'sound', file: '', volume: 100 }, soundStop: { type: 'soundStop' },
+    folder: { type: 'folder' }, nav: { type: 'nav', to: 'next' }, pageIndicator: { type: 'pageIndicator' }, profile: { type: 'profile', profile: profsOf(S.devId)[0]?.id || '' },
+    deck: { type: 'deck', device: '' }, macro: { type: 'macro', steps: [], gap: 0 }, delay: { type: 'delay', ms: 500 }, none: { type: 'none' },
+  })[t] || { type: 'none' });
+}
+
+function drawInspector(keepScroll) {
+  const box = S.dw ? $('.makersheet .dw-insp') : $('.ed .insp');
+  if (!box) return;
+  const st = keepScroll ? box.scrollTop : 0;
+  const k = selKey();
+  if (!S.dw && S.sel === null) {
+    box.innerHTML = `<div class="pane"><div class="empty-note">새 버튼: <b>+ 버튼 만들기</b> → <b>내가 만든 버튼</b>에서 칸으로 끌어다 놓기<br>
+      버튼 선택: 여기서 수정 · 오른쪽 클릭: 복사·붙여넣기·삭제·내가 만든 버튼에 넣기 · 폴더: 두 번 클릭 · 이미지를 칸에 끌어다 놓기: 버튼 이미지로 적용</div></div>`;
+    return;
+  }
+  if (!k) {
+    box.innerHTML = `<div class="pane"><h2>빈 칸 <span class="dim">· ${S.sel + 1}번</span></h2>
+      <div class="empty-note"><b>내가 만든 버튼</b>이나 동작 목록에서 끌어다 놓기 또는 선택</div>
+      <div class="foot"><button class="btn" data-empty="folder">폴더 만들기</button><button class="btn" data-empty="macro">멀티 액션</button>
+        <button class="btn" data-empty="paste" ${S.clip ? '' : 'disabled'}>붙여넣기</button>${narrow() ? '<button class="btn primary" data-empty="lib">동작 고르기</button>' : ''}</div></div>`;
+    $$('[data-empty]', box).forEach(b => b.onclick = e => {
+      const w = b.dataset.empty;
+      if (w === 'lib') return openLibSheet();
+      if (w === 'paste') { const c2 = reId(clone(S.clip)); edit(cfg => contOf(cfg).keys[S.sel] = c2); return; }
+      keyMenu({ clientX: e.clientX, clientY: e.clientY }, S.sel);
+    });
+    return;
+  }
+  const a = k.action || { type: 'none' };
+  const logic = !!k.logic;
+  const tabPath = !logic || S.logicTab === 'press' ? 'action' : 'logic.' + S.logicTab;
+  const two = !!k.state;
+  const stv = S.stateTab === 2 && two;
+  const lp = stv ? 'state.' : '';
+  const linked = !S.dw && k.src && drawerItem(k.src);
+  const lookHead = `
+    <div class="ihead">
+      <div class="ibox pan" data-imgdrop><div id="pv"></div><button class="menu-btn" data-iconmenu title="아이콘·이미지">${svg('arrow-down')}</button></div>
+      <div>
+        <div class="row"><div class="inline">
+          ${S.dw ? `<input class="inp" data-p="${lp}label" maxlength="40" value="${esc(getP(k, lp + 'label') ?? '')}" placeholder="${stv ? '상태 1과 같음' : '이름'}">` : '<span class="sp"></span>'}
+          <button class="btn tog ${S.fontOpen ? 'on' : ''}" data-font title="글자">T</button></div>
+</div>
+        ${S.fontOpen && !stv ? `<div class="row">
+          <div class="three"><div><span class="lab">크기 <span id="v-ls">${+k.labelSize || 100}%</span></span><input type="range" min="50" max="180" step="1" data-p="labelSize" data-num value="${+k.labelSize || 100}"></div>
+            <div><span class="lab">위치</span><select class="inp" data-p="labelPos">${[['below', '아이콘 아래'], ['top', '위'], ['middle', '가운데'], ['bottom', '아래'], ['free', '직접']].map(([v, t]) => `<option value="${v}" ${(k.labelPos || 'below') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+            <div><span class="lab">모양</span><div class="inline"><button class="btn tog ${k.bold ? 'on' : ''}" data-tog="bold"><b>B</b></button><button class="btn tog ${k.italic ? 'on' : ''}" data-tog="italic"><i>I</i></button><button class="btn tog ${k.underline ? 'on' : ''}" data-tog="underline"><u>U</u></button></div></div></div>
+          <div class="row" style="margin-top:8px"><span class="lab">글자색</span>${colorSquares('labelColor', k.labelColor, { special: 'auto', palette: TEXT_PALETTE })}</div>
+          <label class="check"><input type="checkbox" data-p="hideLabel" ${k.hideLabel ? 'checked' : ''}>이름 숨기기</label></div>` : ''}
+        ${bgSquares(lp + 'color', getP(k, lp + 'color') ?? '', stv)}
+        ${!stv && k.color !== '' ? `<div class="row" style="margin-top:8px"><span class="lab">불투명도 <span id="v-bo">${k.bgOpacity ?? 100}%</span></span><input type="range" min="0" max="100" step="1" data-p="bgOpacity" data-num value="${k.bgOpacity ?? 100}"></div>` : ''}
+        ${stv ? '' : fxPanel(k)}
+      </div>
+    </div>`;
+  const imageBlock = `
+    ${k.image ? `<div class="two"><div><span class="lab">이미지 불투명도 <span id="v-io">${k.imageOpacity ?? 100}%</span></span><input type="range" min="0" max="100" step="1" data-p="imageOpacity" data-num value="${k.imageOpacity ?? 100}"></div>
+      <div><span class="lab">맞추기</span><select class="inp" data-p="imageFit"><option value="cover" ${k.imageFit === 'cover' ? 'selected' : ''}>버튼에 꽉 채우기</option><option value="contain" ${k.imageFit !== 'cover' ? 'selected' : ''}>아이콘 자리에 작게</option></select></div></div>
+      ` : ''}`;
+  // 놓인 버튼: 꼭 적어야 하는 값(경로·주소 등)이 비었을 때만 '하는 일'을 보여 줌
+  const act = !S.dw && needsInput(a);
+  const kname = keyName(k);
+  const head = S.dw ? '' : `<h2 class="kname"><span>${esc(kname)}</span>${linked ? `<button class="tool" data-k="dwedit" title="내가 만든 버튼에서 고치기">${svg('pencil')}</button>` : ''}</h2>`;
+  box.innerHTML = `<div class="pane">
+    ${head}
+    ${two ? `<div class="tabs2"><button class="${!stv ? 'on' : ''}" data-st="1">상태 1 (평소)</button><button class="${stv ? 'on' : ''}" data-st="2">상태 2 (켜짐)</button></div>` : ''}
+    ${stv && !S.dw ? lookHead : stv ? `${lookHead}
+      <h3>켜짐이 되는 때</h3>
+      <div class="row"><select class="inp" data-src>${SOURCES.slice(1).map(([v, t]) => `<option value="${v}" ${k.state.source === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      ${['outputDevice', 'inputDevice'].includes(k.state.source) ? `<div class="row"><span class="lab">장치 이름</span><input class="inp" data-p="state.device" list="${k.state.source === 'inputDevice' ? 'indevlist' : 'devlist'}" value="${esc(k.state.device || '')}"></div>` : ''}
+      ${k.state.source === 'appRunning' ? `<div class="row"><span class="lab">프로그램 이름</span><input class="inp" data-p="state.process" value="${esc(k.state.process || '')}" placeholder="obs64"></div>` : ''}
+      ${k.state.source === 'siteMuted' ? `<div class="row"><span class="lab">사이트</span><select class="inp" data-p="state.site">${SITES.map(([v, t]) => `<option value="${v}" ${(k.state.site || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>` : ''}
+      ${['mvFocus', 'mvSolo', 'mvMuted'].includes(k.state.source) && a.type !== 'mv' ? `<div class="row"><span class="lab">멀티뷰 칸 번호</span><input class="inp" type="number" min="1" data-p="state.slot" data-num value="${esc(k.state.slot || 1)}"></div>` : ''}
+      <div class="row"><span class="lab">켜짐일 때 아이콘</span>${iconPicker('state.icon', k.state.icon || '')}</div>
+      <h3>켜짐일 때 누르면</h3>
+      <div class="row"><select class="inp" data-altmode><option value="same" ${k.state.action ? '' : 'selected'}>상태 1과 같은 동작</option><option value="other" ${k.state.action ? 'selected' : ''}>다른 동작</option></select></div>
+      ${k.state.action ? actionBox('state.action', ALL.filter(t => !['folder', 'macro'].includes(t)).concat(['macro'])) : ''}
+      <div class="foot"><button class="btn danger" data-nostate>상태 2 없애기</button></div>`
+    : `
+    ${S.dw || act ? `${S.dw ? '<h3 class="stp"><span class="stepn">1</span>하는 일</h3>' : ''}
+    ${logic ? `<div class="tabs2">${[['press', '누르기'], ['double', '두 번 누르기'], ['hold', '길게 누르기']].map(([v, t]) => `<button class="${S.logicTab === v ? 'on' : ''}" data-lt="${v}">${t}</button>`).join('')}</div>` : ''}
+    ${actionBox(tabPath, logic && S.logicTab !== 'press' ? ALL.filter(t => !['folder', 'slider'].includes(t)) : ALL)}
+    ` : ''}
+    ${S.dw || !act ? `${S.dw ? '<h3 class="stp"><span class="stepn">2</span>모양</h3>' : ''}
+    ${lookHead}
+    ${k.image ? '' : `<div class="row" style="margin-top:10px"><span class="lab">아이콘 색</span>${colorSquares('iconColor', k.iconColor, { special: 'auto', palette: TEXT_PALETTE })}</div>`}
+    ${imageBlock}` : ''}
+    ${S.dw || act ? `<details class="adv" ${S.advOpen ? 'open' : ''}><summary><span class="stepn">3</span>고급 <span class="dim">· 누르고 있으면 계속, 켜짐/꺼짐 두 상태, 두 번·길게 누르기</span></summary>
+      ${!logic && !NO_REPEAT.includes(a.type) ? `<label class="check"><input type="checkbox" data-p="repeat" ${k.repeat ? 'checked' : ''}>누르고 있으면 반복 실행</label>` : ''}
+      <div class="foot">
+        ${two ? '' : `<button class="btn" data-addstate>상태 2 추가 (켜짐/꺼짐)</button>`}
+        <button class="btn" data-logic>${logic ? 'Key Logic 끄기' : 'Key Logic (두 번·길게 누르기 따로)'}</button>
+      </div></details>` : ''}`}
+    <datalist id="devlist">${(S.lib?.out || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <datalist id="indevlist">${(S.lib?.in || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+  </div>`;
+  box.scrollTop = st;
+  refreshPreview();
+  bindInspector(box.firstElementChild, k);
+}
+
+function bindInspector(m, k) {
+  const redraw = () => drawInspector(true);
+  m.addEventListener('click', e => {
+    const f = e.target.closest('[data-fx]');
+    if (f) { e.stopPropagation(); e.preventDefault(); return setKeyMany(FX_PRESET[f.dataset.fx] || {}); }
+    const a = e.target.closest('[data-fxall]');
+    if (a) { e.stopPropagation(); return applyDecorAll(a.dataset.fxall); }
+  }, true);
+  // 저장한 색: 오른쪽 클릭(폰은 꾹)으로 지우기
+  m.addEventListener('contextmenu', e => {
+    const b = e.target.closest('.bsq.saved');
+    if (!b) return;
+    e.preventDefault();
+    ctxMenu(e, [['이 색 지우기', () => setSavedColors(savedColors().filter(c => c !== b.dataset.color))]]);
+  });
+  m.addEventListener('input', e => {
+    const el = e.target, p = el.dataset.p;
+    if (!p) return;
+    const v = el.type === 'checkbox' ? el.checked : el.hasAttribute('data-num') ? (parseInt(el.value) || 0) : el.value;
+    setKey(p, el.type === 'text' && v === '' && p.startsWith('state.') ? undefined : v);
+    if (el.type === 'color') {
+      $$(`.sw[data-path="${p}"], .bsq[data-path="${p}"]`, m).forEach(s => s.classList.remove('on'));
+    }
+    const vl = $(`#v-${p}`, m);
+    if (vl && el.type === 'range') vl.textContent = el.value + (el.dataset.unit || '');
+    if (p === 'border' && (+el.value > 0) !== !!$('.bsq[data-path="borderColor"]', m) && k.fx !== 'glow') { clearTimeout(m._bt); m._bt = setTimeout(redraw, 250); }
+    const lab = { bgOpacity: '#v-bo', iconSize: '#v-is', labelSize: '#v-ls', imageOpacity: '#v-io', imageZoom: '#v-iz', imageX: '#v-ix', imageY: '#v-iy' }[p];
+    if (lab) $(lab, m).textContent = el.value + (p === 'imageX' || p === 'imageY' ? '' : '%');
+  });
+  m.addEventListener('change', e => {
+    const el = e.target;
+    if (el.type === 'color' && el.closest('.bsq.pick')) return drawInspector(true);
+    if (el.dataset.p && (el.tagName === 'SELECT' || el.type === 'checkbox')) {
+      const v = el.type === 'checkbox' ? el.checked : el.value;
+      const re = /\.(target|cmd|to|mode)$/.test(el.dataset.p);
+      setKey(el.dataset.p, v, re);
+      // 조명 색 지정: 키 배경도 그 색
+      if (el.dataset.p.endsWith('.color') && getP(selKey(), el.dataset.p.replace(/\.color$/, '.type')) === 'rgb') setKey('color', v);
+    }
+    if (el.dataset.preset && el.value) { setKey(el.dataset.preset, el.value, true); }
+    if (el.dataset.type) {
+      const t = el.value, path = el.dataset.type;
+      setKey(path, defaultAction(t), true);
+      if (path === 'action' && !selKey().label && TYPES[t]) { /* 제목은 그대로 비워 둠 (정품처럼) */ }
+      if (path === 'action' && t === 'folder') setKey('keys', selKey().keys || {}, true);
+    }
+    if (el.hasAttribute('data-src')) setKey('state.source', el.value, true);
+    if (el.hasAttribute('data-altmode')) setKey('state.action', el.value === 'other' ? defaultAction(k.action?.type || 'hotkey') : undefined, true);
+  });
+  m.addEventListener('click', async e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.st) { S.stateTab = +t.dataset.st; return redraw(); }
+    if (t.dataset.lt) { S.logicTab = t.dataset.lt; return redraw(); }
+    if (t.hasAttribute('data-font')) { S.fontOpen = !S.fontOpen; return redraw(); }
+    if (t.dataset.k === 'dwedit') return openMaker(selKey()?.src);
+    if (t.dataset.var) {
+      // 이름 칸의 커서 자리에 값 넣기
+      const inp = $(`input[data-p="${t.dataset.lp}"]`, m);
+      const s = inp.selectionStart ?? inp.value.length, en = inp.selectionEnd ?? s;
+      inp.value = inp.value.slice(0, s) + t.dataset.var + inp.value.slice(en);
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.focus(); inp.setSelectionRange(s + t.dataset.var.length, s + t.dataset.var.length);
+      return;
+    }
+    if (t.dataset.img === 'reset') { setKey('imageZoom', undefined); setKey('imageX', undefined); setKey('imageY', undefined, true); return; }
+    if (t.dataset.k === 'drawer') return keyToDrawer(S.sel);
+    if (t.hasAttribute('data-unlink')) { setKeyRaw('src', undefined); toast('연결 해제됨'); return; }
+    if (t.dataset.tog) return setKey(t.dataset.tog, !selKey()[t.dataset.tog], true);
+    if (t.dataset.icon !== undefined) {
+      setKey(t.dataset.path, t.dataset.icon);
+      if (t.dataset.path === 'icon') setKey('image', '');
+      $$(`.picker button[data-path="${t.dataset.path}"]`, m).forEach(b => b.classList.toggle('on', b === t));
+      return;
+    }
+    if (t.dataset.savecolor) { setSavedColors([...savedColors(), t.dataset.savecolor]); toast('색 저장됨'); return; }
+    if (t.dataset.color !== undefined) {
+      setKey(t.dataset.path, t.dataset.path === 'state.color' && t.dataset.color === '' ? undefined : t.dataset.color);
+      $$(`.sw[data-path="${t.dataset.path}"], .bsq[data-path="${t.dataset.path}"]`, m).forEach(b => b.classList.toggle('on', b === t));
+      return;
+    }
+    if (t.hasAttribute('data-iconmenu')) return iconMenu(t);
+    if (t.dataset.k === 'copy') { S.clip = clone(selKey()); return toast('복사됨'); }
+    if (t.dataset.k === 'export') return exportKey(selKey());
+    if (t.dataset.k === 'del') {
+      const kk = selKey();
+      if (isFolderKey(kk) && Object.keys(kk.keys || {}).length && !confirm(`'${kk.label || '폴더'}' 폴더와 안의 키를 모두 삭제하시겠습니까?`)) return;
+      const pos = S.sel;
+      edit(cfg => delete contOf(cfg).keys[pos]);
+      return;
+    }
+    if (t.hasAttribute('data-addstate')) { setKey('state', { source: 'toggle', color: '#2c4f7c', icon: '', label: '' }, true); S.stateTab = 2; return redraw(); }
+    if (t.hasAttribute('data-nostate')) { setKey('state', undefined, true); S.stateTab = 1; return redraw(); }
+    if (t.hasAttribute('data-logic')) { setKey('logic', selKey().logic ? undefined : { double: { type: 'none' }, hold: { type: 'none' } }, true); S.logicTab = 'press'; return; }
+    if (t.dataset.step) {
+      const kk = clone(selKey()), steps = getP(kk, t.dataset.path).steps, i = +t.dataset.i;
+      if (t.dataset.step === 'add') steps.push(defaultAction(t.dataset.kind));
+      if (t.dataset.step === 'rm') steps.splice(i, 1);
+      if (t.dataset.step === 'up') [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+      if (t.dataset.step === 'down') [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]];
+      return setKey(t.dataset.path + '.steps', steps, true);
+    }
+    if (t.dataset.pick) {
+      t.disabled = true;
+      try { const r = await api('/api/pick-file', {}); if (r.path) setKey(t.dataset.pick, r.path, true); }
+      catch (err) { toast(err.message, true); } finally { t.disabled = false; }
+      return;
+    }
+    if (t.dataset.rec) return startRecording(t, $(`[data-p="${t.dataset.rec}"]`, m));
+  });
+  $('details.adv', m)?.addEventListener('toggle', e => { S.advOpen = e.target.open; });
+  bindImagePan($('.ibox.pan', m));
+  bindLabelDrag($('.ibox', m));
+  // 미리보기에 이미지 끌어다 놓기
+  const drop = $('[data-imgdrop]', m);
+  if (drop) {
+    drop.addEventListener('dragover', e => { if (hasImageDrag(e.dataTransfer)) { e.preventDefault(); drop.classList.add('over'); } });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', async e => {
+      e.preventDefault(); drop.classList.remove('over');
+      try { const url = await imageFromTransfer(e.dataTransfer); if (url) setImageOnSel(url); else toast('이미지 파일 아님', true); }
+      catch (err) { toast(err.message, true); }
+    });
+  }
+}
+
+/// 미리보기 버튼에서 이미지를 끌어 옮기고(위치), 휠·두 손가락으로 키우기(크기). 두 번 클릭 = 원래대로
+function bindImagePan(box) {
+  if (!box) return;
+  const pv = $('#pv', box);
+  const cur = () => { const k = selKey() || {}; return { z: +k.imageZoom || 100, x: +k.imageX || 0, y: +k.imageY || 0 }; };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let v = null, raf = 0;
+  // 미리보기는 바로, 실제 버튼·저장은 한 프레임에 한 번
+  const show = () => {
+    const key = $('.key', pv);
+    if (key) { key.style.setProperty('--iz', v.z / 100); key.style.setProperty('--ix', v.x + '%'); key.style.setProperty('--iy', v.y + '%'); }
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const pos = S.sel, dw = S.dw, w = { ...v };
+      edit(cfg => {
+        const k = dw ? drawerItem(dw, cfg) : contOf(cfg).keys?.[pos];
+        if (!k) return;
+        for (const [p, n, d] of [['imageZoom', w.z, 100], ['imageX', w.x, 0], ['imageY', w.y, 0]]) { if (n === d) delete k[p]; else k[p] = n; }
+        propagate(cfg, k, dw);
+      }, { inspector: false });
+    });
+  };
+  const pts = new Map();
+  let start = null;
+  box.addEventListener('pointerdown', e => {
+    if (e.target.closest('.menu-btn, .lbl') || e.button > 0) return;
+    e.preventDefault();
+    box.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    v = cur();
+    const img = $('.ico img, .ico svg', pv);
+    start = { v: { ...v }, pts: new Map([...pts].map(([i, p]) => [i, { ...p }])), w: img?.offsetWidth || 96, h: img?.offsetHeight || 96 };
+    // 자석: 가운데·가장자리·원래 자리에 살짝 달라붙음 (글씨 끌기와 같은 안내선)
+    const key = $('.key', pv);
+    if (img && key) {
+      const kr = key.getBoundingClientRect(), ir = img.getBoundingClientRect(), sc = kr.width / (key.offsetWidth || kr.width);
+      const ux = start.w * sc, uy = start.h * sc;
+      start.snap = { kr, ux, uy, bx: ir.left + ir.width / 2 - kr.left - v.x / 100 * ux, by: ir.top + ir.height / 2 - kr.top - v.y / 100 * uy };
+      const gx = document.createElement('span'), gy = document.createElement('span');
+      gx.className = 'lguide v'; gy.className = 'lguide h';
+      key.append(gx, gy);
+      start.guides = [gx, gy];
+    }
+    box.classList.add('panning');
+  });
+  box.addEventListener('pointermove', e => {
+    if (!start || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const ids = [...pts.keys()];
+    if (ids.length >= 2 && start.pts.size >= 2) {
+      const d = m => Math.hypot(m.get(ids[0]).x - m.get(ids[1]).x, m.get(ids[0]).y - m.get(ids[1]).y);
+      v.z = clamp(Math.round(start.v.z * d(pts) / Math.max(1, d(start.pts))), 50, 300);
+    } else {
+      const s0 = start.pts.get(e.pointerId);
+      if (!s0) return;
+      const rx = clamp(start.v.x + (e.clientX - s0.x) / start.w * 100, -50, 50);
+      const ry = clamp(start.v.y + (e.clientY - s0.y) / start.h * 100, -50, 50);
+      v.x = Math.round(rx); v.y = Math.round(ry);
+      const S2 = start.snap;
+      if (S2) {
+        const SNAP = 4, W = S2.kr.width, H = S2.kr.height, hw = S2.ux * v.z / 200, hh = S2.uy * v.z / 200;
+        const pick = (c, ts) => { for (const t of ts) if (Math.abs(c - t) <= SNAP) return t; return null; };
+        const tsX = [W / 2, S2.bx], tsY = [H / 2, S2.by];
+        if (hw * 2 < W * .8) tsX.push(W * .06 + hw, W - W * .06 - hw);
+        if (hh * 2 < H * .8) tsY.push(H * .07 + hh, H - H * .07 - hh);
+        const cx = S2.bx + rx / 100 * S2.ux, cy = S2.by + ry / 100 * S2.uy;
+        const tx = pick(cx, tsX), ty = pick(cy, tsY);
+        const r1 = n => Math.round(n * 10) / 10;
+        if (tx !== null) v.x = clamp(r1((tx - S2.bx) / S2.ux * 100), -50, 50);
+        if (ty !== null) v.y = clamp(r1((ty - S2.by) / S2.uy * 100), -50, 50);
+        const [gx, gy] = start.guides;
+        gx.classList.toggle('on', tx !== null); gx.style.left = (tx ?? 0) / W * 100 + '%';
+        gy.classList.toggle('on', ty !== null); gy.style.top = (ty ?? 0) / H * 100 + '%';
+      }
+    }
+    show();
+  });
+  const up = e => {
+    pts.delete(e.pointerId);
+    if (pts.size) { v = cur(); start.v = { ...v }; start.pts = new Map([...pts].map(([i, p]) => [i, { ...p }])); return; }
+    start?.guides?.forEach(g => g.remove());
+    start = null; box.classList.remove('panning');
+  };
+  box.addEventListener('pointerup', up);
+  box.addEventListener('pointercancel', up);
+  box.addEventListener('wheel', e => {
+    e.preventDefault();
+    v = v && start ? v : cur();
+    v.z = clamp(v.z + (e.deltaY < 0 ? 1 : -1), 50, 300);
+    show();
+  }, { passive: false });
+  box.addEventListener('dblclick', e => {
+    if (e.target.closest('.menu-btn')) return;
+    v = { z: 100, x: 0, y: 0 };
+    $('.key', pv)?.classList.add('panreset');
+    show();
+    setTimeout(() => $('.key', pv)?.classList.remove('panreset'), 260);
+  });
+}
+
+/// 미리보기의 글씨를 끌어 아무 데나 놓기. 상하좌우 가장자리·가운데에는 살짝(3px 안) 달라붙음
+function bindLabelDrag(box) {
+  if (!box) return;
+  box.addEventListener('pointerdown', e => {
+    const lbl = e.target.closest('.lbl');
+    if (!lbl || e.button > 0) return;
+    e.preventDefault();
+    const key = lbl.closest('.key'), kr = key.getBoundingClientRect(), lr = lbl.getBoundingClientRect();
+    const W = kr.width, H = kr.height, SNAP = 3;
+    const padX = W * .06, padY = H * .07;
+    const lw = Math.min(lr.width, W * .88), lh = lr.height;
+    let cx = lr.left + lr.width / 2 - kr.left, cy = lr.top + lr.height / 2 - kr.top;
+    const sx = e.clientX, sy = e.clientY, cx0 = cx, cy0 = cy;
+    const gx = document.createElement('span'), gy = document.createElement('span');
+    gx.className = 'lguide v'; gy.className = 'lguide h';
+    key.append(gx, gy);
+    // 끄는 동안은 자유 위치로 그림
+    key.classList.remove('lp-top', 'lp-middle', 'lp-bottom'); key.classList.add('lp-free', 'lbldrag');
+    const place = () => { key.style.setProperty('--lx', (cx / W * 100) + '%'); key.style.setProperty('--ly', (cy / H * 100) + '%'); };
+    place();
+    lbl.setPointerCapture(e.pointerId);
+    let moved = false;
+    const snap = (v, targets) => { for (const t of targets) if (Math.abs(v - t) <= SNAP) return t; return null; };
+    const mv = ev => {
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+      let x = Math.max(lw / 2, Math.min(W - lw / 2, cx0 + dx));
+      let y = Math.max(lh / 2, Math.min(H - lh / 2, cy0 + dy));
+      const tx = snap(x, [padX + lw / 2, W / 2, W - padX - lw / 2]);
+      const ty = snap(y, [padY + lh / 2, H / 2, H - padY - lh / 2]);
+      if (tx !== null) x = tx;
+      if (ty !== null) y = ty;
+      gx.classList.toggle('on', tx !== null); gx.style.left = x + 'px';
+      gy.classList.toggle('on', ty !== null); gy.style.top = y + 'px';
+      cx = x; cy = y;
+      place();
+    };
+    const up = () => {
+      lbl.removeEventListener('pointermove', mv); lbl.removeEventListener('pointerup', up); lbl.removeEventListener('pointercancel', up);
+      key.classList.remove('lbldrag'); gx.remove(); gy.remove();
+      if (!moved) return refreshPreview();
+      const r1 = v => Math.round(v);
+      const X = r1(cx / W * 100), Y = r1(cy / H * 100);
+      const pos = S.sel, dw = S.dw;
+      edit(cfg => {
+        const k = dw ? drawerItem(dw, cfg) : contOf(cfg).keys?.[pos];
+        if (!k) return;
+        k.labelPos = 'free'; k.labelX = X; k.labelY = Y;
+        propagate(cfg, k, dw);
+      }, { inspector: true });
+    };
+    lbl.addEventListener('pointermove', mv); lbl.addEventListener('pointerup', up); lbl.addEventListener('pointercancel', up);
+  });
+}
+
+function iconMenu(btn) {
+  const k = selKey(), stv = S.stateTab === 2 && !!k.state;
+  const r = btn.getBoundingClientRect();
+  ctxMenu({ clientX: r.left, clientY: r.bottom + 4 }, [
+    ['아이콘 고르기…', () => iconPop(stv ? 'state.icon' : 'icon')],
+    ['파일에서 이미지…', () => pickFile('image/*', async f => { try { const res = await api('/api/icon', { data: await shrinkImage(f) }); if (stv) setKey('state.image', res.url, true); else setImageOnSel(res.url); } catch (err) { toast(err.message, true); } })],
+    ['이미지 빼기', () => setKey(stv ? 'state.image' : 'image', '', true), !(stv ? k.state.image : k.image)],
+    ['아이콘 없음', () => setKey(stv ? 'state.icon' : 'icon', '', true)],
+  ]);
+}
+function iconPop(path) {
+  const o = sheet(`<div class="pane"><h2>아이콘<span class="sp"></span><button class="tool" data-x>${svg('close')}</button></h2>${iconPicker(path, getP(selKey(), path) || '')}</div>`);
+  o.addEventListener('click', e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-x')) return o.remove();
+    if (t.dataset.icon !== undefined) { setKey(path, t.dataset.icon, true); if (path === 'icon') setKey('image', '', true); o.remove(); }
+  });
+}
+
+// 단축키 녹화
+let recording = null;
+const CODE = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', NumpadEnter: 'enter',
+  Escape: 'esc', Tab: 'tab', Space: 'space', Backspace: 'backspace', Delete: 'delete', Insert: 'insert', Home: 'home', End: 'end',
+  PageUp: 'pageup', PageDown: 'pagedown', Minus: 'minus', Equal: 'equal', Comma: 'comma', Period: 'period', Slash: 'slash',
+  Backslash: 'backslash', Semicolon: 'semicolon', Quote: 'quote', Backquote: 'backquote', BracketLeft: 'bracketleft',
+  BracketRight: 'bracketright', PrintScreen: 'printscreen', Pause: 'pause', CapsLock: 'capslock', ContextMenu: 'menu',
+  NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummul', NumpadDivide: 'numdiv', NumpadDecimal: 'numdot',
+  MediaPlayPause: 'playpause', MediaTrackNext: 'nexttrack', MediaTrackPrevious: 'prevtrack', AudioVolumeUp: 'volumeup',
+  AudioVolumeDown: 'volumedown', AudioVolumeMute: 'volumemute', Lang1: 'hangul', Lang2: 'hanja' };
+function codeName(code) {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^F\d{1,2}$/.test(code)) return code.toLowerCase();
+  if (/^Numpad\d$/.test(code)) return 'num' + code.slice(6);
+  return CODE[code] || null;
+}
+function onRecKey(e) {
+  e.preventDefault(); e.stopPropagation();
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+  const k = codeName(e.code);
+  if (!k) return;
+  const combo = [e.ctrlKey && 'ctrl', e.shiftKey && 'shift', e.altKey && 'alt', e.metaKey && 'win', k].filter(Boolean).join('+');
+  recording.input.value = combo;
+  recording.input.dispatchEvent(new Event('input', { bubbles: true }));
+  stopRecording();
+}
+function startRecording(btn, input) {
+  if (recording) return stopRecording();
+  recording = { btn, input };
+  btn.classList.add('rec'); btn.textContent = '키 입력 대기…';
+  addEventListener('keydown', onRecKey, true);
+}
+function stopRecording() {
+  if (!recording) return;
+  removeEventListener('keydown', onRecKey, true);
+  recording.btn.classList.remove('rec'); recording.btn.textContent = '녹화';
+  const inp = recording.input;
+  recording = null;
+  inp?.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/// 버튼 그림: 긴 변 512px로 줄여서 올림 (큰 사진도 그대로 넣을 수 있게). GIF·SVG는 그대로 (PC가 크기를 확인)
+function shrinkImage(file, max = 512, type = 'image/png') {
+  return new Promise((resolve, reject) => {
+    if (file.type === 'image/gif' && file.size > 60 * 1024 * 1024) return reject(new Error('움직이는 GIF: 60MB 이하만 가능'));
+    if (file.type === 'image/svg+xml' || file.type === 'image/gif' || (file.type === 'image/webp' && file.size < 1024 * 1024)) {
+      const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = reject; fr.readAsDataURL(file); return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(type === 'image/jpeg' ? c.toDataURL(type, 0.92) : c.toDataURL(type));
+    };
+    img.onerror = () => reject(new Error('이미지 읽기 실패'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// ---------------- 기기 · 프로필 ----------------
+function addVirtualDevice() {
+  const id = 'vd' + newId(), pid = 'pf' + newId();
+  const n = S.cfg.devices.filter(d => d.kind === 'virtual').length + 1;
+  save(cfg => {
+    cfg.devices.push({ id, name: `가상 버튼판 ${n}`, kind: 'virtual', cols: 3, rows: 2, profile: pid,
+      vsd: { mode: 'docked', hotkey: '', autoHide: false, hideEmpty: false, keySize: 76, opacity: 100, frame: '#2a2a2a' } });
+    cfg.profiles.push({ id: pid, name: '기본', device: id, apps: [], pages: [{ id: 'pg' + newId(), keys: {}, background: '' }], pinned: {} });
+  }).then(ok => { if (ok) { S.devId = id; S.profId = pid; S.page = 0; S.folders = []; render(); openDeviceSettings(); } });
+}
+
+// ---------------- 설정: 분류 버튼 + 바꾸면 바로 저장 ----------------
+/// 버튼판 설정: 이 기기 모든 버튼의 불투명도 (버튼마다 정한 값에 곱함)
+const OP_KINDS = [['icon', '아이콘'], ['text', '글자'], ['image', '그림'], ['key', '버튼'], ['bg', '배경']];
+// 설정은 세 곳: 이 버튼판 / 이 버튼판의 프로필 / 모든 기기 공통
+const CFG_TABS = [['deck', 'grid', '버튼판'], ['profile', 'layers', '프로필'], ['all', 'sliders', '전체']];
+const CFG_OLD = { screen: 'deck', font: 'all', image: 'all', phone: 'all', general: 'all' };
+let cfgQ = Promise.resolve();
+const cfgSave = fn => (cfgQ = cfgQ.then(() => save(fn)));
+/// 저장되면 그 줄이 살짝 빛남 (글 대신)
+function cfgFlash(el) {
+  const r = el?.closest('.cf') || el; if (!r) return;
+  r.classList.remove('ok'); void r.offsetWidth; r.classList.add('ok');
+  clearTimeout(r._okT); r._okT = setTimeout(() => r.classList.remove('ok'), 950);   // 화면을 다시 그려도 또 빛나지 않게
+}
+
+function drawCfgPanel(key) {
+  const c = $('.ed .cfgp');
+  if (!c) return;
+  c.dataset.k = key || `${S.devId}|${prof().id}`;
+  cfgUI(c);
+}
+function openCfgSheet(tab) {
+  if (typeof tab === 'string') {
+    const was = S.cfgTab;
+    S.cfgTab = tab;
+    const c = $('.ed .cfgp');
+    if (c) {   // 넓은 편집 화면: 오른쪽 칸에서 그 분류로 (다른 분류였으면 옆으로 밀려 들어옴)
+      const i = k => CFG_TABS.findIndex(t => t[0] === (CFG_OLD[k] || k));
+      cfgUI(c, null, was && was !== tab ? (i(tab) > i(was) ? 'from-r' : 'from-l') : '');
+      c.classList.remove('hey'); void c.offsetWidth; c.classList.add('hey');
+      return;
+    }
+  }
+  if ($('.ed .cfgp')) return drawCfgPanel();
+  const o = sheet('<div class="cfgbox"></div>');
+  cfgUI($('.cfgbox', o), () => o.remove());
+}
+function openDeviceSettings() { openCfgSheet('deck'); }
+function openProfileSettings() { openCfgSheet('profile'); }
+function openSettings() { openCfgSheet('all'); }
+
+function cfgUI(host, close, anim) {
+  S.cfgTab = CFG_OLD[S.cfgTab] || S.cfgTab;
+  if (!CFG_TABS.some(t => t[0] === S.cfgTab)) S.cfgTab = 'deck';
+  const tab = S.cfgTab;
+  const d = dev(), v = d.vsd || {}, virt = d.kind === 'virtual', p = prof(), s = S.cfg.settings;
+  const row = (lab, inner, cls = '') => `<div class="cf ${cls}"><span class="cfl">${lab}</span><div class="cfc">${inner}</div></div>`;
+  const sw = (id, on) => `<label class="tgl"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
+  const rng = (id, min, max, step, val, unit) => `<input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><output>${val}${unit}</output>`;
+  // 소제목으로 묶음 (오른쪽에 그 묶음 전체에 하는 버튼)
+  const sec = (t, inner, act = '') => inner ? `<section class="cfsec"><h4><span>${t}</span>${act}</h4>${inner}</section>` : '';
+  let b = '';
+  if (tab === 'deck') {
+    b = sec('배치',
+        row('이름', `<input class="inp" id="c-name" value="${esc(d.name)}">`) +
+        row('칸', `<input class="inp num" type="number" id="c-cols" min="1" max="12" value="${d.cols}"><span class="x">×</span><input class="inp num" type="number" id="c-rows" min="1" max="12" value="${d.rows}">`) +
+        row('배치 잠금', sw('c-lock', !!d.layoutLocked)) +
+        (virt ? row('빈 칸 숨기기', sw('c-hide', v.hideEmpty)) : '')) +
+      (virt ? sec('창',
+        row('항상 위', sw('c-top', v.topmost !== false)) +
+        row('띄우기', `<select class="inp" id="c-mode"><option value="docked" ${v.mode !== 'dynamic' ? 'selected' : ''}>그 자리에</option><option value="dynamic" ${v.mode === 'dynamic' ? 'selected' : ''}>마우스 위치에</option></select>`) +
+        row('단축키', `<input class="inp" id="c-hot" value="${esc(v.hotkey || '')}" placeholder="없음"><button class="btn" id="c-rec">녹화</button>`) +
+        row('누르면 숨기기', sw('c-auto', v.autoHide))) : '') +
+      sec('모양',
+        (virt ? row('테두리', colorBox('id="c-frame"', hex6(v.frame, '#2a2a2a'))) +
+          row('누를 때 강조색', sw('c-acc', v.frameAccent !== false)) : '') +
+        // 불투명도: 한 덩어리로 세 칸씩 (창은 가상 버튼판만)
+        `<div class="opcap">불투명도</div><div class="opgrid">${[...(virt ? [['win', '창']] : []), ...OP_KINDS].map(([key, lab]) => {
+          const val = key === 'win' ? v.opacity || 100 : d.op?.[key] ?? 100;
+          return `<label class="opc"><span>${lab}<output>${val}%</output></span><input type="range" id="${key === 'win' ? 'c-op' : 'c-op-' + key}" min="${key === 'win' ? 20 : 0}" max="100" step="1" value="${val}"></label>`;
+        }).join('')}</div>`,
+        virt && S.cfg.devices.filter(x => x.kind === 'virtual').length > 1 ? `<button class="btn danger" id="c-del">버튼판 삭제</button>` : '');
+  } else if (tab === 'profile') {
+    // 이 버튼판의 프로필 목록 (누르면 그 프로필로) + 고른 프로필의 설정
+    const list = profsOf(S.devId), others = S.cfg.profiles.filter(x => x.id !== p.id);
+    b = `<div class="plist">${list.map(x => `<button class="pitem ${x.id === p.id ? 'on' : ''}" data-pick="${esc(x.id)}">
+        <span class="pn">${esc(x.name)}</span>${(x.apps || []).slice(0, 2).map(a => `<span class="papp">${esc(a)}</span>`).join('')}${x.id === d.profile ? '<span class="pdef">기본</span>' : ''}</button>`).join('')}
+        <button class="pitem add" id="c-padd">${svg('plus')}<span class="pn">새 프로필</span></button></div>` +
+      sec(esc(p.name),
+        row('이름', `<input class="inp" id="c-pname" value="${esc(p.name)}">`) +
+        row('자동 전환', `<input class="inp" id="c-papps" value="${esc((p.apps || []).join(', '))}" placeholder="프로그램 이름 (obs64)">${S.state.fg ? `<button class="btn chipbtn" id="c-pfg" title="지금 앞에 있는 프로그램">+ ${esc(S.state.fg)}</button>` : ''}`, 'wrap') +
+        row('기본 프로필', sw('c-pdef', d.profile === p.id)) +
+        row('모든 페이지 같은 배경', sw('c-bgone', bgOne(p))) +
+        (others.length ? row('다른 프로필로 덮기', `<select class="inp" id="c-psrc">${others.map(x => `<option value="${esc(x.id)}">${esc(devById(x.device)?.name || '')} · ${esc(x.name)}</option>`).join('')}</select><button class="btn" id="c-pcopy">덮기</button>`) : '') +
+        `<div class="cfoot"><button class="btn" id="c-pdup">${svg('copy')}복제</button><button class="btn" id="c-pexp">${svg('upload')}내보내기</button><button class="btn" id="c-pimp">${svg('download')}가져오기</button>${list.length > 1 ? `<button class="btn danger" id="c-pdel">${svg('trash')}삭제</button>` : ''}</div>`);
+  } else {
+    b = sec('글자',
+        row('글꼴', `<select class="inp" id="c-font"><option value="">기본</option>${s.font ? `<option value="${esc(s.font)}" selected>${esc(s.font)}</option>` : ''}</select>`) +
+        row('크기', rng('c-fs', 60, 160, 1, +s.fontSize || 100, '%')) +
+        row('굵게', sw('c-fb', s.fontBold)) +
+        row('색', `${sw('c-fcauto', !s.fontColor)}<span class="dim small">자동</span>${colorBox('id="c-fc"', hex6(s.fontColor, '#f0f0f0'), { hidden: !s.fontColor })}`) +
+        row('이름 보이기', sw('c-labels', s.showLabels !== false)),
+        `<button class="btn" id="c-freset" title="버튼마다 따로 정한 글자 설정을 지우고 이 설정으로">모든 버튼에 적용</button>`) +
+      sec('연결',
+        (S.local ? `<div class="cf"><span class="cfl">폰 연결</span><div class="cfc" id="c-net"><span class="dim">…</span></div></div>` : '') +
+        `<div class="cf wrap"><span class="cfl">주소</span><div class="cfc" id="c-urls"><span class="dim">…</span></div></div>` +
+        row('PIN', `${S.local ? `<b class="pinnow">${esc(s.pin || '')}</b>` : ''}<input class="inp" id="c-pin" inputmode="numeric" maxlength="8" placeholder="새 PIN"><button class="btn" id="c-pinbtn">바꾸기</button>`),
+        `<button class="btn" id="c-logout">모든 기기 로그아웃</button>`) +
+      sec('기타',
+        (S.local ? row('PC 켜면 실행', sw('c-autostart', false)) : '') +
+        (!S.editorMode ? row('이 화면', `<select class="inp" id="c-dev">${S.cfg.devices.filter(x => x.kind !== 'virtual').map(x => `<option value="${esc(x.id)}" ${x.id === S.devId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`) : '') +
+        row('백업', `<button class="btn" id="c-bexp">내보내기</button><button class="btn" id="c-bimp">가져오기</button>`),
+        S.local ? `<button class="btn" id="c-upd" hidden>업데이트 확인</button>` : '');
+  }
+  // 같은 분류를 다시 그릴 때는 스크롤 위치 그대로 (분류를 바꿀 때만 맨 위로)
+  const keepTop = host.dataset.tab === tab ? host.scrollTop : 0;
+  host.dataset.tab = tab;
+  host.innerHTML = `<div class="cftabs">${CFG_TABS.map(([k, ic, t]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${svg(ic)}<span>${t}</span></button>`).join('')}<i class="cfind"></i></div>
+    ${close ? `<button class="tool cfx" data-x>${svg('close')}</button>` : ''}
+    <div class="cfbody ${anim || ''}">${b}</div>`;
+  // 고른 분류 밑줄이 옆으로 미끄러짐
+  const ti = Math.max(0, CFG_TABS.findIndex(t => t[0] === tab));
+  const ind = host.querySelector('.cfind');
+  if (ind) { ind.style.setProperty('--ti', host.dataset.ti ?? ti); host.dataset.ti = ti; void ind.offsetWidth; ind.style.setProperty('--ti', ti); }
+  // 들어오는 애니메이션은 한 번만 (저장 뒤 화면을 다시 그릴 때 칸을 옮기면 애니메이션이 또 돌아서)
+  host.scrollTop = keepTop;
+  const bodyEl = $('.cfbody', host);
+  setTimeout(() => bodyEl.classList.remove('from-r', 'from-l'), 260);
+  const q = sel => $(sel, host);
+  const on = (sel, ev, fn) => q(sel)?.addEventListener(ev, fn);
+  const tabIdx = k => CFG_TABS.findIndex(t => t[0] === k);
+  $$('[data-tab]', host).forEach(t => t.onclick = () => { const k = t.dataset.tab; if (k === S.cfgTab) return; const dir = tabIdx(k) > tabIdx(S.cfgTab) ? 'from-r' : 'from-l'; S.cfgTab = k; cfgUI(host, close, dir); });
+  on('[data-x]', 'click', () => close?.());
+  // 슬라이더: 움직이는 동안 숫자만, 놓으면 저장
+  $$('input[type=range]', host).forEach(r => r.addEventListener('input', () => {
+    const o = r.nextElementSibling?.tagName === 'OUTPUT' ? r.nextElementSibling : r.closest('.opc')?.querySelector('output');
+    if (o) o.textContent = r.value + (o.textContent.replace(/^[\d.]+/, ''));
+  }));
+  const dv = fn => cfgSave(cfg => { const x = devById(d.id, cfg); if (x) fn(x); });
+  const vs = obj => dv(x => Object.assign(x.vsd ??= {}, obj));
+  const st = obj => cfgSave(cfg => Object.assign(cfg.settings, obj));
+  const done = el => r => { if (r) cfgFlash(el); };
+  const num = (el, lo, hi, df) => Math.min(hi, Math.max(lo, +el.value || df));
+
+  if (tab === 'deck') {
+    on('#c-name', 'change', e => dv(x => x.name = e.target.value.trim() || x.name).then(done(e.target)));
+    on('#c-cols', 'change', e => dv(x => x.cols = num(e.target, 1, 12, 5)).then(done(e.target)));
+    on('#c-rows', 'change', e => dv(x => x.rows = num(e.target, 1, 12, 3)).then(done(e.target)));
+    on('#c-lock', 'change', e => dv(x => x.layoutLocked = e.target.checked).then(done(e.target)));
+    on('#c-hide', 'change', e => vs({ hideEmpty: e.target.checked }).then(done(e.target)));
+    on('#c-top', 'change', e => vs({ topmost: e.target.checked }).then(done(e.target)));
+    // '항상 위'는 버튼판 핀이나 트레이에서도 바뀌니까 지금 실제 상태로
+    if (virt) api('/api/info').then(r => { const t = q('#c-top'); if (t && typeof r.tops?.[d.id] === 'boolean') t.checked = r.tops[d.id]; }).catch(() => { });
+    on('#c-mode', 'change', e => vs({ mode: e.target.value }).then(done(e.target)));
+    on('#c-hot', 'change', e => vs({ hotkey: e.target.value.trim() }).then(done(e.target)));
+    on('#c-rec', 'click', e => startRecording(e.currentTarget, q('#c-hot')));
+    on('#c-auto', 'change', e => vs({ autoHide: e.target.checked }).then(done(e.target)));
+    on('#c-op', 'change', e => vs({ opacity: +e.target.value }).then(done(e.target)));
+    // 아이콘·글자·그림·버튼 불투명도: 끄는 동안 버튼에 바로 보이고, 놓으면 저장
+    for (const [key] of OP_KINDS) {
+      const el = q('#c-op-' + key);
+      if (!el) continue;
+      el.addEventListener('input', () => { const cur = dev(); cur.op = { ...(cur.op || {}), [key]: +el.value }; renderGrid(); });
+      el.addEventListener('change', () => dv(x => x.op = { ...(x.op || {}), [key]: +el.value }).then(done(el)));
+    }
+    on('#c-frame', 'change', e => vs({ frame: e.target.value }).then(done(e.target)));
+    on('#c-acc', 'change', e => vs({ frameAccent: e.target.checked }).then(done(e.target)));
+    on('#c-del', 'click', async () => {
+      if (!confirm(`'${d.name}' 버튼판을 삭제하시겠습니까?`)) return;
+      if (await save(cfg => { cfg.devices = cfg.devices.filter(x => x.id !== d.id); cfg.profiles = cfg.profiles.filter(pp => pp.device !== d.id); })) {
+        close?.(); S.devId = S.cfg.devices.find(x => x.kind === 'virtual').id; S.profId = dev().profile; render();
+      }
+    });
+  } else if (tab === 'profile') {
+    // 목록에서 고르면 그 프로필로 바뀌고, 버튼판도 그 배치로 (넓은 화면은 설정 칸이 새로 그려짐)
+    $$('[data-pick]', host).forEach(bt => bt.onclick = () => {
+      const id = bt.dataset.pick;
+      if (id === p.id) return;
+      S.profId = id; S.page = 0; S.folders = []; S.sel = null; S.pinned = false;
+      render();
+      const g = $('.grid'); if (g) { g.classList.remove('pswap'); void g.offsetWidth; g.classList.add('pswap'); }
+      if (host.isConnected) cfgUI(host, close);
+    });
+    on('#c-padd', 'click', () => addProfile());
+    const pv = fn => cfgSave(cfg => { const x = profById(p.id, cfg); if (x) fn(x, cfg); });
+    on('#c-pname', 'change', e => pv(x => x.name = e.target.value.trim() || x.name).then(done(e.target)));
+    on('#c-bgone', 'change', e => pv(x => setBgMode(x, e.target.checked, S.page)).then(done(e.target)));
+    on('#c-pdef', 'change', e => { if (!e.target.checked) { e.target.checked = true; return; } pv((x, cfg) => devById(S.devId, cfg).profile = p.id).then(done(e.target)); });
+    const saveApps = el => pv(x => x.apps = el.value.split(',').map(t => t.trim()).filter(Boolean)).then(done(el));
+    on('#c-papps', 'change', e => saveApps(e.target));
+    on('#c-pfg', 'click', () => { const el = q('#c-papps'), cur = el.value.split(',').map(t => t.trim()).filter(Boolean); if (!cur.includes(S.state.fg)) { cur.push(S.state.fg); el.value = cur.join(', '); saveApps(el); } });
+    on('#c-pdup', 'click', async () => {
+      const pid = 'pf' + newId();
+      if (await save(cfg => { const c = clone(profById(p.id, cfg)); c.id = pid; c.name = p.name + ' 복사본'; c.pages.forEach(pg => { pg.id = 'pg' + newId(); reId(pg); }); reId({ keys: c.pinned || {} }); cfg.profiles.push(c); })) { S.profId = pid; render(); }
+    });
+    on('#c-pexp', 'click', () => exportProfile(p));
+    on('#c-pimp', 'click', () => pickFile('.json,application/json', f => importProfileFile(f)));
+    on('#c-pcopy', 'click', async () => {
+      const src = profById(q('#c-psrc').value);
+      if (!src || !confirm(`'${p.name}' 프로필을 '${src.name}' 내용으로 덮어쓰시겠습니까?`)) return;
+      if (await save(cfg => { const x = profById(p.id, cfg); x.pages = fitPages(clone(src.pages), d); x.pinned = reId({ keys: clone(src.pinned || {}) }).keys; })) { S.page = 0; S.folders = []; render(); }
+    });
+    on('#c-pdel', 'click', async () => {
+      if (!confirm(`'${p.name}' 프로필을 삭제하시겠습니까?`)) return;
+      if (await save(cfg => { cfg.profiles = cfg.profiles.filter(x => x.id !== p.id); const dd = devById(S.devId, cfg); if (dd.profile === p.id) dd.profile = cfg.profiles.find(x => x.device === S.devId).id; })) {
+        S.profId = dev().profile; S.page = 0; S.folders = []; render();
+      }
+    });
+  } else {
+    // 글자
+    on('#c-labels', 'change', e => st({ showLabels: e.target.checked }).then(done(e.target)));
+    const fsel = q('#c-font');
+    api('/api/fonts').then(r => {
+      const cur = s.font || '';
+      fsel.innerHTML = '<option value="">기본</option>' + (r.fonts || []).map(f => `<option value="${esc(f.value)}" style="font-family:'${esc(f.value)}'" ${f.value === cur ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
+      if (cur && fsel.value !== cur) fsel.insertAdjacentHTML('beforeend', `<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
+    }).catch(() => { });
+    const vals = () => ({ font: fsel.value, fontSize: +q('#c-fs').value, fontBold: q('#c-fb').checked, fontColor: q('#c-fcauto').checked ? '' : q('#c-fc').value });
+    // 움직이는 동안에도 버튼 글자가 바로 바뀌어 보이게
+    const preview = () => {
+      const g = S.cfg.settings, keep = { font: g.font, fontSize: g.fontSize, fontBold: g.fontBold, fontColor: g.fontColor };
+      Object.assign(g, vals());
+      document.documentElement.style.setProperty('--kfont', g.font ? `"${g.font}", var(--uifont)` : 'var(--uifont)');
+      renderGrid();
+      Object.assign(g, keep);
+    };
+    const commit = e => st(vals()).then(done(e.target));
+    on('#c-fs', 'input', preview);
+    for (const id of ['#c-font', '#c-fs', '#c-fb', '#c-fc']) on(id, 'change', commit);
+    on('#c-fcauto', 'change', e => { q('#c-fc').parentElement.hidden = e.target.checked; commit(e); });
+    on('#c-freset', 'click', async e => {
+      const F = ['labelSize', 'bold', 'italic', 'underline', 'labelColor'];
+      let n = 0;
+      forEachKey(S.cfg, k => { if (F.some(f => f in k)) n++; });
+      if (!n) return cfgFlash(e.target);
+      if (!confirm(`버튼 ${n}개의 개별 글자 설정을 지우고 이 설정으로 맞추시겠습니까?`)) return;
+      const strip = k => F.forEach(f => delete k[f]);
+      if (await cfgSave(cfg => { forEachKey(cfg, strip); (cfg.drawer || []).forEach(strip); })) cfgFlash(e.target);
+    });
+    // 연결
+    api('/api/info').then(r => {
+      const au = q('#c-autostart'); if (au) au.checked = !!r.autostart;
+      const el = q('#c-urls');
+      if (!el) return;
+      const all = [...(r.urls || []), ...(r.remote || [])];
+      el.innerHTML = all.length ? all.map(u => `<button class="url" data-copy="${esc(u)}" title="복사">${esc(u)}</button>`).join('') : '<span class="dim">없음</span>';
+      $$('[data-copy]', el).forEach(bt => bt.onclick = () => { navigator.clipboard?.writeText(bt.dataset.copy); cfgFlash(bt); });
+      // 폰 연결 설정: 아직 PC 안에서만 → 설정 / 밖에서(Tailscale) 쓸 준비 안 됨 → 설정 / 다 됨 → 표시만
+      const net = q('#c-net');
+      if (net) {
+        const ready = r.lan && (!(r.remote || []).length || r.tailnetReady);
+        net.innerHTML = ready ? `<span class="netok">${svg('check')}연결 완료</span>`
+          : `<span class="dim">연결 안 됨</span><button class="btn" id="c-psetup">연결 설정</button>`;
+        on('#c-psetup', 'click', async ev => { const bt = ev.currentTarget; try { await api('/api/phone-setup', {}); cfgFlash(bt); } catch (err) { toast(err.message, true); } });
+      }
+    }).catch(() => { });
+    on('#c-pinbtn', 'click', async e => {
+      const val = q('#c-pin').value.trim();
+      if (!/^\d{4,8}$/.test(val)) { const r = q('#c-pin').closest('.cf'); r.classList.remove('bad'); void r.offsetWidth; r.classList.add('bad'); setTimeout(() => r.classList.remove('bad'), 400); return; }
+      if (await save(() => { }, { newPin: val })) { q('#c-pin').value = ''; const pn = q('.pinnow'); if (pn) pn.textContent = val; cfgFlash(e.target); }
+    });
+    // 업데이트: 저장소가 정해져 있을 때만 버튼이 보임. 새 버전이 있으면 '설치'로 바뀜
+    const updBtn = q('#c-upd');
+    if (updBtn) {
+      const show = u => {
+        updBtn.hidden = !u.repo;
+        updBtn.classList.toggle('primary', !!u.latest);
+        updBtn.textContent = u.latest ? `v${u.latest.version} 설치` : /받는 중|설치 중/.test(u.status) ? u.status : `v${u.version} · 업데이트 확인`;
+      };
+      api('/api/update').then(show).catch(() => { });
+      updBtn.onclick = async () => {
+        try {
+          let u = await api('/api/update');
+          if (!u.latest) { updBtn.textContent = '확인 중…'; u = await api('/api/update', { action: 'check' }); show(u); if (!u.latest) toast(u.status || '최신 버전'); return; }
+          if (!confirm(`v${u.latest.version}을 설치하시겠습니까?
+프로그램이 잠깐 꺼졌다가 다시 켜집니다.`)) return;
+          await api('/api/update', { action: 'install' });
+          // 받는 동안 진행 표시 (프로그램이 꺼지면 연결이 끊겨 멈춤)
+          const tick = async () => { try { const x = await api('/api/update'); show(x); if (/실패/.test(x.status)) return toast(x.status, true); setTimeout(tick, 700); } catch (_) { updBtn.textContent = '다시 켜는 중…'; } };
+          tick();
+        } catch (err) { toast(err.message, true); }
+      };
+    }
+    on('#c-logout', 'click', async e => { if (!confirm('모든 기기를 로그아웃하시겠습니까?')) return; try { await api('/api/logout-all', {}); cfgFlash(e.target); } catch (err) { toast(err.message, true); } });
+    // 기타
+    on('#c-autostart', 'change', async e => { try { await api('/api/autostart', { enabled: e.target.checked }); cfgFlash(e.target); } catch (err) { toast(err.message, true); } });
+    on('#c-dev', 'change', e => { S.devId = e.target.value; S.profId = S.state.active?.[S.devId] || dev().profile; S.page = 0; S.folders = []; localStorage.setItem('deck.dev', S.devId); render(); cfgFlash(e.target); });
+    on('#c-bexp', 'click', async () => {
+      const c = clone(S.cfg); delete c.settings.pin;
+      const keys = c.profiles.flatMap(pp => pp.pages.flatMap(pg => allKeysIn(pg)).concat(allKeysIn({ keys: pp.pinned || {} })));
+      c.images = await collectImages(keys, c.profiles.flatMap(pp => pp.pages.map(pg => pg.background)));
+      download(`mydeck-backup-${new Date().toISOString().slice(0, 10)}.json`, c);
+    });
+    on('#c-bimp', 'click', () => pickFile('.json,application/json', async f => {
+      try {
+        const c = JSON.parse(await f.text());
+        if (!Array.isArray(c.profiles) && !Array.isArray(c.pages)) throw new Error('전체 백업 파일 아님');
+        if (!confirm('현재 설정을 이 파일로 바꾸시겠습니까?')) return;
+        if (c.profiles) await restoreImages(c.profiles.flatMap(pp => pp.pages.flatMap(pg => allKeysIn(pg)).concat(allKeysIn({ keys: pp.pinned || {} }))), c.images, c.profiles.flatMap(pp => pp.pages));
+        if (await save(cfg => {
+          if (c.profiles) { cfg.devices = c.devices; cfg.profiles = c.profiles; } else { cfg.pages = c.pages; delete cfg.devices; delete cfg.profiles; }
+          for (const k of ['showLabels', 'font', 'fontSize', 'fontBold', 'fontColor', 'imageOpacity', 'imageFit']) if (c.settings && k in c.settings) cfg.settings[k] = c.settings[k];
+        })) { close?.(); await load(); }
+      } catch (err) { toast(err.message || '파일 읽기 실패', true); }
+    }));
+  }
+}
+
+function addProfile() {
+  const pid = 'pf' + newId();
+  save(cfg => cfg.profiles.push({ id: pid, name: '새 프로필', device: S.devId, apps: [], pages: [{ id: 'pg' + newId(), keys: {}, background: '' }], pinned: {} }))
+    .then(ok => { if (ok) { S.profId = pid; S.page = 0; S.folders = []; render(); openProfileSettings(); } });
+}
+
+/// 다른 기기 배열로 옮길 때: 칸 번호가 넘치면 빈 칸·다음 페이지로
+function fitPages(pages, d) {
+  const n = d.cols * d.rows, out = [];
+  const flat = [];
+  pages.forEach((pg, i) => keyEntries(pg).forEach(([pos, k]) => { if (k.action?.type !== 'nav') flat.push([i, pos, reId(k)]); }));
+  const newPage = () => ({ id: 'pg' + newId(), keys: {}, background: '' });
+  for (const [pi, pos, k] of flat) {
+    while (out.length <= pi) out.push(newPage());
+    let p = pi, slot = pos;
+    while (slot >= n || out[p].keys[slot]) { if (slot >= n) { slot = 0; p++; } else slot++; while (out.length <= p) out.push(newPage()); }
+    out[p].keys[slot] = k;
+  }
+  if (!out.length) out.push(newPage());
+  return out.slice(0, 10);
+}
+
+// ---------------- 내보내기 / 가져오기 ----------------
+async function toDataURL(url) {
+  const b = await (await fetch(url)).blob();
+  return await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); });
+}
+function allKeysIn(x, out = []) { for (const k of Object.values(x?.keys || {})) { out.push(k); allKeysIn(k, out); } return out; }
+async function collectImages(keys, extra = []) {
+  const imgs = {};
+  for (const u of [...keys.flatMap(k => [k.image, k.state?.image]), ...extra]) if (u && !imgs[u]) { try { imgs[u] = await toDataURL(u); } catch (_) { } }
+  return imgs;
+}
+async function restoreImages(keys, imgs, pages = []) {
+  const map = {};
+  for (const [u, d] of Object.entries(imgs || {})) { try { map[u] = (await api('/api/icon', { data: d })).url; } catch (_) { } }
+  for (const k of keys) { if (k.image) k.image = map[k.image] || ''; if (k.state?.image) k.state.image = map[k.state.image] || ''; }
+  for (const pg of pages) if (pg.background) pg.background = map[pg.background] || '';
+}
+function download(name, obj) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+  a.download = name.replace(/[\\/:*?"<>|]/g, '_');
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+async function exportKey(k) {
+  download(`키-${k.label || 'key'}.mydeck.json`, { format: 'mydeck-key', version: 2, key: k, images: await collectImages([k, ...allKeysIn(k)]) });
+}
+async function exportProfile(p) {
+  const keys = p.pages.flatMap(pg => allKeysIn(pg)).concat(allKeysIn({ keys: p.pinned || {} }));
+  download(`프로필-${p.name}.mydeck.json`, { format: 'mydeck-profile', version: 2, profile: p, images: await collectImages(keys, p.pages.map(pg => pg.background)) });
+}
+async function importKeyFile(f, pos) {
+  try {
+    const j = JSON.parse(await f.text());
+    const k = j.key || j.button;
+    if (!k) throw new Error('키 파일 아님 (.mydeck.json)');
+    await restoreImages([k, ...allKeysIn(k)], j.images);
+    reId(k);
+    delete k.pos; delete k.posTab; delete k.posPhone;
+    edit(cfg => contOf(cfg).keys[pos] = k);
+    S.sel = pos; drawInspector();
+    toast('가져오기 완료');
+  } catch (e) { toast(e.message || '파일 읽기 실패', true); }
+}
+async function importProfileFile(f) {
+  try {
+    const j = JSON.parse(await f.text());
+    const p = j.profile;
+    if (!p?.pages) throw new Error('프로필 파일 아님 (.mydeck.json)');
+    const keys = p.pages.flatMap(pg => allKeysIn(pg)).concat(allKeysIn({ keys: p.pinned || {} }));
+    await restoreImages(keys, j.images, p.pages);
+    p.id = 'pf' + newId(); p.device = S.devId; p.pages = fitPages(p.pages, dev()); p.pinned = reId({ keys: p.pinned || {} }).keys;
+    if (await save(cfg => cfg.profiles.push(p))) { S.profId = p.id; S.page = 0; S.folders = []; render(); toast(`'${p.name}' 프로필 가져오기 완료`); }
+  } catch (e) { toast(e.message || '파일 읽기 실패', true); }
+}
+
+// ---------------- 조명 색 고르기 ----------------
+function hsvHex(h, s, v) {
+  const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return '#' + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('');
+}
+function hexHsv(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = max === r ? 60 * (((g - b) / d) % 6) : max === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+  return { h: (h + 360) % 360, s: max ? d / max : 0, v: Math.max(0.02, max) };
+}
+async function openColorPicker() {
+  let info = { recent: [], last: '' };
+  try { info = await api('/api/rgb'); } catch (e) { if (e.status === 401) return; }
+  if (info.available === false) return toast('OpenRGB 없음', true);
+  const c = hexHsv(/^#[0-9a-f]{6}$/i.test(info.last || '') ? info.last : '#ffffff');
+  const sw = list => list.map(([n, hex]) => `<button class="sw" style="background:${hex}" data-cp="${hex}" title="${esc(n)}"></button>`).join('');
+  const o = sheet(`<div class="pane">
+    <h2>조명 색<span class="sp"></span><button class="tool" data-x>${svg('close')}</button></h2>
+    <div class="cp-prev" id="cp-prev"><span id="cp-hex"></span></div>
+    <div class="row"><span class="lab">색상</span><input type="range" class="cp-bar cp-hue" id="cp-h" min="0" max="359"></div>
+    <div class="row"><span class="lab">밝기</span><input type="range" class="cp-bar" id="cp-v" min="2" max="100"></div>
+    <div class="row"><span class="lab">자주 쓰는 색</span><div class="swatches">${sw(RGB_COMMON)}</div></div>
+    <div class="row"><span class="lab">최근</span><div class="swatches">${(info.recent || []).length ? sw(info.recent.map(x => [x, x])) : '<span class="dim" style="font-size:12px">없음</span>'}</div></div>
+    <div class="foot"><span class="dim" id="cp-st" style="font-size:12px"></span><span class="sp"></span><button class="btn primary" data-apply>적용</button></div></div>`);
+  const hue = $('#cp-h', o), val = $('#cp-v', o);
+  const cur = () => hsvHex(c.h, c.s, c.v);
+  const paint = () => {
+    const hex = cur();
+    hue.value = Math.round(c.h); val.value = Math.round(c.v * 100);
+    $('#cp-prev', o).style.cssText = `background:${hex};color:${lightBg(hex) ? '#151515' : '#f0f0f0'}`;
+    $('#cp-hex', o).textContent = hex;
+    val.style.background = `linear-gradient(to right, #000, ${hsvHex(c.h, c.s, 1)})`;
+  };
+  paint();
+  hue.oninput = () => { c.h = +hue.value; c.s = 1; paint(); };
+  val.oninput = () => { c.v = Math.max(0.02, +val.value / 100); paint(); };
+  o.addEventListener('click', async e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-x')) return o.remove();
+    if (t.dataset.cp) { Object.assign(c, hexHsv(t.dataset.cp)); return paint(); }
+    if (t.hasAttribute('data-apply')) {
+      const st = $('#cp-st', o);
+      t.disabled = true; st.textContent = '적용 중…';
+      try { const r = await api('/api/rgb', { color: cur() }); st.textContent = r.ok ? '적용됨' : r.message; if (!r.ok) toast(r.message, true); }
+      catch (err) { st.textContent = err.message; } finally { t.disabled = false; }
+    }
+  });
+}
+
+// ---------------- 전체 설정 ----------------
+// ---------------- PIN ----------------
+function showLogin() {
+  if (S.es) { S.es.close(); S.es = null; }
+  $('.overlay')?.remove();
+  let pin = '';
+  $('#app').innerHTML = `<div class="login">
+    <h1>My Deck</h1><p>PIN 입력 (PC의 설정 → 연결)</p>
+    <div class="pin-dots"></div>
+    <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-n="${n}">${n}</button>`).join('')}
+      <button data-n="back" aria-label="지우기">${svg('arrow-left')}</button><button data-n="0">0</button><button data-n="ok" style="font-size:15px;font-weight:600">확인</button></div>
+    <div class="msg"></div></div>`;
+  $$('.pad svg').forEach(s => { s.style.width = '20px'; s.style.margin = 'auto'; });
+  const dots = () => $('.pin-dots').innerHTML = Array.from({ length: Math.max(4, pin.length) }, (_, i) => `<i class="${i < pin.length ? 'f' : ''}"></i>`).join('');
+  dots();
+  const submit = async () => {
+    if (pin.length < 4) return;
+    try { await api('/api/login', { pin }); document.onkeydown = null; load(); }
+    catch (e) { $('.login .msg').textContent = e.message; pin = ''; dots(); }
+  };
+  const tap = n => {
+    $('.login .msg').textContent = '';
+    if (n === 'back') pin = pin.slice(0, -1);
+    else if (n === 'ok') return submit();
+    else if (pin.length < 8) pin += n;
+    dots();
+    if (pin.length === 8) submit();
+  };
+  // 빠르게 눌러도 놓치지 않게 pointerdown에서 바로 받음
+  $$('.pad button').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); tap(b.dataset.n); }));
+  document.onkeydown = e => { if (/^\d$/.test(e.key)) tap(e.key); else if (e.key === 'Backspace') tap('back'); else if (e.key === 'Enter') tap('ok'); };
+}
+
+addEventListener('keydown', e => {
+  if (!S.edit || recording || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  const k = selKey();
+  if (e.key === 'Escape') { $('.overlay')?.remove(); $('.ctx')?.remove(); }
+  if (S.sel === null) return;
+  if ((e.ctrlKey || e.metaKey) && e.key === 'c' && k) { S.clip = clone(k); toast('복사됨'); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'x' && k) { S.clip = clone(k); const pos = S.sel; edit(cfg => delete contOf(cfg).keys[pos]); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'v' && S.clip) { const c2 = reId(clone(S.clip)), pos = S.sel; edit(cfg => contOf(cfg).keys[pos] = c2); }
+  if (e.key === 'Delete' && k) { const pos = S.sel; edit(cfg => delete contOf(cfg).keys[pos]); }
+});
+
+// ---------------- Ctrl+Z 되돌리기 / Ctrl+Y 다시하기 (PC 버튼판 창에서 바꾼 것도 포함, 서버에 50단계 기록) ----------------
+let undoBusy = false;
+async function undoStep(redo) {
+  if (undoBusy) return;
+  undoBusy = true;
+  try {
+    // 아직 안 보낸 수정이 있으면 먼저 저장해야 그 수정부터 되돌아감
+    if (S.dirty || S.pushing) { clearTimeout(pushTimer); while (S.pushing) await new Promise(r => setTimeout(r, 50)); if (S.dirty) await push(); }
+    const r = await api('/api/undo', { redo });
+    const g = $('.grid');
+    if (!r.ok) { g?.classList.remove('nope'); void g?.offsetWidth; g?.classList.add('nope'); setTimeout(() => g?.classList.remove('nope'), 400); return; }
+    await load();
+    if ($('.ed .cfgp')) drawCfgPanel();   // 설정 칸 값도 되돌린 값으로
+    const g2 = $('.grid');
+    if (g2) { g2.classList.add(redo ? 'redo' : 'undo'); setTimeout(() => g2.classList.remove('undo', 'redo'), 450); }
+  } catch (e) { if (e.status !== 401) toast(e.message, true); }
+  finally { undoBusy = false; }
+}
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || recording) return;
+  const k = e.key.toLowerCase();
+  if (k !== 'z' && k !== 'y') return;
+  // 글자 칸 안에서는 그 칸의 되돌리기
+  if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox') return;
+  e.preventDefault();
+  undoStep(k === 'y' || (k === 'z' && e.shiftKey));
+});
+
+fetch('/icons.json').then(r => r.json()).then(j => { ICONS = j; }).catch(() => { }).finally(load);
