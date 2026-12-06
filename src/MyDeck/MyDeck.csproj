@@ -12,7 +12,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Product>내 스트림덱</Product>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <NoWarn>CA1416;WFAC010;WFO0003;WFO1000</NoWarn>

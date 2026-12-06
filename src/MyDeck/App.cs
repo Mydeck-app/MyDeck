@@ -68,6 +68,9 @@ namespace MyDeck
                 GetTops = () => Dispatcher.Invoke(() => { var o = new System.Text.Json.Nodes.JsonObject(); foreach (var (id, w) in _decks) o[id] = w.IsTop; return o; }),
             };
             server.Start();
+            // 밖에서 쓰기 (켜 둔 경우). PIN이 바뀌면 다시 확인
+            Funnel.Apply();
+            Store.I.Changed += _ => Funnel.Apply();
             if (firstRun) Autostart = true;
 
             SyncDecks(!_startHidden);
@@ -265,6 +268,7 @@ namespace MyDeck
 
         void Quit()
         {
+            Funnel.Stop();
             _deck.AllowClose = true;
             _tray.Visible = false;
             _tray.Dispose();

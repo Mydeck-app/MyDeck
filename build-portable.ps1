@@ -6,6 +6,7 @@ $out = Join-Path $root 'dist\MyDeck'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 dotnet publish (Join-Path $root 'src\MyDeck\MyDeck.csproj') -c Release -r win-x64 --self-contained true -o $out --nologo -v quiet -p:SatelliteResourceLanguages=ko
 if ($LASTEXITCODE -ne 0) { throw '빌드 실패' }
+& (Join-Path $root 'build-funnel.ps1') $out -Required
 Get-ChildItem $out -Filter *.xml | Remove-Item
 Get-ChildItem $out -Filter *.pdb | Remove-Item
 # 사이트 볼륨 크롬 확장도 같이 넣음 (크롬에서 '압축해제된 확장 프로그램을 로드'로 이 폴더를 고름)

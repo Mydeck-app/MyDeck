@@ -16,6 +16,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/Funnel/go.mod
+          cache-dependency-path: src/Funnel/go.sum
       - name: version
         id: v
         shell: pwsh

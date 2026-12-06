@@ -257,6 +257,7 @@ function connect() {
     if (!dragging && !S.swiping) renderGrid({ soft: true });
   });
   es.addEventListener('logout', () => { es.close(); showLogin(); });
+  es.addEventListener('funnel', () => { if ($('#c-fun')) api('/api/info').then(r => drawFunnel(r.funnel)).catch(() => { }); });
   es.onopen = () => setOnline(true);
   es.onerror = () => { setOnline(false); if (es.readyState === 2) setTimeout(() => { if (S.es === es) load(); }, 3000); };
 }
@@ -2773,6 +2774,30 @@ function addVirtualDevice() {
   }).then(ok => { if (ok) { S.devId = id; S.profId = pid; S.page = 0; S.folders = []; render(); openDeviceSettings(); } });
 }
 
+// ---------------- 밖에서 쓰기 (Tailscale Funnel 공개 주소, 폰에 VPN 없이) ----------------
+function drawFunnel(f) {
+  const row = $('#c-funrow'), el = $('#c-fun');
+  if (!row || !el || !f?.available) return;
+  row.hidden = false;
+  const st = f.on ? f.state : 'off';
+  const go = (label, cls = '') => `<button class="btn ${cls}" id="c-fungo">${label}</button>`;
+  const body = {
+    off: '',
+    pin: `<span class="dim">PIN ${f.minPin}자리 이상</span>`,
+    starting: '<span class="dim">연결 중…</span>',
+    login: go('로그인', 'primary'),
+    enable: go('Funnel 허용', 'primary'),
+    ready: `<button class="url" data-copy="${esc(f.url)}" title="복사">${esc(f.url)}</button>`,
+    error: `<span class="dim" title="${esc(f.msg || '')}">오류</span>`,
+  }[st] ?? '';
+  el.innerHTML = `<label class="tgl"><input type="checkbox" id="c-funon" ${f.on ? 'checked' : ''}><i></i></label>${body}`;
+  $('#c-funon').onchange = async e => {
+    try { drawFunnel(await api('/api/funnel', { on: e.target.checked })); cfgFlash(e.target); } catch (err) { toast(err.message, true); }
+  };
+  const g = $('#c-fungo'); if (g) g.onclick = () => api('/api/funnel', { action: 'open', on: true }).catch(err => toast(err.message, true));
+  const c = $('[data-copy]', el); if (c) c.onclick = () => { navigator.clipboard?.writeText(c.dataset.copy); cfgFlash(c); };
+}
+
 // ---------------- 설정: 분류 버튼 + 바꾸면 바로 저장 ----------------
 /// 버튼판 설정: 이 기기 모든 버튼의 불투명도 (버튼마다 정한 값에 곱함)
 const OP_KINDS = [['icon', '아이콘'], ['text', '글자'], ['image', '그림'], ['key', '버튼'], ['bg', '배경']];
@@ -2868,6 +2893,7 @@ function cfgUI(host, close, anim) {
         `<button class="btn" id="c-freset" title="버튼마다 따로 정한 글자 설정을 지우고 이 설정으로">모든 버튼에 적용</button>`) +
       sec('연결',
         (S.local ? `<div class="cf"><span class="cfl">폰 연결</span><div class="cfc" id="c-net"><span class="dim">…</span></div></div>` : '') +
+        (S.local ? `<div class="cf" id="c-funrow" hidden><span class="cfl">밖에서</span><div class="cfc" id="c-fun"></div></div>` : '') +
         `<div class="cf wrap"><span class="cfl">주소</span><div class="cfc" id="c-urls"><span class="dim">…</span></div></div>` +
         row('PIN', `${S.local ? `<b class="pinnow">${esc(s.pin || '')}</b>` : ''}<input class="inp" id="c-pin" inputmode="numeric" maxlength="8" placeholder="새 PIN"><button class="btn" id="c-pinbtn">바꾸기</button>`),
         `<button class="btn" id="c-logout">모든 기기 로그아웃</button>`) +
@@ -3007,7 +3033,9 @@ function cfgUI(host, close, anim) {
       const au = q('#c-autostart'); if (au) au.checked = !!r.autostart;
       const el = q('#c-urls');
       if (!el) return;
-      const all = [...(r.urls || []), ...(r.remote || [])];
+      const fu = r.funnel?.state === 'ready' ? r.funnel.url : r.funnelUrl;
+      const all = [...(fu ? [fu] : []), ...(r.urls || []), ...(r.remote || [])];
+      drawFunnel(r.funnel);
       el.innerHTML = all.length ? all.map(u => `<button class="url" data-copy="${esc(u)}" title="복사">${esc(u)}</button>`).join('') : '<span class="dim">없음</span>';
       $$('[data-copy]', el).forEach(bt => bt.onclick = () => { navigator.clipboard?.writeText(bt.dataset.copy); cfgFlash(bt); });
       // 폰 연결 설정: 아직 PC 안에서만 → 설정 / 밖에서(Tailscale) 쓸 준비 안 됨 → 설정 / 다 됨 → 표시만
@@ -3213,7 +3241,7 @@ function showLogin() {
       <button data-n="back" aria-label="지우기">${svg('arrow-left')}</button><button data-n="0">0</button><button data-n="ok" style="font-size:15px;font-weight:600">확인</button></div>
     <div class="msg"></div></div>`;
   $$('.pad svg').forEach(s => { s.style.width = '20px'; s.style.margin = 'auto'; });
-  const dots = () => $('.pin-dots').innerHTML = Array.from({ length: Math.max(4, pin.length) }, (_, i) => `<i class="${i < pin.length ? 'f' : ''}"></i>`).join('');
+  const dots = () => $('.pin-dots').innerHTML = Array.from({ length: Math.max(6, pin.length) }, (_, i) => `<i class="${i < pin.length ? 'f' : ''}"></i>`).join('');
   dots();
   const submit = async () => {
     if (pin.length < 4) return;

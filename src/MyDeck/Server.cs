@@ -42,6 +42,7 @@ namespace MyDeck
             Store.I.Changed += v => Broadcast("config", v.ToString());
             Store.I.TokensCleared += () => Broadcast("logout", "0");
             State.Changed += s => Broadcast("state", s.ToJsonString());
+            MyDeck.Funnel.Changed += () => Broadcast("funnel", MyDeck.Funnel.State);
         }
 
         public void Start()
@@ -148,6 +149,7 @@ namespace MyDeck
             public bool Local;
             public string Token => Ctx.Request.Cookies["deck_token"]?.Value ?? "";
             public bool Tailnet;   // Tailscale로 들어온 내 기기 (내 Tailscale 계정에 로그인한 기기만 이 길로 올 수 있음) → PIN 없이
+            public bool Funnel;    // 공개 주소(밖에서 쓰기)로 들어옴 → 인터넷 누구나일 수 있음, 꼭 PIN
             public bool Authed => Local || Tailnet || Store.I.TokenValid(Token);
         }
 
@@ -162,6 +164,14 @@ namespace MyDeck
             var local = rq.LocalEndPoint?.Address;
             bool viaTailnet = IsTailnet(addr) && local != null && IsTailnet(local);
             r.Tailnet = viaTailnet;
+            // 밖에서 쓰기 도우미가 넘겨준 요청: PC 안에서 온 것처럼 보이지만 믿지 않음 (표시는 도우미가 늘 덮어씀)
+            if (r.Local && rq.Headers["X-MyDeck-Funnel"] != null)
+            {
+                r.Local = false; r.Tailnet = false; r.Funnel = true;
+                var xff = (rq.Headers["X-Forwarded-For"] ?? "").Split(',')[0].Trim();
+                r.Ip = xff != "" ? "funnel:" + xff : "funnel";
+                if (r.Path.StartsWith("/api/mv/") || r.Path.StartsWith("/api/site/")) { Send(ctx, 403, new JsonObject { ["error"] = "forbidden" }); return; }
+            }
             if (!IsPrivate(addr) && !viaTailnet) { Send(ctx, 403, new JsonObject { ["error"] = "같은 네트워크에서만 접속 가능" }); return; }
             if (!HostOk(rq.UserHostName)) { Send(ctx, 403, new JsonObject { ["error"] = "bad host" }); return; }
             if (r.Path.StartsWith("/api/mv/")) { MvRequest(r); return; }
@@ -178,7 +188,8 @@ namespace MyDeck
             {
                 // 다른 웹사이트가 몰래 보내는 요청 차단
                 var origin = rq.Headers["Origin"];
-                bool originOk = origin == null || (Uri.TryCreate(origin, UriKind.Absolute, out var ou) && string.Equals(ou.Authority, rq.UserHostName, StringComparison.OrdinalIgnoreCase));
+                var hostName = r.Funnel ? rq.Headers["X-Forwarded-Host"] ?? "" : rq.UserHostName;
+                bool originOk = origin == null || (Uri.TryCreate(origin, UriKind.Absolute, out var ou) && string.Equals(ou.Authority, hostName, StringComparison.OrdinalIgnoreCase));
                 if (rq.Headers["X-Deck"] != "1" || !originOk)
                 { Send(ctx, 403, new JsonObject { ["error"] = "forbidden" }); return; }
                 JsonObject body;
@@ -229,6 +240,8 @@ namespace MyDeck
                     };
                     if (r.Local && GetAutostart != null) info["autostart"] = GetAutostart();
                     if (r.Local && TailnetReady != null) info["tailnetReady"] = TailnetReady();
+                    if (r.Local) info["funnel"] = MyDeck.Funnel.Info();
+                    else if (MyDeck.Funnel.State == "ready") info["funnelUrl"] = MyDeck.Funnel.Url;
                     if (GetTops != null) info["tops"] = GetTops();
                     Send(ctx, 200, info);
                     return;
@@ -450,6 +463,13 @@ namespace MyDeck
                     PhoneSetup();
                     Send(ctx, 200, new JsonObject { ["ok"] = true });
                     return;
+                case "/api/funnel":   // 설정 '연결': 밖에서 쓰기 켜기·끄기·Tailscale 로그아웃 (PC에서만)
+                    if (!r.Local) { Send(ctx, 403, new JsonObject { ["error"] = "PC에서만 가능" }); return; }
+                    if (body.Str("action") == "signout") MyDeck.Funnel.SignOut();
+                    else if (body.Str("action") == "open") MyDeck.Funnel.OpenLink();   // 로그인·허용 링크를 PC 브라우저로
+                    else MyDeck.Funnel.On = body.Bool("on");
+                    Send(ctx, 200, MyDeck.Funnel.Info());
+                    return;
                 case "/api/autostart":
                     if (!r.Local || SetAutostart == null) { Send(ctx, 403, new JsonObject { ["error"] = "PC에서만 가능" }); return; }
                     SetAutostart(body.Bool("enabled"));
@@ -459,8 +479,15 @@ namespace MyDeck
             Send(ctx, 404, new JsonObject { ["error"] = "not found" });
         }
 
+        // 공개 주소로 오는 PIN 시도는 모두 합쳐서 셈 (주소를 바꿔 가며 맞히는 것 막기)
+        int _funnelFails; DateTime _funnelUntil;
         void Login(Req r, JsonObject body)
         {
+            if (r.Funnel)
+            {
+                if (_funnelUntil > DateTime.Now) { Send(r.Ctx, 429, new JsonObject { ["error"] = $"시도 횟수 초과 · {(int)(_funnelUntil - DateTime.Now).TotalSeconds + 1}초 후 다시 시도" }); return; }
+                if (!MyDeck.Funnel.PinOk) { Send(r.Ctx, 403, new JsonObject { ["error"] = "PIN 오류" }); return; }
+            }
             var (count, until) = _fails.GetValueOrDefault(r.Ip);
             if (until > DateTime.Now) { Send(r.Ctx, 429, new JsonObject { ["error"] = $"시도 횟수 초과 · {(int)(until - DateTime.Now).TotalSeconds + 1}초 후 다시 시도" }); return; }
             var pin = body.Str("pin");
@@ -476,6 +503,7 @@ namespace MyDeck
             }
             count++;
             _fails[r.Ip] = count >= 5 ? (0, DateTime.Now.AddSeconds(60)) : (count, DateTime.MinValue);
+            if (r.Funnel && ++_funnelFails >= 5) { _funnelFails = 0; _funnelUntil = DateTime.Now.AddMinutes(5); Log.Write("밖에서 PIN 5번 틀림 → 5분 잠금"); }
             Log.Write($"PIN 틀림 {r.Ip} ({count})");
             Send(r.Ctx, 403, new JsonObject { ["error"] = "PIN 오류" });
         }

@@ -4,7 +4,9 @@ $root = $PSScriptRoot
 $out = Join-Path $root 'app'
 $running = Get-Process MyDeck -ErrorAction SilentlyContinue
 if ($running) { $running | Stop-Process -Force; Start-Sleep -Milliseconds 500 }
+Get-Process mydeck-funnel -ErrorAction SilentlyContinue | Stop-Process -Force
 dotnet publish (Join-Path $root 'src\MyDeck\MyDeck.csproj') -c Release -r win-x64 --self-contained true -o $out --nologo -v quiet -p:SatelliteResourceLanguages=ko
 if ($LASTEXITCODE -ne 0) { throw '빌드 실패' }
+& (Join-Path $root 'build-funnel.ps1') $out
 Write-Host "빌드 완료: $out\MyDeck.exe" -ForegroundColor Green
 if ($running) { Start-Process (Join-Path $out 'MyDeck.exe') }
