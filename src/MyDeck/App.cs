@@ -29,8 +29,8 @@ namespace MyDeck
         static App _me;
         readonly bool _startHidden;
         readonly EventWaitHandle _showEvt;
-        readonly System.Collections.Generic.Dictionary<string, DeckWindow> _decks = new();
-        DeckWindow _deck => _decks.Values.FirstOrDefault();
+        readonly System.Collections.Generic.Dictionary<string, IDeck> _decks = new();
+        IDeck _deck => _decks.Values.FirstOrDefault();
         EditorWindow _editor;
         WF.NotifyIcon _tray;
         WF.ToolStripMenuItem _miShow, _miTop, _miAuto, _miUpd;
@@ -110,17 +110,26 @@ namespace MyDeck
             foreach (var gone in _decks.Keys.Except(ids).ToList())
             {
                 var w = _decks[gone]; _decks.Remove(gone);
-                w.AllowClose = true; w.Close();
+                w.AllowClose = true; w.CloseDeck();
             }
             foreach (var id in ids.Where(i => !_decks.ContainsKey(i)))
             {
-                var w = new DeckWindow(id);
+                var w = MakeDeck(id);
                 w.OpenEditor += OpenEditor;
                 w.HiddenChanged += UpdateMenu;
                 _decks[id] = w;
                 if (showNew) w.ShowDeck();
             }
             UpdateMenu();
+        }
+
+        /// 버튼판 창: 그래픽카드로 직접 그리는 창(크기 바꿀 때 안 튐). 그래픽카드 준비에 실패하면 예전 창
+        static IDeck MakeDeck(string id)
+        {
+            if (Environment.GetEnvironmentVariable("MYDECK_WPF") != "1")
+                try { return new DeckForm(id); }
+                catch (Exception e) { Log.Write("그래픽카드 버튼판 실패, 예전 창으로: " + e); }
+            return new DeckWindow(id);
         }
 
         public static void Notify(string msg)
@@ -206,7 +215,7 @@ namespace MyDeck
         void UpdateMenu()
         {
             if (_tray == null || _deck == null) return;
-            _miShow.Text = _deck.IsVisible && _deck.WindowState != WindowState.Minimized ? "버튼판 숨기기" : "버튼판 보이기";
+            _miShow.Text = _deck.Shown ? "버튼판 숨기기" : "버튼판 보이기";
             _miTop.Checked = _deck.IsTop;
             // 버튼판이 여러 개면 나머지는 하위 메뉴로
             _miShow.DropDownItems.Clear();
@@ -216,7 +225,7 @@ namespace MyDeck
                 foreach (var (id, w) in _decks)
                 {
                     var name = Model.Device(cfg, id).Str("name", id);
-                    _miShow.DropDownItems.Add(new WF.ToolStripMenuItem(name, null, (s, e) => w.ToggleDeck()) { Checked = w.IsVisible && w.WindowState != WindowState.Minimized });
+                    _miShow.DropDownItems.Add(new WF.ToolStripMenuItem(name, null, (s, e) => w.ToggleDeck()) { Checked = w.Shown });
                 }
             }
             _miAuto.Checked = Autostart;

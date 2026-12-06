@@ -409,7 +409,7 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 .ibox.pan .key { cursor: grab; touch-action: none; }
 .ibox.pan.panning .key { cursor: grabbing; }
 .ibox.pan .key .ico img { transition: none; }
-.ibox.pan .key.panreset .ico img { transition: transform .25s ease-out; }
+.ibox.pan .key.panreset .ico img { transition: transform .25s ease-out, object-position .25s ease-out; }
 
 /* 버튼 설정: 꾸미기 | 할 일 */
 .seg { display: inline-flex; margin-left: 10px; padding: 2px; border-radius: 8px; background: var(--bg3); vertical-align: middle; }
@@ -497,7 +497,6 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 .fxsq .key { pointer-events: none; }
 .fxgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 12px; margin-top: 10px; }
 .fxgrid input[type=range] { width: 100%; }
-.fxall { margin-top: 10px; gap: 6px; }
 
 /* 전체 투명도: 바탕만 흐려지고 아이콘·글씨는 그대로 */
 .key.ko { background: none; box-shadow: var(--bso, none); opacity: 1; backdrop-filter: none; -webkit-backdrop-filter: none; }
@@ -656,3 +655,22 @@ body.libdragging .ed .key.slot::after { opacity: .9; transform: none; color: var
   background-image: var(--bgimg); background-size: cover; background-position: inherit; background-repeat: inherit; opacity: var(--bgo, 1); }
 .cfsec .opgrid { grid-template-columns: repeat(3, 1fr); gap: 2px 12px; padding: 0 8px 4px; }
 .opcap { padding: 8px 8px 0; font-size: 13.5px; color: #cfcfcf; }
+/* 리퀴드 글래스: 크롬 계열은 뒤 배경을 SVG 변위 지도로 굴절 (--lgf = 흐림 + 굴절 + 채도) */
+.lgsvg .key.fx-liquid.blur:not(.ko), .lgsvg .key.fx-liquid.ko.blur .kbg { backdrop-filter: var(--lgf); -webkit-backdrop-filter: var(--lgf); }
+.key.fx-liquid.down { scale: .96; filter: brightness(1.12); }
+
+/* 미리보기: 끌 수 있는 글자·그림에 점선 상자 (그림은 원본 비율, 잘린 부분까지) */
+.ibox .key .lbl { outline: 1px dashed rgba(255,255,255,.55); outline-offset: 1px; border-radius: 2px; box-shadow: 0 0 0 2px rgba(0,0,0,.25); transition: outline-color .15s; }
+.ibox .key .lbl:hover, .ibox .key.lbldrag .lbl { outline: 1px solid var(--accent); }
+.ifr { position: absolute; pointer-events: none; border: 1px dashed rgba(255,255,255,.4); border-radius: 2px; z-index: 2; transition: border-color .15s; }
+.ibox.panning .ifr, .ibox.pan:hover .ifr { border-color: var(--accent); }
+/* 그림으로 꽉 찬 버튼: 효과의 빛은 그림 위에 (바탕색·그림자는 아래 그대로) */
+.key.cover { box-shadow: var(--bso, none); }
+.key.cover:not(.ko) { background: var(--cbg, var(--c, var(--key))); }
+.key.cover.clear:not(.ko) { background: transparent; }
+.key.cover .kbg { background: var(--cbg, var(--c, var(--key))); box-shadow: none; }
+.key.cover.clear .kbg { background: transparent; }
+.key .kup { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: var(--fxt, none); box-shadow: var(--bsi, none); opacity: var(--ko, 1); }
+/* 꽉 채우기 그림: 칸(img)은 버튼 자리에 두고, 칸 안에서 그림을 옮김 (칸째 옮기면 브라우저가 칸 크기로 자른 끝이 보여서 빈 곳이 생김) */
+.key.cover .ico img { transform: scale(var(--iz, 1));
+  object-position: calc(50% + var(--ixn, 0) * var(--tile, 90px) / 100 / var(--iz, 1)) calc(50% + var(--iyn, 0) * var(--tile, 90px) / 100 / var(--iz, 1)); }

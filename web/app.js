@@ -280,6 +280,7 @@ const connHTML = () => S.local ? '' : `<span class="conn ${S.online ? 'on' : ''}
 let pushTimer = null;
 function edit(mutate, { inspector = true } = {}) {
   mutate(S.cfg);
+  stampDecor(S.cfg);
   S.dirty = true;
   renderGrid();
   if (inspector) drawInspector(true);
@@ -409,10 +410,48 @@ function look(k, forceOn) {
 
 // ---------------- 꾸미기 효과 ----------------
 /// fx: '' | glass(유리) | bevel(입체) | glow(빛남) | frost(흐린 반투명)
-/// keyOpacity(버튼 전체 투명도) blur(뒤 흐림) radius(둥글기 %) shadow(그림자·빛 세기) border(테두리 두께) borderColor color2(그라데이션)
+/// keyOpacity(버튼 전체 투명도) blur(뒤 흐림) radius(둥글기 %) shadow(그림자·빛 세기) border(테두리 두께) borderColor
 const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
 const hexA = (h, a) => `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)},${a})`;
 const clampN = (v, a, b, d = 0) => { const n = +v; return Number.isFinite(n) ? Math.max(a, Math.min(b, n)) : d; };
+// 리퀴드 글래스 (iOS 26 Liquid Glass 방식): 가장자리가 볼록한 유리판이 뒤 배경을 굴절시킴
+//  둥근 네모의 가장자리(크기의 22%)를 볼록한 곡면 h(t) = (1-(1-t)^4)^(1/4) 로 보고,
+//  수직으로 들어온 빛이 그 기울기에서 꺾이는 정도를 스넬의 법칙(유리 1.5)으로 구해 변위 지도(R=가로, G=세로, 128=그대로)로 만듦.
+//  크롬 계열(PC 창·안드로이드)은 backdrop-filter 의 SVG 필터로 실제 굴절, 그 밖(아이폰 사파리 등)은 흐림 + 빛만.
+const LG_BEZEL = 0.22, LG_MAX = 0.12;
+function lgDisp(N, radPct) {
+  const r = Math.min(.5, radPct / 100) * N, h = N / 2, bez = N * LG_BEZEL, n = 1.5, out = new Float32Array(N * N * 2);
+  const H = t => Math.pow(1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 4), 1 / 4);
+  const prof = t => { const e = 1e-3, slope = (H(t + e) - H(t - e)) / (2 * e) * 0.6, th = Math.atan(slope); return Math.tan(th - Math.asin(Math.sin(th) / n)); };
+  const top = prof(0.0015);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const px = x + .5 - h, py = y + .5 - h, qx = Math.abs(px) - (h - r), qy = Math.abs(py) - (h - r);
+    const ox = Math.max(qx, 0), oy = Math.max(qy, 0), ol = Math.hypot(ox, oy);
+    const d = -(ol + Math.min(Math.max(qx, qy), 0) - r);
+    if (d <= 0 || d >= bez) continue;
+    let nx, ny; if (ol > 0) { nx = ox / ol; ny = oy / ol; } else if (qx > qy) { nx = 1; ny = 0; } else { nx = 0; ny = 1; }
+    const m = prof(d / bez) / top;   // 0~1: 가장자리일수록 크게
+    out[(y * N + x) * 2] = -nx * Math.sign(px) * m; out[(y * N + x) * 2 + 1] = -ny * Math.sign(py) * m;   // 안쪽을 끌어와 보여 줌 (버튼 밖을 안 읽게)
+  }
+  return out;
+}
+const lgOn = /Chrome\//.test(navigator.userAgent) && !/iPhone|iPad|iPod/.test(navigator.userAgent);
+if (lgOn) document.documentElement.classList.add('lgsvg');
+const lgMade = new Set();
+function lgFilter(radPct) {
+  const id = 'lg' + radPct;
+  if (!lgOn || lgMade.has(id)) return id;
+  lgMade.add(id);
+  const N = 96, d = lgDisp(N, radPct), c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d'), im = g.createImageData(N, N);
+  for (let i = 0; i < N * N; i++) { im.data[i * 4] = 128 + d[i * 2] * 127; im.data[i * 4 + 1] = 128 + d[i * 2 + 1] * 127; im.data[i * 4 + 2] = 128; im.data[i * 4 + 3] = 255; }
+  g.putImageData(im, 0, 0);
+  let box = document.getElementById('lgdefs');
+  if (!box) { box = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); box.id = 'lgdefs'; box.setAttribute('width', 0); box.setAttribute('height', 0); box.style.position = 'absolute'; document.body.appendChild(box); }
+  box.insertAdjacentHTML('beforeend', `<filter id="${id}" primitiveUnits="objectBoundingBox" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feImage href="${c.toDataURL()}" x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="m"/><feDisplacementMap in="SourceGraphic" in2="m" scale="${LG_MAX * 2}" xChannelSelector="R" yChannelSelector="G"/></filter>`);
+  return id;
+}
 function decorVars(k, L, bgA) {
   const fx = k.fx || '', v = [], bs = [], bsi = [], cls = [];
   // 전체 투명도는 바탕(색·효과·테두리·그림자)에만. 아이콘·글씨는 그대로 또렷하게
@@ -422,7 +461,6 @@ function decorVars(k, L, bgA) {
   if (k.radius !== undefined && k.radius !== '') v.push(`--r:calc(var(--tile, 90px) * ${clampN(k.radius, 0, 50, 9)} / 100)`);
   if (ko < 1) { v.push(`--ko:${ko}`); cls.push('ko'); }
   if (fx) cls.push('fx-' + fx);
-  if (isHex(k.color2) && isHex(L.color)) v.push(`--cbg:linear-gradient(160deg, ${hexA(L.color, bgA)}, ${hexA(k.color2, bgA)})`);
   // 유리: 왼쪽 위에서 비추는 부드러운 빛 + 아래쪽 그늘 + 가장자리 빛 (줄무늬 없이)
   if (fx === 'glass') {
     v.push('--fxbg:radial-gradient(130% 90% at 15% 0%, rgba(255,255,255,.30), rgba(255,255,255,.06) 45%, rgba(255,255,255,0) 60%), linear-gradient(180deg, rgba(255,255,255,0) 55%, rgba(0,0,0,.14))');
@@ -455,7 +493,14 @@ function decorVars(k, L, bgA) {
     v.push('--fxbg:linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,0) 50%, rgba(0,0,0,.14))');
     bsi.push('inset 0 1px 0 rgba(255,255,255,.35)');
   }
-  if (bl > 0) { v.push(`--bl:${bl}px`); cls.push('blur'); }
+  // 리퀴드 글래스: 굴절 + 위쪽 넓은 반사 + 왼쪽 위·오른쪽 아래 가장자리 반짝임 + 가장자리 안쪽 빛 + 아래 옅은 그늘
+  if (fx === 'liquid') {
+    const rp = Math.round(clampN(k.radius, 0, 50, 10));
+    v.push(`--lgf:blur(${bl}px) url(#${lgFilter(rp)}) saturate(1.7) brightness(1.06)`);
+    v.push('--fxbg:radial-gradient(120% 75% at 30% -8%, rgba(255,255,255,.26), rgba(255,255,255,.05) 50%, rgba(255,255,255,0) 62%), linear-gradient(180deg, rgba(255,255,255,0) 60%, rgba(0,0,0,.12))');
+    bsi.push('inset 1.5px 1.5px 1px -.5px rgba(255,255,255,.8)', 'inset -1.5px -1.5px 1px -.5px rgba(255,255,255,.4)', 'inset 0 0 0 1px rgba(255,255,255,.16)', 'inset 0 0 14px rgba(255,255,255,.14)');
+  }
+  if (bl > 0 || fx === 'liquid') { v.push(`--bl:${bl}px`); cls.push('blur'); }
   const bc = isHex(k.borderColor) ? k.borderColor : '#ffffff';
   // 그림자: 가까운 진한 것 + 멀리 부드러운 것 두 겹
   if (sh > 0 && fx !== 'glow' && fx !== 'neon') {
@@ -482,22 +527,27 @@ function decorVars(k, L, bgA) {
       : `linear-gradient(${bc}, ${bc})`}`);
   }
   if (bs.length || bsi.length) v.push(`--bs:${[...bs, ...bsi].join(', ')}`);
-  if (ko < 1) { if (bs.length) v.push(`--bso:${bs.join(', ')}`); if (bsi.length) v.push(`--bsi:${bsi.join(', ')}`); }
+  if (bs.length) v.push(`--bso:${bs.join(', ')}`);
+  if (bsi.length) v.push(`--bsi:${bsi.join(', ')}`);
+  // 그림으로 꽉 찬 버튼: 빛 효과(반사·안쪽 빛)는 그림 위 층(.kup)에 그림. 네온의 어두운 바탕은 그림을 가리므로 아래에 둠
+  const fxb = v.find(x => x.startsWith('--fxbg:'));
+  if (fxb && fx !== 'neon') v.push('--fxt:' + fxb.slice(7));
   return { vars: v.length ? ';' + v.join(';') : '', cls: cls.join(' ') };
 }
-const FX_LIST = [['', '없음'], ['glass', '유리'], ['frost', '흐린 반투명'], ['bevel', '입체'], ['soft', '부드러움'], ['metal', '금속'], ['glow', '빛남'], ['neon', '네온'], ['shine', '반짝임']];
+const FX_LIST = [['', '없음'], ['glass', '유리'], ['frost', '흐린 반투명'], ['bevel', '입체'], ['soft', '부드러움'], ['metal', '금속'], ['glow', '빛남'], ['neon', '네온'], ['shine', '반짝임'], ['liquid', '리퀴드 글래스']];
 const FX_PRESET = {
-  '': { fx: undefined, blur: undefined, shadow: undefined, border: undefined, borderColor: undefined },
+  '': { fx: undefined, bgOpacity: undefined, blur: undefined, shadow: undefined, border: undefined, borderColor: undefined },
   glass: { fx: 'glass', bgOpacity: 35, blur: 14, border: undefined, borderColor: undefined, shadow: 25 },
   frost: { fx: 'frost', bgOpacity: 55, blur: 20, border: undefined, shadow: 15 },
-  bevel: { fx: 'bevel', shadow: 40, blur: undefined, border: undefined },
-  soft: { fx: 'soft', shadow: 30, blur: undefined, border: undefined },
-  metal: { fx: 'metal', shadow: 35, blur: undefined, border: undefined },
-  glow: { fx: 'glow', shadow: 55, blur: undefined },
-  neon: { fx: 'neon', shadow: 50, blur: undefined, border: 2 },
-  shine: { fx: 'shine', shadow: 30, blur: undefined, border: undefined },
+  bevel: { fx: 'bevel', bgOpacity: undefined, shadow: 40, blur: undefined, border: undefined },
+  soft: { fx: 'soft', bgOpacity: undefined, shadow: 30, blur: undefined, border: undefined },
+  metal: { fx: 'metal', bgOpacity: undefined, shadow: 35, blur: undefined, border: undefined },
+  glow: { fx: 'glow', bgOpacity: undefined, shadow: 55, blur: undefined },
+  neon: { fx: 'neon', bgOpacity: undefined, shadow: 50, blur: undefined, border: 2 },
+  shine: { fx: 'shine', bgOpacity: undefined, shadow: 30, blur: undefined, border: undefined },
+  liquid: { fx: 'liquid', bgOpacity: 12, blur: 2, shadow: 30, border: undefined, borderColor: undefined },
 };
-/// '모두 적용'에 들어가는 모양 값 (색·아이콘·이름은 버튼마다 그대로)
+/// 버튼판 전체가 같은 효과 값 (색·아이콘·이름·그라데이션은 버튼마다)
 const DECOR_F = ['fx', 'keyOpacity', 'blur', 'radius', 'shadow', 'border', 'borderColor', 'bgOpacity'];
 
 function keyHTML(k, o = {}) {
@@ -513,14 +563,14 @@ function keyHTML(k, o = {}) {
   const ico = L.image ? `<img src="${esc(L.image)}" alt="" draggable="false">` : svg(L.icon, 1.8);
   const off = !o.preview && S.state.off?.[k.id];
   const cls = ['key', showLabel ? '' : 'nolabel', L.image ? 'img' : '', cover ? 'cover' : '', showLabel && (lp || cover) ? 'lp-' + (lp || 'bottom') : '',
-    clear ? 'clear' : '', o.sel ? 'selk' : '', isSlider(k) ? 'slider' : '', off ? 'off' : '', k.bold || G.fontBold ? 'b' : '', k.italic ? 'it' : '', k.underline ? 'u' : '',
+    clear ? 'clear' : '', o.sel ? 'selk' : '', isSlider(k) ? 'slider' : '', off ? 'off' : '', G.fontBold ? 'b' : '',
     k._pinned ? 'pinned' : ''].join(' ');
   const bgA = Math.max(0, Math.min(100, k.bgOpacity ?? 100)) / 100;
-  const D = decorVars(mo('key') < 1 ? { ...k, keyOpacity: clampN(k.keyOpacity, 0, 100, 100) * mo('key') } : k, L, bgA);
+  const D = decorVars({ ...k, keyOpacity: 100 * mo('key') }, L, bgA);   // 버튼 투명도는 버튼판 설정 하나로
   const cA = L.color && bgA < 1 && /^#[0-9a-f]{6}$/i.test(L.color) ? `rgba(${parseInt(L.color.slice(1, 3), 16)},${parseInt(L.color.slice(3, 5), 16)},${parseInt(L.color.slice(5, 7), 16)},${bgA})` : L.color;
   const vars = `--c:${esc(cA || 'transparent')};--fg:${fg};--ic:${esc(k.iconColor || fg)};--lc:${esc(k.labelColor || G.fontColor || fg)};` +
-    `--is:${(+k.iconSize || 100) / 100};--ls:${(+k.labelSize || 100) / 100 * (+G.fontSize || 100) / 100};--io:${(k.imageOpacity ?? 100) / 100 * mo('image')};--icop:${mo('icon')};--top:${mo('text')};` +
-    `--iz:${(+k.imageZoom || 100) / 100};--ix:${+k.imageX || 0}%;--iy:${+k.imageY || 0}%` +
+    `--is:1;--ls:${(k.action?.type === 'pageIndicator' ? (+k.labelSize || 100) / 100 : 1) * (+G.fontSize || 100) / 100};--io:${mo('image')};--icop:${mo('icon')};--top:${mo('text')};` +
+    `--iz:${(+k.imageZoom || 100) / 100};--ix:${+k.imageX || 0}%;--iy:${+k.imageY || 0}%;--ixn:${+k.imageX || 0};--iyn:${+k.imageY || 0}` +
     (lp === 'free' ? `;--lx:${k.labelX ?? 50}%;--ly:${k.labelY ?? 50}%` : '') + D.vars;
   // 모든 모니터를 같이 바꾸는 밝기·명암 버튼은 이름 앞에 '전체' (모니터별 버튼과 헷갈리지 않게)
   if (isSlider(k) && ['brightness', 'contrast'].includes(k.action.target) && (!k.action.monitor || k.action.monitor === 'all') && L.label && !String(L.label).startsWith('전체')) L.label = '전체 ' + L.label;
@@ -528,7 +578,7 @@ function keyHTML(k, o = {}) {
   const fill = isSlider(k) ? `<span class="fill" style="height:${Math.max(0, levelOf(k.action))}%"></span>` : '';
   const run = !o.preview && S.state.run?.[k.id] ? '<span class="run"></span>' : '';
   const attrs = o.preview ? '' : `data-pos="${o.pos}" data-id="${esc(k.id)}" ${o.drag ? 'draggable="true"' : ''}`;
-  return `<button class="${cls} ${D.cls}" ${attrs} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${fill}${ico ? `<span class="ico">${ico}</span>` : ''}${showLabel ? `<span class="lbl">${esc(L.label)}</span>` : ''}${run}${mon ? `<span class="mname">${esc(mon)}</span>` : ''}${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
+  return `<button class="${cls} ${D.cls}" ${attrs} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${fill}${ico ? `<span class="ico">${ico}</span>` : ''}${cover ? '<span class="kup"></span>' : ''}${showLabel ? `<span class="lbl">${esc(L.label)}</span>` : ''}${run}${mon ? `<span class="mname">${esc(mon)}</span>` : ''}${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
 }
 function navKeyHTML(kind) {
   const showLabel = S.cfg.settings.showLabels !== false;
@@ -2049,6 +2099,7 @@ function setKey(path, v, redraw = false) {
     const k = dw ? drawerItem(dw, cfg) : contOf(cfg).keys?.[pos];
     if (!k) return;
     if (v === undefined) delP(k, path); else setP(k, path, v);
+    if (DECOR_F.includes(path)) setDeckDecor(cfg, k);
     propagate(cfg, k, dw);
   }, { inspector: redraw });
   if (!redraw) refreshPreview();
@@ -2061,7 +2112,23 @@ function setKeyRaw(path, v) {
 }
 let libT;
 function redrawLibSoon() { clearTimeout(libT); libT = setTimeout(redrawLib, 400); }
-function refreshPreview() { const k = selKey(), pv = $('#pv'); if (k && pv) pv.innerHTML = keyHTML(k, { preview: true, forceOn: S.stateTab === 2 && !!k.state }); }
+function refreshPreview() { const k = selKey(), pv = $('#pv'); if (k && pv) { pv.innerHTML = keyHTML(k, { preview: true, forceOn: S.stateTab === 2 && !!k.state }); imgFrame(); } }
+/// 미리보기: 그림의 원본 비율 상자 (버튼 밖으로 잘린 부분까지) — 끌 수 있는 물체라는 표시
+function imgFrame() {
+  const box = $('.ibox.pan'); if (!box) return;
+  const img = $('#pv .key .ico img', box); let f = $('.ifr', box);
+  if (!img) { f?.remove(); return; }
+  if (!img.naturalWidth) { img.addEventListener('load', imgFrame, { once: true }); return; }
+  if (!f) { f = document.createElement('div'); f.className = 'ifr'; box.prepend(f); }
+  const R = img.getBoundingClientRect(), B = box.getBoundingClientRect(), sc = B.width / (box.offsetWidth || B.width);
+  const cover = getComputedStyle(img).objectFit === 'cover';
+  const s = (cover ? Math.max : Math.min)(R.width / img.naturalWidth, R.height / img.naturalHeight);
+  const w = img.naturalWidth * s, h = img.naturalHeight * s;
+  // 꽉 채우기는 그림 칸은 그대로 두고 칸 안에서 그림만 옮김(object-position) → 옮긴 만큼 더함
+  const kr = img.closest('.key').getBoundingClientRect(), ks = getComputedStyle(img.closest('.key'));
+  const dx = cover ? kr.width * (+ks.getPropertyValue('--ixn') || 0) / 100 : 0, dy = cover ? kr.height * (+ks.getPropertyValue('--iyn') || 0) / 100 : 0;
+  f.style.cssText = `left:${(R.left - B.left + (R.width - w) / 2 + dx) / sc}px;top:${(R.top - B.top + (R.height - h) / 2 + dy) / sc}px;width:${w / sc}px;height:${h / sc}px`;
+}
 
 function iconPicker(path, cur) {
   return `<div class="picker"><button class="none ${!cur ? 'on' : ''}" data-icon="" data-path="${path}">없음</button>${Object.keys(ICONS)
@@ -2077,17 +2144,15 @@ function fxPanel(k) {
     return `<div class="fxsq ${cur === id ? 'on' : ''}" data-fx="${id}" title="${FX_LIST.find(x => x[0] === id)[1]}" style="--tile:46px">${keyHTML(pk, { preview: true })}</div>`;
   };
   const glow = cur === 'glow' || cur === 'neon', bw = +k.border || 0;
-  return `<div class="row fxrow"><span class="lab">효과</span><div class="fxs">${FX_LIST.map(([id]) => mini(id)).join('')}</div></div>
+  return `<div class="row fxrow"><span class="lab">효과 · 모든 버튼</span><div class="fxs">${FX_LIST.map(([id]) => mini(id)).join('')}</div></div>
     <div class="fxgrid">
-      ${rng('keyOpacity', '전체 투명도', 0, 100, k.keyOpacity ?? 100, '%')}
       ${rng('blur', '흐림', 0, 40, k.blur ?? 0)}
       ${rng('radius', '둥글기', 0, 50, k.radius ?? 9)}
       ${rng('shadow', glow ? '빛 세기' : '그림자', 0, 100, k.shadow ?? 0)}
       ${rng('border', '테두리', 0, 8, bw)}
     </div>
     ${bw > 0 || glow ? `<div class="row"><span class="lab">${bw > 0 ? '테두리 색' : '빛 색'}</span>${colorSquares('borderColor', k.borderColor, { special: 'auto', palette: TEXT_PALETTE })}</div>` : ''}
-    <div class="row"><span class="lab">그라데이션</span>${colorSquares('color2', k.color2, { special: 'none', palette: PALETTE })}</div>
-    <div class="inline fxall"><button class="btn" data-fxall="page">이 페이지 모두</button><button class="btn" data-fxall="deck">버튼판 모두</button></div>`;
+`;
 }
 /// 고른 버튼(또는 서랍 버튼) 한 번에 여러 값 바꾸기 (undefined = 지우기)
 function setKeyMany(obj) {
@@ -2096,29 +2161,31 @@ function setKeyMany(obj) {
     const k = dw ? drawerItem(dw, cfg) : contOf(cfg).keys?.[pos];
     if (!k) return;
     for (const [f, v] of Object.entries(obj)) { if (v === undefined) delete k[f]; else k[f] = v; }
+    if (Object.keys(obj).some(f => DECOR_F.includes(f))) setDeckDecor(cfg, k);
   }, { inspector: true });
   if (dw) redrawLibSoon();
 }
-/// 이 버튼의 모양 값을 이 페이지(폴더 포함) 또는 버튼판 전체에. 자동 폴더(멀티뷰 등)는 폴더에 기억해서 만들어지는 버튼에도
-function applyDecorAll(scope) {
-  const src = selKey();
-  if (!src) return;
-  if (scope === 'deck' && !confirm('버튼판의 모든 버튼에 이 모양을 적용하시겠습니까? (색·아이콘·이름 유지)')) return;
-  let n = 0;
-  edit(cfg => {
-    const put = k => { for (const f of DECOR_F) { if (src[f] === undefined) delete k[f]; else k[f] = clone(src[f]); } n++; };
-    const go = c => {
-      for (const k of Object.values(c?.keys || {})) {
-        if (!k || typeof k !== 'object') continue;
-        put(k);
-        if (k.auto) { k.decor = {}; for (const f of DECOR_F) if (src[f] !== undefined) k.decor[f] = clone(src[f]); }
-        if (k.keys) go(k);
-      }
-    };
-    if (scope === 'page') go(contOf(cfg));
-    else { const p = prof(cfg); (p.pages || []).forEach(go); if (p.pinned) go({ keys: p.pinned }); }
-  }, { inspector: true });
-  toast(`${n}개 버튼에 적용됨`);
+/// 버튼 효과(DECOR_F)는 버튼판 전체가 같음: 고친 버튼의 효과를 버튼판에 기억 → 모든 버튼에 (새로 놓는 버튼도)
+function setDeckDecor(cfg, k) {
+  const p = prof(cfg);
+  if (!p) return;
+  p.decor = {};
+  for (const f of DECOR_F) if (k[f] !== undefined) p.decor[f] = clone(k[f]);
+}
+/// 버튼판에 기억한 효과를 모든 버튼에 입힘. 자동 폴더(멀티뷰 등)는 폴더에 기억해서 만들어지는 버튼에도
+function stampDecor(cfg) {
+  const p = prof(cfg), d = p?.decor;
+  if (!d) return;
+  const go = c => {
+    for (const k of Object.values(c?.keys || {})) {
+      if (!k || typeof k !== 'object') continue;
+      for (const f of DECOR_F) { if (d[f] === undefined) delete k[f]; else if (JSON.stringify(k[f]) !== JSON.stringify(d[f])) k[f] = clone(d[f]); }
+      if (k.auto) k.decor = clone(d);
+      if (k.keys) go(k);
+    }
+  };
+  (p.pages || []).forEach(go);
+  if (p.pinned) go({ keys: p.pinned });
 }
 
 function bgSquares(path, cur, auto) {
@@ -2267,19 +2334,15 @@ function drawInspector(keepScroll) {
           <button class="btn tog ${S.fontOpen ? 'on' : ''}" data-font title="글자">T</button></div>
 </div>
         ${S.fontOpen && !stv ? `<div class="row">
-          <div class="three"><div><span class="lab">크기 <span id="v-ls">${+k.labelSize || 100}%</span></span><input type="range" min="50" max="180" step="1" data-p="labelSize" data-num value="${+k.labelSize || 100}"></div>
-            <div><span class="lab">위치</span><select class="inp" data-p="labelPos">${[['below', '아이콘 아래'], ['top', '위'], ['middle', '가운데'], ['bottom', '아래'], ['free', '직접']].map(([v, t]) => `<option value="${v}" ${(k.labelPos || 'below') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-            <div><span class="lab">모양</span><div class="inline"><button class="btn tog ${k.bold ? 'on' : ''}" data-tog="bold"><b>B</b></button><button class="btn tog ${k.italic ? 'on' : ''}" data-tog="italic"><i>I</i></button><button class="btn tog ${k.underline ? 'on' : ''}" data-tog="underline"><u>U</u></button></div></div></div>
+          <div class="row"><span class="lab">위치</span><select class="inp" data-p="labelPos">${[['below', '아이콘 아래'], ['top', '위'], ['middle', '가운데'], ['bottom', '아래'], ['free', '직접']].map(([v, t]) => `<option value="${v}" ${(k.labelPos || 'below') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
           <div class="row" style="margin-top:8px"><span class="lab">글자색</span>${colorSquares('labelColor', k.labelColor, { special: 'auto', palette: TEXT_PALETTE })}</div>
           <label class="check"><input type="checkbox" data-p="hideLabel" ${k.hideLabel ? 'checked' : ''}>이름 숨기기</label></div>` : ''}
         ${bgSquares(lp + 'color', getP(k, lp + 'color') ?? '', stv)}
-        ${!stv && k.color !== '' ? `<div class="row" style="margin-top:8px"><span class="lab">불투명도 <span id="v-bo">${k.bgOpacity ?? 100}%</span></span><input type="range" min="0" max="100" step="1" data-p="bgOpacity" data-num value="${k.bgOpacity ?? 100}"></div>` : ''}
         ${stv ? '' : fxPanel(k)}
       </div>
     </div>`;
   const imageBlock = `
-    ${k.image ? `<div class="two"><div><span class="lab">이미지 불투명도 <span id="v-io">${k.imageOpacity ?? 100}%</span></span><input type="range" min="0" max="100" step="1" data-p="imageOpacity" data-num value="${k.imageOpacity ?? 100}"></div>
-      <div><span class="lab">맞추기</span><select class="inp" data-p="imageFit"><option value="cover" ${k.imageFit === 'cover' ? 'selected' : ''}>버튼에 꽉 채우기</option><option value="contain" ${k.imageFit !== 'cover' ? 'selected' : ''}>아이콘 자리에 작게</option></select></div></div>
+    ${k.image ? `<div class="row"><span class="lab">맞추기</span><select class="inp" data-p="imageFit"><option value="cover" ${k.imageFit === 'cover' ? 'selected' : ''}>버튼에 꽉 채우기</option><option value="contain" ${k.imageFit !== 'cover' ? 'selected' : ''}>아이콘 자리에 작게</option></select></div>
       ` : ''}`;
   // 놓인 버튼: 꼭 적어야 하는 값(경로·주소 등)이 비었을 때만 '하는 일'을 보여 줌
   const act = !S.dw && needsInput(a);
@@ -2328,8 +2391,6 @@ function bindInspector(m, k) {
   m.addEventListener('click', e => {
     const f = e.target.closest('[data-fx]');
     if (f) { e.stopPropagation(); e.preventDefault(); return setKeyMany(FX_PRESET[f.dataset.fx] || {}); }
-    const a = e.target.closest('[data-fxall]');
-    if (a) { e.stopPropagation(); return applyDecorAll(a.dataset.fxall); }
   }, true);
   // 저장한 색: 오른쪽 클릭(폰은 꾹)으로 지우기
   m.addEventListener('contextmenu', e => {
@@ -2457,9 +2518,21 @@ function bindImagePan(box) {
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   let v = null, raf = 0;
   // 미리보기는 바로, 실제 버튼·저장은 한 프레임에 한 번
+  // 꽉 채우기 그림: 버튼을 항상 다 덮도록 (100% 아래로 줄이거나, 끝이 버튼 안으로 들어오게 옮길 수 없음)
+  const lim = () => {
+    const key = $('.key.cover', pv), img = key && $('.ico img', key);
+    if (!img || !img.naturalWidth) return;
+    const W = key.offsetWidth, H = key.offsetHeight, s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    v.z = Math.max(100, v.z);
+    const mx = (img.naturalWidth * s * v.z / 100 / W - 1) * 50, my = (img.naturalHeight * s * v.z / 100 / H - 1) * 50;
+    const r = n => Math.round(n * 10) / 10;
+    v.x = r(clamp(v.x, -mx, mx)); v.y = r(clamp(v.y, -my, my));
+  };
   const show = () => {
+    lim();
     const key = $('.key', pv);
-    if (key) { key.style.setProperty('--iz', v.z / 100); key.style.setProperty('--ix', v.x + '%'); key.style.setProperty('--iy', v.y + '%'); }
+    if (key) { key.style.setProperty('--iz', v.z / 100); key.style.setProperty('--ix', v.x + '%'); key.style.setProperty('--iy', v.y + '%'); key.style.setProperty('--ixn', v.x); key.style.setProperty('--iyn', v.y); }
+    imgFrame();
     if (raf) return;
     raf = requestAnimationFrame(() => {
       raf = 0;
@@ -2487,7 +2560,8 @@ function bindImagePan(box) {
     if (img && key) {
       const kr = key.getBoundingClientRect(), ir = img.getBoundingClientRect(), sc = kr.width / (key.offsetWidth || kr.width);
       const ux = start.w * sc, uy = start.h * sc;
-      start.snap = { kr, ux, uy, bx: ir.left + ir.width / 2 - kr.left - v.x / 100 * ux, by: ir.top + ir.height / 2 - kr.top - v.y / 100 * uy };
+      const cv = key.classList.contains('cover');   // 꽉 채우기는 칸이 안 움직이므로 칸 가운데가 곧 기준점
+      start.snap = { kr, ux, uy, bx: ir.left + ir.width / 2 - kr.left - (cv ? 0 : v.x / 100 * ux), by: ir.top + ir.height / 2 - kr.top - (cv ? 0 : v.y / 100 * uy) };
       const gx = document.createElement('span'), gy = document.createElement('span');
       gx.className = 'lguide v'; gy.className = 'lguide h';
       key.append(gx, gy);
@@ -2546,7 +2620,7 @@ function bindImagePan(box) {
     v = { z: 100, x: 0, y: 0 };
     $('.key', pv)?.classList.add('panreset');
     show();
-    setTimeout(() => $('.key', pv)?.classList.remove('panreset'), 260);
+    setTimeout(() => { $('.key', pv)?.classList.remove('panreset'); imgFrame(); }, 260);
   });
 }
 

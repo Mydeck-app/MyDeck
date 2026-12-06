@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -42,6 +43,55 @@ namespace MyDeck
             var canvas = new Canvas { Width = 24, Height = 24 };
             canvas.Children.Add(path);
             return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform };
+        }
+
+        /// 아이콘 도형 (그래픽카드 버튼판용)
+        internal static Geometry GeometryOf(string name) => !string.IsNullOrEmpty(name) && Map.TryGetValue(name, out var g) ? g : null;
+
+        /// 그림 파일 한 장 (긴 변 256으로 읽어 둔 것). GIF면 첫 장면
+        internal static BitmapSource StillOf(string f)
+        {
+            try
+            {
+                var at = File.GetLastWriteTimeUtc(f);
+                lock (ImgCache)
+                {
+                    if (!ImgCache.TryGetValue(f, out var hit) || hit.at != at)
+                    {
+                        var b = new BitmapImage();
+                        b.BeginInit();
+                        b.CacheOption = BitmapCacheOption.OnLoad;
+                        b.UriSource = new Uri(f);
+                        b.DecodePixelWidth = 256;
+                        b.EndInit();
+                        b.Freeze();
+                        if (ImgCache.Count > 200) ImgCache.Clear();
+                        ImgCache[f] = hit = (at, b);
+                    }
+                    return hit.img;
+                }
+            }
+            catch { return null; }
+        }
+
+        /// 움직이는 GIF의 장면들. 아직 안 합쳤으면 뒤에서 합치고 다 되면 ready (다른 스레드에서 불림), 그동안 null
+        internal static (List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)? GifOf(string f, Action ready)
+        {
+            if (!f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) return null;
+            var anim = GifCached(f, out var known);
+            if (anim != null || known) return anim;
+            GifLater(f, a => ready?.Invoke());
+            return null;
+        }
+
+        /// 이 GIF가 지금 몇 번째 시간인지 (같은 GIF는 늘 같은 시계)
+        internal static TimeSpan GifTime(List<BitmapSource> frames)
+        {
+            lock (GifEpoch)
+            {
+                if (!GifEpoch.TryGetValue(frames, out var e)) { e = new StrongBox<TimeSpan>(AnimTime.Elapsed); GifEpoch.Add(frames, e); }
+                return AnimTime.Elapsed - e.Value;
+            }
         }
 
         static readonly string[] ImageExts = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" };
@@ -134,27 +184,20 @@ namespace MyDeck
                     RenderOptions.SetBitmapScalingMode(box, BitmapScalingMode.HighQuality);
                     shown = box;
                 }
-                var anim = f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ? Gif(f) : null;
-                if (anim != null)
+                bool isGif = f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+                bool known = true;
+                var anim = isGif ? GifCached(f, out known) : null;
+                if (anim != null) { Attach(shown, brush, img, anim.Value); return shown; }
+                if (isGif && !known)
                 {
-                    // 움직이는 GIF: 프레임을 미리 합쳐 두고 Source를 돌려 가며 보여 줌 (창이 숨으면 멈춤)
-                    if (brush != null) brush.ImageSource = anim.Value.frames[0]; else img.Source = anim.Value.frames[0];
-                    var a = new ObjectAnimationUsingKeyFrames { Duration = anim.Value.total, RepeatBehavior = RepeatBehavior.Forever };
-                    // 그리는 속도를 GIF 장면 속도로 제한 (안 하면 모니터 주사율(예: 160Hz)로 창 전체를 계속 다시 그려 CPU 한 코어를 씀)
-                    var minDelay = anim.Value.delays.Where(d => d.TotalMilliseconds >= 10).DefaultIfEmpty(TimeSpan.FromMilliseconds(100)).Min();
-                    Timeline.SetDesiredFrameRate(a, (int)Math.Clamp(Math.Ceiling(1000 / minDelay.TotalMilliseconds), 5, 30));
-                    var t = TimeSpan.Zero;
-                    for (int i = 0; i < anim.Value.frames.Count; i++)
+                    // 처음 보는 움직이는 GIF: 장면 합치기는 무거워서(켤 때 버벅임) 뒤에서 하고, 그동안은 첫 장면을 멈춘 그림으로
+                    var disp = shown.Dispatcher; var wr = new WeakReference<FrameworkElement>(shown);
+                    GifLater(f, a => disp.BeginInvoke(new Action(() =>
                     {
-                        a.KeyFrames.Add(new DiscreteObjectKeyFrame(anim.Value.frames[i], KeyTime.FromTimeSpan(t)));
-                        t += anim.Value.delays[i];
-                    }
-                    var clock = a.CreateClock();
-                    if (brush != null) brush.ApplyAnimationClock(ImageBrush.ImageSourceProperty, clock);
-                    else img.ApplyAnimationClock(Image.SourceProperty, clock);
-                    shown.Tag = clock;
-                    lock (Animated) Animated.Add(new WeakReference<FrameworkElement>(shown));
-                    return shown;
+                        if (!wr.TryGetTarget(out var el)) return;
+                        Attach(el, brush, img, a);
+                        AnimAttached?.Invoke(el);
+                    }), System.Windows.Threading.DispatcherPriority.Background));
                 }
                 // 한 번 읽은 그림은 기억해 둠 (장을 넘길 때마다 파일에서 다시 읽으면 넘기기가 끊김)
                 var at = File.GetLastWriteTimeUtc(f);
@@ -179,6 +222,81 @@ namespace MyDeck
                 return shown;
             }
             catch { return null; }
+        }
+
+        /// 뒤에서 준비된 GIF가 버튼에 붙었을 때 (창이 숨어 있으면 멈추게 하려고)
+        public static event Action<FrameworkElement> AnimAttached;
+
+        /// 움직이는 GIF: 프레임을 미리 합쳐 두고 Source를 돌려 가며 보여 줌 (창이 숨으면 멈춤)
+        static void Attach(FrameworkElement shown, ImageBrush brush, Image img, (List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total) anim)
+        {
+            if (brush != null) brush.ImageSource = anim.frames[0]; else img.Source = anim.frames[0];
+            var a = new ObjectAnimationUsingKeyFrames { Duration = anim.total, RepeatBehavior = RepeatBehavior.Forever };
+            // 그리는 속도를 GIF 장면 속도로 제한 (안 하면 모니터 주사율(예: 160Hz)로 창 전체를 계속 다시 그려 CPU 한 코어를 씀)
+            var minDelay = anim.delays.Where(d => d.TotalMilliseconds >= 10).DefaultIfEmpty(TimeSpan.FromMilliseconds(100)).Min();
+            Timeline.SetDesiredFrameRate(a, (int)Math.Clamp(Math.Ceiling(1000 / minDelay.TotalMilliseconds), 5, 30));
+            var t = TimeSpan.Zero;
+            for (int i = 0; i < anim.frames.Count; i++)
+            {
+                a.KeyFrames.Add(new DiscreteObjectKeyFrame(anim.frames[i], KeyTime.FromTimeSpan(t)));
+                t += anim.delays[i];
+            }
+            var clock = a.CreateClock();
+            // 같은 GIF는 늘 같은 시계로: 버튼을 새로 만들어도 처음부터가 아니라 멈췄던/지금 장면부터 이어서
+            TimeSpan epoch;
+            lock (GifEpoch) { if (!GifEpoch.TryGetValue(anim.frames, out var e)) { e = new StrongBox<TimeSpan>(AnimTime.Elapsed); GifEpoch.Add(anim.frames, e); } epoch = e.Value; }
+            if (anim.total.Ticks > 0) clock.Controller?.Seek(TimeSpan.FromTicks((AnimTime.Elapsed - epoch).Ticks % anim.total.Ticks), TimeSeekOrigin.BeginTime);
+            if (brush != null) brush.ApplyAnimationClock(ImageBrush.ImageSourceProperty, clock);
+            else img.ApplyAnimationClock(Image.SourceProperty, clock);
+            shown.Tag = clock;
+            lock (Animated) Animated.Add(new WeakReference<FrameworkElement>(shown));
+        }
+
+        // GIF 공용 시계: 창 크기를 끄는 동안엔 멈춰서, 놓은 뒤 새로 만든 버튼도 멈췄던 장면 바로 다음부터 움직임
+        static readonly System.Diagnostics.Stopwatch AnimTime = System.Diagnostics.Stopwatch.StartNew();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<BitmapSource>, StrongBox<TimeSpan>> GifEpoch = new();
+        public static void HoldTime(bool hold) { if (hold) AnimTime.Stop(); else AnimTime.Start(); }
+
+        static readonly HashSet<string> GifSingle = new(StringComparer.OrdinalIgnoreCase);   // 한 장짜리 GIF
+        static (List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)? GifCached(string file, out bool known)
+        {
+            lock (GifCache)
+            {
+                if (GifCache.TryGetValue(file, out var c)) { known = true; return c; }
+                known = GifSingle.Contains(file);
+                return null;
+            }
+        }
+
+        // GIF 장면 합치기를 한 줄로 차례차례 (WPF 그리기는 STA 스레드에서만 됨)
+        static readonly System.Collections.Concurrent.BlockingCollection<string> GifQueue = new();
+        static readonly Dictionary<string, List<Action<(List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)>>> GifWait = new(StringComparer.OrdinalIgnoreCase);
+        static System.Threading.Thread _gifWorker;
+        static void GifLater(string file, Action<(List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)> done)
+        {
+            lock (GifWait)
+            {
+                if (GifWait.TryGetValue(file, out var list)) { list.Add(done); return; }
+                GifWait[file] = new() { done };
+                if (_gifWorker == null)
+                {
+                    _gifWorker = new System.Threading.Thread(() =>
+                    {
+                        foreach (var f in GifQueue.GetConsumingEnumerable())
+                        {
+                            (List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)? res = null;
+                            try { res = Gif(f); } catch { }
+                            if (res == null) lock (GifCache) GifSingle.Add(f);
+                            List<Action<(List<BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)>> cbs;
+                            lock (GifWait) { GifWait.Remove(f, out cbs); }
+                            if (res != null && cbs != null) foreach (var cb in cbs) try { cb(res.Value); } catch { }
+                        }
+                    }) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal };
+                    _gifWorker.SetApartmentState(System.Threading.ApartmentState.STA);
+                    _gifWorker.Start();
+                }
+            }
+            GifQueue.Add(file);
         }
 
         static readonly Dictionary<string, (DateTime at, BitmapSource img)> ImgCache = new(StringComparer.OrdinalIgnoreCase);

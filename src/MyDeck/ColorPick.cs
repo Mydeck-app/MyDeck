@@ -39,7 +39,7 @@ namespace MyDeck
         readonly Border _apply;
         bool _busy;
 
-        public static void Show(DeckWindow deck)
+        public static void Show(IDeck deck)
         {
             if (_open != null) { _open.Close(); return; }   // 다시 누르면 닫기
             _open = new ColorPick(deck);
@@ -54,7 +54,7 @@ namespace MyDeck
             Effect = null,
         };
 
-        ColorPick(DeckWindow deck)
+        ColorPick(IDeck deck)
         {
             Title = "조명 색";
             WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false; Topmost = true;
@@ -131,12 +131,13 @@ namespace MyDeck
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
 
         /// 버튼판 옆(왼쪽, 자리가 없으면 오른쪽)에 띄움
-        void Place(DeckWindow deck)
+        void Place(IDeck deck)
         {
             var wa = SystemParameters.WorkArea;
-            double left = deck.IsVisible ? deck.Left - ActualWidth - 8 : wa.Right - ActualWidth - 16;
-            if (deck.IsVisible && left < wa.Left) left = deck.Left + deck.ActualWidth + 8;
-            double top = deck.IsVisible ? deck.Top : wa.Bottom - ActualHeight - 16;
+            var r = deck.ScreenRect;
+            double left = r != null ? r.Value.Left - ActualWidth - 8 : wa.Right - ActualWidth - 16;
+            if (r != null && left < wa.Left) left = r.Value.Right + 8;
+            double top = r != null ? r.Value.Top : wa.Bottom - ActualHeight - 16;
             Left = Math.Clamp(left, wa.Left, Math.Max(wa.Left, wa.Right - ActualWidth));
             Top = Math.Clamp(top, wa.Top, Math.Max(wa.Top, wa.Bottom - ActualHeight));
         }

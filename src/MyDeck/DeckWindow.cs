@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -19,7 +19,7 @@ namespace MyDeck
 {
     /// PC 가상 버튼판 (정품의 Virtual Stream Deck). 기기(devices의 kind=virtual)마다 창 하나.
     /// 눌러도 포커스를 가져가지 않아서 단축키가 쓰던 창(게임, OBS)으로 그대로 감.
-    class DeckWindow : Window
+    class DeckWindow : Window, IDeck
     {
         public static readonly Brush Bg = Hex("#141414"), Bar = Hex("#141414"), Line = Hex("#2a2a2a"),
             Text = Hex("#e8e8e8"), Dim = Hex("#7d7d7d"), Empty = Hex("#1b1b1b"), Accent = Hex("#e89234"),
@@ -29,7 +29,7 @@ namespace MyDeck
         public event Action<string> OpenEditor;
         public event Action HiddenChanged;
 
-        public readonly string DeviceId;
+        public string DeviceId { get; }
         string _profileId, _activeSeen;
         int _pageIdx;
         readonly List<string> _folders = new();   // 열어 둔 폴더 키 id (안쪽으로)
@@ -44,22 +44,66 @@ namespace MyDeck
         internal System.Windows.Media.Imaging.BitmapSource BlurredBg(Image bgi, int blur)
         {
             if (bgi?.Source == null || bgi.ActualWidth < 4 || bgi.ActualHeight < 4) return null;
-            var size = new Size(Math.Round(bgi.ActualWidth), Math.Round(bgi.ActualHeight));
+            // 창 크기와 상관없이 고정 해상도(가로 1600, 비율만 따름)로 한 번 만들어 두고 늘려 씀 → 창 크기를 바꿔도 다시 안 만듦
+            // (창 비율은 버튼 칸에 맞춰 고정이라, 버튼 뒤 배경은 크기만 달라지고 내용은 같음)
+            const double RefW = 1600;
+            var size = new Size(RefW, Math.Max(8, Math.Round(RefW * bgi.ActualHeight / bgi.ActualWidth / 8) * 8));
             var ck = (bgi.Source, size.Width, size.Height, blur);
             if (_blurCache.TryGetValue(ck, out var hit)) return hit;
-            if (_blurCache.Count > 24) _blurCache.Clear();
+            // 없으면 뒤에서 만들고(켤 때·크기 바꿀 때 버벅이지 않게), 다 되면 기다리던 버튼들이 다시 그림
+            if (!_blurPending.Add(ck)) return null;
+            var src = bgi.Source;
+            if (!src.IsFrozen) { src = src.Clone(); src.Freeze(); }
+            BgWork(() =>
+            {
+                var bmp = MakeBlur(src, size, blur);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _blurPending.Remove(ck);
+                    if (bmp == null) return;
+                    if (_blurCache.Count > 24) _blurCache.Clear();
+                    _blurCache[ck] = bmp;
+                    var ws = _blurWaiters.ToList(); _blurWaiters.Clear();
+                    foreach (var k in ws) k.UpdateBlur();
+                }));
+            });
+            return null;
+        }
+        readonly HashSet<(ImageSource, double, double, int)> _blurPending = new();
+        readonly HashSet<Key> _blurWaiters = new();
+
+        // 뒤에서 하는 그리기 일 (WPF 그리기는 STA 스레드에서만 됨) — 한 줄로 차례차례
+        static readonly System.Collections.Concurrent.BlockingCollection<Action> _bgJobs = new();
+        static System.Threading.Thread _bgWorker;
+        internal static void BgWork(Action job)
+        {
+            lock (_bgJobs)
+                if (_bgWorker == null)
+                {
+                    _bgWorker = new System.Threading.Thread(() => { foreach (var j in _bgJobs.GetConsumingEnumerable()) try { j(); } catch { } })
+                    { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal };
+                    _bgWorker.SetApartmentState(System.Threading.ApartmentState.STA);
+                    _bgWorker.Start();
+                }
+            _bgJobs.Add(job);
+        }
+
+        internal static System.Windows.Media.Imaging.BitmapSource MakeBlur(ImageSource src, Size size, int blur)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                double sc = blur >= 12 ? 0.25 : blur >= 6 ? 0.5 : 1;
+                double sc = blur >= 12 ? 0.25 : blur >= 6 ? 0.5 : 1;   // 약한 흐림·굴절은 온전한 크기로 (뒤에서 만들어서 화면은 안 멈춤)
                 int w = Math.Max(8, (int)(size.Width * sc)), h = Math.Max(8, (int)(size.Height * sc));
-                var fill = new ImageBrush(bgi.Source) { Stretch = Stretch.UniformToFill };
+                var fill = new ImageBrush(src) { Stretch = Stretch.UniformToFill };
                 var host = new Grid { Width = w, Height = h, ClipToBounds = true };
                 // 밑에 선명한 것을 깔아 가장자리가 비지 않게
                 host.Children.Add(new System.Windows.Shapes.Rectangle { Fill = fill });
+                // 흐림 정도는 가로 1280 화면 기준
                 host.Children.Add(new System.Windows.Shapes.Rectangle
                 {
                     Fill = fill,
-                    Effect = new System.Windows.Media.Effects.BlurEffect { Radius = Math.Max(1, blur * sc * 1.6), KernelType = System.Windows.Media.Effects.KernelType.Gaussian, RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality },
+                    Effect = new System.Windows.Media.Effects.BlurEffect { Radius = Math.Max(1, blur * sc * 1.6 * size.Width / 1280), KernelType = System.Windows.Media.Effects.KernelType.Gaussian, RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality },
                 });
                 host.Measure(new Size(w, h)); host.Arrange(new Rect(0, 0, w, h)); host.UpdateLayout();
                 var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
@@ -78,10 +122,80 @@ namespace MyDeck
                 }
                 var bmp = System.Windows.Media.Imaging.BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, stride);
                 bmp.Freeze();
-                _blurCache[ck] = bmp;
+                Slow($"흐린 배경 {w}x{h} (뒤에서)", t0);
                 return bmp;
             }
             catch { return null; }
+        }
+
+        // 리퀴드 글래스 (웹 app.js 의 lgDisp 와 같은 계산)
+        // 둥근 네모 가장자리(크기의 22%)를 볼록한 곡면 h(t) = (1-(1-t)^4)^(1/4) 로 보고, 수직으로 들어온 빛이
+        // 그 기울기에서 꺾이는 정도를 스넬의 법칙(유리 1.5)으로 구해 픽셀마다 '안쪽 어디를 보여 줄지'(0~1, 최대 크기의 12%)를 정함
+        internal const double LgBezel = 0.22, LgMax = 0.12;
+        static readonly Dictionary<(int, int), float[]> _lgDisp = new();
+        internal static float[] LgDisp(int n, int radPct)
+        {
+            if (_lgDisp.TryGetValue((n, radPct), out var hit)) return hit;
+            if (_lgDisp.Count > 16) _lgDisp.Clear();
+            double r = Math.Min(.5, radPct / 100.0) * n, h = n / 2.0, bez = n * LgBezel;
+            static double H(double t) { t = Math.Clamp(t, 0, 1); return Math.Pow(1 - Math.Pow(1 - t, 4), 0.25); }
+            static double Prof(double t)
+            {
+                const double e = 1e-3;
+                double slope = (H(t + e) - H(t - e)) / (2 * e) * 0.6, th = Math.Atan(slope);
+                return Math.Tan(th - Math.Asin(Math.Sin(th) / 1.5));
+            }
+            double top = Prof(0.0015);
+            var o = new float[n * n * 2];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    double px = x + .5 - h, py = y + .5 - h, qx = Math.Abs(px) - (h - r), qy = Math.Abs(py) - (h - r);
+                    double ox = Math.Max(qx, 0), oy = Math.Max(qy, 0), ol = Math.Sqrt(ox * ox + oy * oy);
+                    double d = -(ol + Math.Min(Math.Max(qx, qy), 0) - r);
+                    if (d <= 0 || d >= bez) continue;
+                    double nx, ny;
+                    if (ol > 0) { nx = ox / ol; ny = oy / ol; } else if (qx > qy) { nx = 1; ny = 0; } else { nx = 0; ny = 1; }
+                    double m = Prof(d / bez) / top;
+                    o[(y * n + x) * 2] = (float)(-nx * Math.Sign(px) * m);
+                    o[(y * n + x) * 2 + 1] = (float)(-ny * Math.Sign(py) * m);
+                }
+            _lgDisp[(n, radPct)] = o;
+            return o;
+        }
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Windows.Media.Imaging.BitmapSource, byte[]> _px = new();
+        internal static byte[] PixelsOf(System.Windows.Media.Imaging.BitmapSource b)
+        {
+            if (_px.TryGetValue(b, out var hit)) return hit;
+            var a = new byte[b.PixelWidth * b.PixelHeight * 4];
+            b.CopyPixels(a, b.PixelWidth * 4, 0);
+            _px.AddOrUpdate(b, a);
+            return a;
+        }
+        /// 흐린 배경의 at 자리를 굴절시켜 n×n 그림으로 (가장자리는 안쪽을 끌어와 휘어 보임)
+        internal static void Refract(System.Windows.Media.Imaging.BitmapSource src, Rect at, int n, int radPct, System.Windows.Media.Imaging.WriteableBitmap dst)
+            => dst.WritePixels(new Int32Rect(0, 0, n, n), RefractPx(src, at, n, radPct), n * 4, 0);
+        internal static byte[] RefractPx(System.Windows.Media.Imaging.BitmapSource src, Rect at, int n, int radPct)
+        {
+            var sp = PixelsOf(src);
+            int sw = src.PixelWidth, shh = src.PixelHeight;
+            var d = LgDisp(n, radPct);
+            var o = new byte[n * n * 4];
+            System.Threading.Tasks.Parallel.For(0, n, y =>
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    int i = y * n + x;
+                    double u = (x + .5) / n + d[i * 2] * LgMax, v = (y + .5) / n + d[i * 2 + 1] * LgMax;
+                    double fx = Math.Clamp(at.X + u * at.Width - .5, 0, sw - 1.001), fy = Math.Clamp(at.Y + v * at.Height - .5, 0, shh - 1.001);
+                    int x0 = (int)fx, y0 = (int)fy, x1 = Math.Min(x0 + 1, sw - 1), y1 = Math.Min(y0 + 1, shh - 1);
+                    double ax = fx - x0, ay = fy - y0;
+                    int p00 = (y0 * sw + x0) * 4, p10 = (y0 * sw + x1) * 4, p01 = (y1 * sw + x0) * 4, p11 = (y1 * sw + x1) * 4;
+                    for (int c = 0; c < 4; c++)
+                        o[i * 4 + c] = (byte)((sp[p00 + c] * (1 - ax) + sp[p10 + c] * ax) * (1 - ay) + (sp[p01 + c] * (1 - ax) + sp[p11 + c] * ax) * ay + .5);
+                }
+            });
+            return o;
         }
         /// 유리·흐림 위에 까는 아주 옅은 입자 (흐림의 줄무늬를 없애고 재질 느낌)
         static Brush _noise;
@@ -139,7 +253,9 @@ namespace MyDeck
             DeviceId = deviceId;
             Title = "My Deck";
             WindowStyle = WindowStyle.None;
-            AllowsTransparency = true;   // 불투명도 설정
+            // 투명 창(AllowsTransparency)은 매번 창 전체를 CPU로 다시 그려서 크기 조절이 떨리고 늦게 따라옴 →
+            // 보통 창으로 그리고, 둥근 모서리는 윈도우 11에 맡기고, 창 불투명도는 창 전체 알파(SetLayeredWindowAttributes)로
+            AllowsTransparency = false;
             ResizeMode = ResizeMode.CanResize;
             System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
             {
@@ -151,7 +267,7 @@ namespace MyDeck
             ShowActivated = false;
             try { Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/app.ico")); } catch { }
             // 모서리: 윈도우 11 창처럼 둥글게 (창 자체는 투명, 안쪽 _frame이 둥근 테두리와 배경)
-            Background = Brushes.Transparent;
+            Background = Bg;
             _frame.Background = Bg;
             _frame.BorderBrush = Line;
             UseLayoutRounding = true;
@@ -263,8 +379,13 @@ namespace MyDeck
             Store.I.Changed += _ => Dispatcher.BeginInvoke(new Action(Rebuild));
             State.Changed += _ => Dispatcher.BeginInvoke(new Action(OnState));
             SourceInitialized += OnSourceInitialized;
+            ContentRendered += (s, e) => Log.Write($"첫 화면 {(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0}ms");
             IsVisibleChanged += (s, e) => UpdateAnim();
             _coverTimer.Tick += (s, e) => UpdateAnim();
+            // 뒤에서 준비된 GIF가 붙으면 지금 상태(가려짐·숨김)대로 멈추거나 움직이게
+            Action<FrameworkElement> onAnim = el => { if (Window.GetWindow(el) == this) { _animOn = null; UpdateAnim(); } };
+            Icons.AnimAttached += onAnim;
+            Closed += (s, e) => Icons.AnimAttached -= onAnim;
             _coverTimer.Start();
             Rebuild();
             var ks = Math.Clamp(Vsd.Int("keySize", 76), 30, 240);
@@ -295,10 +416,32 @@ namespace MyDeck
         bool? _animOn;
         void UpdateAnim()
         {
-            bool on = IsVisible && WindowState != WindowState.Minimized && !Covered();
+            bool on = !_frozen && IsVisible && WindowState != WindowState.Minimized && !Covered();
             if (on == _animOn) return;
             _animOn = on;
             Icons.SetAnimating(this, on);
+        }
+        // 창 크기를 끄는 동안엔 앱을 통째로 멈춤: 움짤·흐림 따라가기·상태 갱신·다시 만들기 다 쉼, 화면도 안 그림 (사진 창만 보임).
+        // 그 사이 온 상태 변화·다시 만들기는 기억해 뒀다가 놓으면 한 번에 반영
+        bool _frozen, _pendState, _pendRebuild;
+        void Freeze()
+        {
+            if (_frozen) return;
+            _frozen = true;
+            Icons.HoldTime(true);
+            _animOn = null; UpdateAnim();
+            FollowBlur(false);
+            _frame.Visibility = Visibility.Hidden;
+        }
+        void Unfreeze()
+        {
+            if (!_frozen) return;
+            _frozen = false;
+            Icons.HoldTime(false);
+            _frame.Visibility = Visibility.Visible;
+            if (_pendRebuild) Rebuild(); else if (_pendState) OnState();
+            _pendRebuild = _pendState = false;
+            _animOn = null; UpdateAnim();
         }
         bool Covered()
         {
@@ -355,7 +498,7 @@ namespace MyDeck
         }
 
         /// 윈도우 설정 '제목 표시줄 및 창 테두리에 강조색 표시'가 켜져 있으면 그 강조색, 아니면 null
-        static SolidColorBrush WinAccent()
+        internal static SolidColorBrush WinAccent()
         {
             try
             {
@@ -370,13 +513,13 @@ namespace MyDeck
         }
 
         static readonly Dictionary<string, FontFamily> _fontCache = new();
-        static FontFamily KeyFont(string name)
+        internal static FontFamily KeyFont(string name)
         {
             if (!_fontCache.TryGetValue(name, out var f)) _fontCache[name] = f = new FontFamily(name + ", Segoe UI Variable Text, Segoe UI, Malgun Gothic");
             return f;
         }
 
-        static SolidColorBrush HexOr(string h, SolidColorBrush fallback) => string.IsNullOrWhiteSpace(h) ? fallback : Hex(h);
+        internal static SolidColorBrush HexOr(string h, SolidColorBrush fallback) => string.IsNullOrWhiteSpace(h) ? fallback : Hex(h);
 
         void SaveWs() { try { File.WriteAllText(WsPath, JsonSerializer.Serialize(_ws)); } catch { } }
 
@@ -468,7 +611,10 @@ namespace MyDeck
         void OpenFolder(string keyId) { _folders.Add(keyId); _sub = 0; Rebuild(); }
         void FolderUp(bool toTop) { if (toTop) _folders.Clear(); else if (_folders.Count > 0) _folders.RemoveAt(_folders.Count - 1); _sub = 0; Rebuild(); }
 
-        void Rebuild()
+        // 오래 걸린 일은 로그에 (켤 때 버벅임 원인 찾기용)
+        static void Slow(string what, long t0) { long ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000 / System.Diagnostics.Stopwatch.Frequency; if (ms >= 40) Log.Write($"느림 {what} {ms}ms"); }
+        void Rebuild() { if (_frozen) { _pendRebuild = true; return; } long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); RebuildCore(); Slow("버튼판 다시 만들기", t0); }
+        void RebuildCore()
         {
             _cfg = Store.I.Get();
             _dev = Model.Device(_cfg, DeviceId);
@@ -498,7 +644,8 @@ namespace MyDeck
             var v = Vsd;
             UpdateLock();
             if (v["topmost"] is JsonValue tv && tv.TryGetValue<bool>(out var top)) SetTop(top);   // 설정 화면에서 바꾼 '항상 위'
-            Opacity = Math.Clamp(v.Int("opacity", 100), 20, 100) / 100.0;
+            _winAlpha = Math.Clamp(v.Int("opacity", 100), 20, 100) / 100.0;
+            ApplyAlpha();
             UpdateFrame();
             // 키 크기 설정을 바꾸면 창 너비를 거기에 맞춤
             int ks = Math.Clamp(v.Int("keySize", 76), 30, 240);
@@ -559,7 +706,7 @@ namespace MyDeck
         string _autoSig;
         int Cols => Math.Clamp(_dev?.Int("cols", 5) ?? 5, 1, 12);
         int Rows => Math.Clamp(_dev?.Int("rows", 3) ?? 3, 1, 12);
-        const int CellBack = -1, CellPrev = -2, CellNext = -3;
+        internal const int CellBack = -1, CellPrev = -2, CellNext = -3;
 
         void BuildView()
         {
@@ -596,7 +743,7 @@ namespace MyDeck
 
         // 배경 그림은 한 번만 읽어 둠 (장을 넘길 때마다 다시 읽지 않게)
         static readonly Dictionary<string, (DateTime at, ImageSource img)> _bgFiles = new();
-        static ImageSource LoadBg(string bg)
+        internal static ImageSource LoadBg(string bg)
         {
             var f = Paths.IconFile(bg);
             if (f == null) return null;
@@ -623,7 +770,7 @@ namespace MyDeck
             im.Visibility = src != null ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        static List<int> PageCells(int n, int c, bool folder, ref int k, out int pages)
+        internal static List<int> PageCells(int n, int c, bool folder, ref int k, out int pages)
         {
             int start = folder ? 1 : 0;
             var cells = new List<int>();
@@ -645,7 +792,7 @@ namespace MyDeck
             return cells;
         }
 
-        static JsonObject Synthetic(string id, string label, string icon, string color = "#1f1f1f", bool dim = false) => new JsonObject
+        internal static JsonObject Synthetic(string id, string label, string icon, string color = "#1f1f1f", bool dim = false) => new JsonObject
         {
             ["id"] = id, ["label"] = label, ["icon"] = icon, ["color"] = dim ? "#161616" : color,
             ["iconColor"] = dim ? "#4a4a4a" : "", ["labelColor"] = dim ? "#4a4a4a" : "", ["action"] = new JsonObject { ["type"] = "none" },
@@ -854,6 +1001,7 @@ namespace MyDeck
 
         void OnState()
         {
+            if (_frozen) { _pendState = true; return; }
             if (_cfg == null) return;
             var active = State.Current["active"].Str(DeviceId);
             if (active != "" && active != _activeSeen) { Rebuild(); return; }   // 스마트 프로필 등으로 프로필이 바뀜
@@ -908,6 +1056,28 @@ namespace MyDeck
             return slots;
         }
 
+        /// 있는 버튼 그대로 칸 크기·간격만 바꿈
+        bool _relayout;
+        void ResizeGrid(double size, double gap)
+        {
+            _relayout = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                _relayout = false;
+                foreach (var k in _slots.OfType<Key>()) k.UpdateBlur();   // 자리가 거의 그대로면 만들어 둔 그림을 그대로 씀
+            }));
+            int cols = Cols, rows = Rows;
+            _grid.Margin = new Thickness(gap, gap, gap, gap);
+            for (int c = 0; c < _grid.ColumnDefinitions.Count; c++) _grid.ColumnDefinitions[c].Width = new GridLength(size + (c < cols - 1 ? gap : 0));
+            for (int r = 0; r < _grid.RowDefinitions.Count; r++) _grid.RowDefinitions[r].Height = new GridLength(size + (r < rows - 1 ? gap : 0));
+            foreach (var el in _slots)
+            {
+                if (el is Key k) k.SetSize(size);
+                if (el is EmptySlot es) es.SetSize(size);
+                el.Width = size; el.Height = size;
+            }
+        }
+
         void FillGrid(Grid g, List<FrameworkElement> slots, double size, double gap)
         {
             int cols = Cols, rows = Rows;
@@ -930,7 +1100,36 @@ namespace MyDeck
         }
 
         string _layoutSig;
-        void Layout(bool force = false)
+        ResizeGhost _ghost; RECT _ghostRc;   // 창 크기 끄는 동안 위에 띄우는 사진 창 / 놓을 때 옮길 크기·위치
+        bool _sizing, _scaled; double _builtSize;   // 창 크기 끄는 중 / 버튼을 늘려 보이는 중 / 버튼을 마지막으로 만든 크기
+        Image _snap; Visibility _snapBgVis;
+        /// 지금 버튼판(배경+버튼)을 사진으로 찍어서 그 자리에 깔고, 진짜는 숨김
+        void TakeSnap()
+        {
+            double w = _area.ActualWidth, h = _area.ActualHeight;
+            if (w < 4 || h < 4) return;
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen()) dc.DrawRectangle(new VisualBrush(_area) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, w, h));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(w * dpi.DpiScaleX), (int)Math.Ceiling(h * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+            rtb.Render(dv); rtb.Freeze();
+            _snap = new Image { Source = rtb, Stretch = Stretch.Fill, IsHitTestVisible = false };
+            RenderOptions.SetBitmapScalingMode(_snap, BitmapScalingMode.Linear);
+            _snapBgVis = _bgImage.Visibility;
+            _area.Children.Add(_snap);
+            _grid.Visibility = Visibility.Hidden;
+            _bgImage.Visibility = Visibility.Hidden;
+        }
+        void DropSnap()
+        {
+            if (_snap == null) return;
+            _area.Children.Remove(_snap); _snap = null;
+            _grid.Visibility = Visibility.Visible;
+            _bgImage.Visibility = _snapBgVis;
+        }
+        void Layout(bool force = false, bool sizeOnly = false) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); LayoutCore(force, sizeOnly); Slow("배치", t0); }
+        /// sizeOnly: 창 크기만 바뀐 경우(칸 수·페이지 그대로) 버튼을 새로 만들지 않고 있는 버튼의 크기·자리만 바꿈 (훨씬 빠름)
+        void LayoutCore(bool force, bool sizeOnly = false)
         {
             if (_cfg == null || _dev == null || WindowState == WindowState.Minimized) return;
             double W = _area.ActualWidth, H = _area.ActualHeight;
@@ -940,7 +1139,19 @@ namespace MyDeck
             _step = size + gap;
             var sig = $"{cols}|{rows}|{size}|{gap}|{_sub}";
             if (!force && sig == _layoutSig) return;
+            // 창 크기를 끄는 동안: 끌기 시작할 때 버튼판을 사진 한 장으로 찍어 두고 그 사진만 늘림 (버튼 36개를 매번 다시 그리면 늦고 떨림).
+            // 창 비율은 버튼 칸에 맞춰 고정되므로 사진을 늘려도 놓았을 때 모습과 거의 같음. 놓으면 진짜 버튼으로 다시 만듦
+            if (_sizing && !force && _builtSize > 0 && _layoutSig != null && _layoutSig.StartsWith($"{cols}|{rows}|") && _layoutSig.EndsWith($"|{_sub}"))
+            {
+                if (_snap == null) TakeSnap();
+                _scaled = true;
+                return;
+            }
+            bool sameShape = _layoutSig != null && _layoutSig.StartsWith($"{cols}|{rows}|") && _layoutSig.EndsWith($"|{_sub}") && _slots.Count > 0;
+            _scaled = false;
+            _builtSize = size;
             _layoutSig = sig;
+            if ((sizeOnly || !force) && sameShape) { ResizeGrid(size, gap); return; }   // 창 크기만 바뀜 (내용이 바뀌면 force로 불림)
 
             int n = _items.Count == 0 ? 0 : _items.Max(x => x.pos) + 1;
             int oldSub = _sub, oldPages = _subPages;
@@ -1108,7 +1319,7 @@ namespace MyDeck
         }
 
         /// from 칸의 키를 to 칸에 넣을 때 pos 칸의 키가 갈 자리. 빈 칸에 넣으면 아무도 안 움직임
-        static int NewPos(int pos, int from, int to, bool toEmpty)
+        internal static int NewPos(int pos, int from, int to, bool toEmpty)
         {
             if (to < 0 || to == from || toEmpty) return pos;
             if (from < to && pos > from && pos <= to) return pos - 1;
@@ -1611,7 +1822,7 @@ namespace MyDeck
             catch (Exception e) { Toast(e.Message, true); }
         }
 
-        static JsonObject KeysOf(JsonObject container)
+        internal static JsonObject KeysOf(JsonObject container)
         {
             if (container["keys"] is not JsonObject m) { m = new JsonObject(); container["keys"] = m; }
             return m;
@@ -1806,6 +2017,20 @@ namespace MyDeck
         const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3, WM_HOTKEY = 0x312;
 
         [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+        [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+        double _winAlpha = 1;
+        /// 창 불투명도: 100%면 보통 창, 그보다 낮으면 창 전체를 그 알파로 (윈도우가 합성)
+        void ApplyAlpha()
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            if (h == IntPtr.Zero) return;
+            const int WS_EX_LAYERED = 0x80000;
+            int ex = GetWindowLong(h, GWL_EXSTYLE);
+            if (_winAlpha >= 0.999) { if ((ex & WS_EX_LAYERED) != 0) SetWindowLong(h, GWL_EXSTYLE, ex & ~WS_EX_LAYERED); return; }
+            if ((ex & WS_EX_LAYERED) == 0) SetWindowLong(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+            SetLayeredWindowAttributes(h, 0, (byte)Math.Round(_winAlpha * 255), 2);   // LWA_ALPHA
+        }
         [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
@@ -1826,6 +2051,14 @@ namespace MyDeck
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
         [StructLayout(LayoutKind.Sequential)]
         struct WINDOWPOS { public IntPtr hwnd, hwndInsertAfter; public int x, y, cx, cy; public uint flags; }
+        struct RECT { public int left, top, right, bottom; }
+
+        /// 창 높이 → 그 높이에 맞는 창 너비 (HeightFor의 반대)
+        double WidthForHeight(double windowHeight)
+        {
+            double size = Math.Max(24, (windowHeight - Chrome) / (Rows + (Rows + 1) * GapRatio));
+            return SideChrome + Cols * size + (Cols + 1) * size * GapRatio;
+        }
 
         void OnSourceInitialized(object s, EventArgs e)
         {
@@ -1834,6 +2067,10 @@ namespace MyDeck
             SetWindowLong(h, GWL_EXSTYLE, (GetWindowLong(h, GWL_EXSTYLE) & ~WS_EX_TOOLWINDOW) | WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
             _src = HwndSource.FromHwnd(h);
             _src.AddHook(Hook);
+            // 윈도우 11 둥근 모서리 + 윈도우가 그리는 테두리는 끔 (안쪽 테두리를 직접 그림)
+            int round = 2; DwmSetWindowAttribute(h, 33, ref round, 4);
+            int noBorder = unchecked((int)0xFFFFFFFE); DwmSetWindowAttribute(h, 34, ref noBorder, 4);
+            ApplyAlpha();
             RegisterHotkey();
             // 고정을 끈 상태에서 다른 창을 누르면 버튼판이 그 창 밑으로 내려가게.
             // 버튼판은 포커스를 안 가져가서, 원래 쓰던 창을 다시 눌러도 윈도우가 그 창을 앞으로 올려 주지 않음 → 직접 내림
@@ -1952,6 +2189,39 @@ namespace MyDeck
 
         IntPtr Hook(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
+            if (msg == 0x0231) _sizing = true;   // 크기 조절·이동 시작
+            if (msg == 0x0232 && _sizing)        // 끝: 새 크기로 버튼을 한 번 다시 만듦
+            {
+                _sizing = false;
+                var gh = _ghost; _ghost = null;
+                // 끄는 동안 진짜 창은 그대로 묶어 뒀으니, 놓은 크기·위치로 한 번에 옮김
+                if (gh != null && (GetAsyncKeyState(0x1B) & 0x8000) == 0)
+                {
+                    int fw = _ghostRc.right - _ghostRc.left, fh = _ghostRc.bottom - _ghostRc.top;
+                    SetWindowPos(hwnd, IntPtr.Zero, _ghostRc.left, _ghostRc.top, fw, fh, 0x0014);   // NOZORDER|NOACTIVATE
+                    // 새 크기로 바로 배치(있는 버튼 그대로 크기만 → 빠름)하고, 그 화면이 그려질 때 늘린 화면도 새 크기 그대로(1:1)로 바꿈
+                    UpdateLayout();
+                    int gx = _ghostRc.left, gy = _ghostRc.top;
+                    EventHandler onFrame = null;
+                    onFrame = (s2, e2) => { CompositionTarget.Rendering -= onFrame; gh.Resized(gx, gy, fw, fh); };
+                    CompositionTarget.Rendering += onFrame;
+                }
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    Unfreeze();
+                    DropSnap(); if (_scaled) Layout(force: true, sizeOnly: true);
+                    // 진짜 창이 새 크기로 그려진 뒤에 다시 보이게 하고 사진 창을 치움
+                    if (gh != null) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
+                    {
+                        // 버튼 효과(흐린 배경·굴절)가 다 다시 그려질 때까지 사진 창으로 가려 둠 (최대 0.8초)
+                        for (int i = 0; i < 40 && (_blurPending.Count > 0 || _blurWaiters.Count > 0); i++) await Task.Delay(20);
+                        await Task.Delay(80);
+                        int off = 0; DwmSetWindowAttribute(hwnd, 13, ref off, 4);   // 숨김 풀기
+                        await Task.Delay(40);
+                        gh.Dispose();
+                    }));
+                }));
+            }
             if (msg == 0x001A || msg == 0x0320)   // 설정 바뀜 / 강조색 바뀜
                 Dispatcher.BeginInvoke(new Action(UpdateFrame));
             if (msg == WM_MOUSEACTIVATE)
@@ -1961,9 +2231,40 @@ namespace MyDeck
                 if (!Topmost) { BringUp(); StartGuard(); }
                 handled = true; return (IntPtr)MA_NOACTIVATE;
             }
+            // 크기 조절 중: 잡은 가장자리 반대쪽은 그대로 두고, 버튼 칸 비율에 맞게 나머지 한 변을 맞춤
+            // (안 하면 위쪽 가장자리를 끌 때 높이가 되돌려지면서 창이 위아래로 움직임)
+            if (msg == 0x0214 && _dev != null)
+            {
+                var rc = Marshal.PtrToStructure<RECT>(l);
+                var dpi = VisualTreeHelper.GetDpi(this);
+                int edge = w.ToInt32();
+                if (edge == 3 || edge == 6)   // 위·아래 가장자리만: 높이로 너비를 정함 (왼쪽 고정)
+                {
+                    double wd = Math.Max(MinWidth, WidthForHeight((rc.bottom - rc.top) / dpi.DpiScaleY));
+                    rc.right = rc.left + (int)Math.Round(wd * dpi.DpiScaleX);
+                }
+                int cy = (int)Math.Round(HeightFor((rc.right - rc.left) / dpi.DpiScaleX) * dpi.DpiScaleY);
+                if (edge == 3 || edge == 4 || edge == 5) rc.top = rc.bottom - cy;   // 위쪽을 잡았으면 아래 고정
+                else rc.bottom = rc.top + cy;
+                Marshal.StructureToPtr(rc, l, false);
+                // 끄는 동안엔 사진 창을 새 크기로 늘려 보여 줌 (위치·크기·그림이 한 번에 바뀌어 안 떨림)
+                if (_sizing)
+                {
+                    if (_ghost == null)
+                    {
+                        _ghost = ResizeGhost.Start(hwnd, Topmost, (int)Math.Round((BarH + _frame.BorderThickness.Top) * VisualTreeHelper.GetDpi(this).DpiScaleY));
+                        if (_ghost != null) { int on = 1; DwmSetWindowAttribute(hwnd, 13, ref on, 4); }   // 진짜 창은 원래 크기로 계속 움직임 (움짤도) — 늘린 화면은 그래픽카드가 보여 줌   // 진짜 창은 안 보이게 (DWMWA_CLOAK)
+                    }
+                    _ghostRc = rc;
+                    _ghost?.Move(rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
+                }
+                handled = true; return (IntPtr)1;
+            }
             if (msg == 0x0046)
             {
                 var wp = Marshal.PtrToStructure<WINDOWPOS>(l);
+                // 끄는 동안엔 진짜 창의 크기·위치를 아예 못 바꾸게 묶음 (사진 창만 움직임 → 창이 흔들릴 일이 없음)
+                if (_ghost != null) { wp.flags |= 0x0003; Marshal.StructureToPtr(wp, l, false); }
                 bool movingOffscreen = (wp.flags & 0x0002) == 0 && wp.x <= -30000 && wp.y <= -30000;
                 if (WindowState == WindowState.Normal && !IsIconic(hwnd) && !movingOffscreen && (wp.flags & 0x0001) == 0 && wp.cx > 0)
                 {
@@ -2023,6 +2324,24 @@ namespace MyDeck
             readonly Border _cacheBox = new Border();
             readonly Grid _top = new Grid { IsHitTestVisible = false };
             bool _split;
+            /// 그림으로 꽉 찬 버튼: 효과의 빛 층을 그림 위로 (네온의 어두운 바탕은 그림을 가리므로 아래에)
+            string _fxPlace = "";
+            void PlaceFx(bool up, bool keepBg)
+            {
+                var sig = $"{up}{keepBg}{_split}";
+                if (sig == _fxPlace) return;
+                _fxPlace = sig;
+                var fxs = new FrameworkElement[] { _fxLayer, _fxTop, _inner };
+                foreach (var e in fxs) ((Panel)VisualTreeHelper.GetParent(e))?.Children.Remove(e);
+                int at = _root.Children.IndexOf(_noiseLayer) + 1;
+                var host = (Panel)VisualTreeHelper.GetParent(_content);
+                int ci = host.Children.IndexOf(_content) + 1;
+                foreach (var e in fxs)
+                {
+                    if (up && !(keepBg && e == _fxLayer)) host.Children.Insert(ci++, e);
+                    else _root.Children.Insert(at++, e);
+                }
+            }
             void Split(bool on)
             {
                 if (on == _split) return;
@@ -2042,7 +2361,9 @@ namespace MyDeck
             readonly System.Windows.Shapes.Rectangle _noiseLayer = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
             System.Windows.Media.Imaging.BitmapSource _blurUsed;
             readonly Border _edge = new Border { IsHitTestVisible = false, Background = Brushes.Transparent };
-            double _rad = 8, _blur; Rect _blurAt = Rect.Empty;
+            double _rad = 8, _blur; Rect _blurAt = Rect.Empty; string _decorSig;
+            bool _liquid; System.Windows.Media.Imaging.WriteableBitmap _lgBmp;
+            long _lgLast; DispatcherTimer _lgLater;
             readonly Border _shade = new Border { CornerRadius = new CornerRadius(8), Background = Brushes.Transparent, IsHitTestVisible = false };
             readonly Border _ring = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(2), IsHitTestVisible = false, Opacity = 0 };
             readonly Grid _content = new Grid { IsHitTestVisible = false };
@@ -2279,6 +2600,8 @@ namespace MyDeck
             void ApplyDecor(JsonObject b, bool transparent, Color bg, int bgA)
             {
                 string fx = b.Str("fx");
+                _liquid = fx == "liquid";
+                if (!_liquid && _lgBmp != null) { _lgBmp = null; _blurUsed = null; }   // 굴절 그림을 쓰던 층은 새로 깔게
                 int sh = Math.Clamp(b.Int("shadow", 0), 0, 100), bw = Math.Clamp(b.Int("border", 0), 0, 8);
                 _blur = Math.Clamp(b.Int("blur", 0), 0, 40);
                 double a = bgA / 100.0;
@@ -2293,11 +2616,8 @@ namespace MyDeck
                     _root.Clip = new RectangleGeometry(new Rect(0, 0, _size, _size), rad, rad);
                     _top.Clip = _root.Clip;
                 }
-                // 색 (두 번째 색이 있으면 그라데이션)
-                var c2 = b.Str("color2");
+                // 색
                 if (transparent) _bgLayer.Background = null;
-                else if (System.Text.RegularExpressions.Regex.IsMatch(c2, "^#[0-9a-fA-F]{6}$"))
-                    _bgLayer.Background = new LinearGradientBrush(WithA(bg, a), WithA(Hex(c2).Color, a), new Point(0.3, 0), new Point(0.7, 1));
                 else _bgLayer.Background = new SolidColorBrush(WithA(bg, a));
                 static LinearGradientBrush Grad(Point a, Point b, params (Color c, double at)[] stops)
                 {
@@ -2326,6 +2646,21 @@ namespace MyDeck
                     _fxTop.BorderThickness = new Thickness(1);
                     _fxTop.BorderBrush = Grad(top, bottom, (W(.55), 0), (W(.14), .12), (W(.12), 1));
                     _inner.Background = Grad(top, bottom, (K(0), .72), (K(.22), 1));
+                }
+                else if (fx == "liquid")
+                {
+                    // 리퀴드 글래스: 위쪽 넓은 반사 + 왼쪽 위(강)·오른쪽 아래(약) 가장자리 반짝임 + 가장자리 안쪽 빛 + 아래 옅은 그늘
+                    var sheen = new RadialGradientBrush { GradientOrigin = new Point(0.3, -0.08), Center = new Point(0.3, -0.08), RadiusX = 1.2, RadiusY = 0.75 };
+                    sheen.GradientStops.Add(new GradientStop(W(.26), 0)); sheen.GradientStops.Add(new GradientStop(W(.05), .5)); sheen.GradientStops.Add(new GradientStop(W(0), .62));
+                    sheen.Freeze();
+                    _fxLayer.Background = sheen;
+                    _fxTop.Background = Grad(top, bottom, (K(0), .6), (K(.12), 1));
+                    _fxTop.BorderThickness = new Thickness(1.5);
+                    _fxTop.BorderBrush = Grad(new Point(0, 0), new Point(1, 1), (W(.8), 0), (W(.2), .28), (W(.06), .6), (W(.42), 1));
+                    var rim = new RadialGradientBrush { RadiusX = 0.72, RadiusY = 0.72 };
+                    rim.GradientStops.Add(new GradientStop(W(0), .62)); rim.GradientStops.Add(new GradientStop(W(.14), 1));
+                    rim.Freeze();
+                    _inner.Background = rim;
                 }
                 else if (fx == "frost")
                 {
@@ -2388,7 +2723,7 @@ namespace MyDeck
                     : fx is "glass" or "frost" ? Grad(new Point(0.3, 0), new Point(0.7, 1), (WithA(bc, .65), 0), (WithA(bc, .14), .42), (WithA(bc, .05), .62), (WithA(bc, .32), 1))
                     : new SolidColorBrush(bc);
                 // 전체 투명도: 바탕 층에만 (아이콘·글씨는 그대로). Key.Opacity는 꺼짐·옮기기에서 따로 씀
-                double ko = Math.Clamp(b.Int("keyOpacity", 100), 0, 100) / 100.0 * _w.Op("key");
+                double ko = _w.Op("key");   // 버튼 투명도는 버튼판 설정(불투명도 → 버튼) 하나로
                 _blurLayer.Opacity = _bgLayer.Opacity = _fxLayer.Opacity = _edge.Opacity = _fxTop.Opacity = _inner.Opacity = _noiseLayer.Opacity = ko;
                 _blurLayer.Opacity = ko * _w.Op("bg");   // 흐림은 배경을 잘라 쓰니 배경 불투명도도 따라감
                 // 그림자 / 빛남
@@ -2405,31 +2740,64 @@ namespace MyDeck
                 else if (sh > 0)
                     _shell.Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, Direction = 270, ShadowDepth = sh * 0.08, BlurRadius = sh * 0.3, Opacity = sh / 100.0 * 0.7 * ko, RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality };
                 else _shell.Effect = null;
-                _blurAt = Rect.Empty;
+                // 효과 종류·흐림·둥글기가 바뀐 때만 흐림·굴절을 새로 (창 크기만 바뀌면 만들어 둔 그림을 늘려 씀)
+                var ds = $"{fx}|{_blur}|{(int)Math.Round(Math.Clamp(_rad / _size * 100, 0, 50))}";
+                if (ds != _decorSig) { _decorSig = ds; _blurAt = Rect.Empty; }
                 UpdateBlur();
             }
 
             /// 넘길 때 미리 보이는 옆 장의 키는 그 장의 배경을 씀 (null이면 창 배경)
             public Image BgRef;
-            public bool HasBlur => _blur > 0;
+            public bool HasBlur => _blur > 0 || _liquid;
 
             /// 흐림: 미리 흐려 둔 배경에서 이 버튼 자리만 잘라 깔기 (웹의 backdrop-filter 대신)
+            static bool Near(Rect a, Rect b, double tol) => !b.IsEmpty && Math.Abs(a.X - b.X) < tol && Math.Abs(a.Y - b.Y) < tol && Math.Abs(a.Width - b.Width) < tol && Math.Abs(a.Height - b.Height) < tol;
             public void UpdateBlur()
             {
+                if (_w._sizing || _w._relayout) return;   // 크기 바꾸는 중(버튼·배경 자리가 아직 엇갈림)엔 안 함 — 다 놓인 뒤 한 번   // 창 크기 끄는 중엔 흐림·굴절 다시 계산 안 함 (놓으면 다시 그림)
                 var bgi = BgRef ?? _w._bgImage;
                 // IsLoaded는 첫 화면을 그린 뒤에야 켜져서, 그걸 기다리면 새로 만든 버튼이 한 번 흐림 없이 보였다가 바뀜 → 크기만 정해지면 바로
-                if (_blur <= 0 || _size <= 0 || bgi.Visibility != Visibility.Visible || bgi.Source == null || bgi.ActualWidth <= 0 || bgi.ActualHeight <= 0)
+                if ((_blur <= 0 && !_liquid) || _size <= 0 || bgi.Visibility != Visibility.Visible || bgi.Source == null || bgi.ActualWidth <= 0 || bgi.ActualHeight <= 0)
                 {
                     if (_blurLayer.Visibility != Visibility.Collapsed) _blurLayer.Visibility = Visibility.Collapsed;
                     return;
                 }
-                var src = _w.BlurredBg(bgi, (int)_blur);
-                if (src == null) return;
+                var src = _w.BlurredBg(bgi, Math.Max(_liquid ? 1 : 0, (int)_blur));
+                if (src == null) { _w._blurWaiters.Add(this); return; }
                 Point p;
                 try { p = TranslatePoint(new Point(0, 0), bgi); } catch { return; }
                 double sx = src.PixelWidth / bgi.ActualWidth, sy = src.PixelHeight / bgi.ActualHeight;
                 var at = new Rect(p.X * sx, p.Y * sy, _size * sx, _size * sy);
-                if (at == _blurAt && ReferenceEquals(src, _blurUsed) && _blurLayer.Visibility == Visibility.Visible) return;
+                if (ReferenceEquals(src, _blurUsed) && _blurLayer.Visibility == Visibility.Visible
+                    && Near(at, _blurAt, Math.Max(2, _blurAt.Width * 0.03))) return;   // 창 크기만 바뀜: 만들어 둔 그림 그대로 늘려 씀
+                if (_liquid)
+                {
+                    // 넘기는 동안 매 화면마다 불림 → 초당 30번까지만 새로 그리고, 멈추면 마지막 자리로 한 번 더
+                    long now = Environment.TickCount64;
+                    if (now - _lgLast < 33)
+                    {
+                        _lgLater ??= new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Render, (s, e) => { _lgLater.Stop(); UpdateBlur(); }, Dispatcher);
+                        _lgLater.Stop(); _lgLater.Start();
+                        return;
+                    }
+                    _lgLast = now;
+                    _blurAt = at;
+                    // 굴절: 버튼 크기와 상관없이 512로 한 번 그려 두고 늘려 씀 (창 크기를 바꿔도 다시 안 그림)
+                    const int n = 512;
+                    int rp = (int)Math.Round(Math.Clamp(_rad / _size * 100, 0, 50));
+                    if (_lgBmp == null || _lgBmp.PixelWidth != n) _lgBmp = new System.Windows.Media.Imaging.WriteableBitmap(n, n, 96, 96, PixelFormats.Pbgra32, null);
+                    Refract(src, at, n, rp, _lgBmp);
+                    if (!(_blurLayer.Fill is ImageBrush lb && ReferenceEquals(lb.ImageSource, _lgBmp)))
+                    {
+                        _blurLayer.Margin = new Thickness(0);
+                        _blurLayer.Effect = null;
+                        _blurLayer.Fill = new ImageBrush(_lgBmp) { Stretch = Stretch.Fill };
+                        RenderOptions.SetBitmapScalingMode(_blurLayer, BitmapScalingMode.HighQuality);   // 512를 버튼 크기로 부드럽게 줄임
+                    }
+                    _blurUsed = src;
+                    _blurLayer.Visibility = Visibility.Visible;
+                    return;
+                }
                 _blurAt = at;
                 // 같은 그림이면 자르는 자리만 옮김 (넘기는 동안 매 화면마다 불려도 가볍게)
                 if (ReferenceEquals(src, _blurUsed) && _blurLayer.Fill is ImageBrush ib && !ib.IsFrozen) ib.Viewbox = at;
@@ -2491,9 +2859,10 @@ namespace MyDeck
                 var iconBrush = HexOr(b.Str("iconColor"), auto);
                 var g = _w._cfg["settings"] as JsonObject ?? new JsonObject();   // 전체 설정 '모든 버튼 글자'
                 var textBrush = HexOr(b.Str("labelColor"), HexOr(g.Str("fontColor"), auto));
-                double iconScale = Math.Clamp(b.Int("iconSize", 100), 40, 160) / 100.0;
-                double labelScale = Math.Clamp(b.Int("labelSize", 100), 50, 180) / 100.0 * Math.Clamp(g.Int("fontSize", 100), 60, 160) / 100.0;
-                double imgOpacity = Math.Clamp(b.Int("imageOpacity", 100), 0, 100) / 100.0 * _w.Op("image");
+                double iconScale = 1;   // 아이콘 크기는 창(버튼) 크기로만
+                double labelScale = ((b["action"] as JsonObject)?.Str("type") == "pageIndicator" ? Math.Clamp(b.Int("labelSize", 100), 50, 180) / 100.0 : 1)
+                    * Math.Clamp(g.Int("fontSize", 100), 60, 160) / 100.0;   // 글자 크기·굵기는 전체 설정만 (페이지 번호만 크게)
+                double imgOpacity = _w.Op("image");   // 그림 불투명도는 버튼판 설정 하나로
                 double textOpacity = _w.Op("text");
                 var labelPos = b.Str("labelPos", "below");
                 bool cover = b.Str("imageFit") == "cover" && image != "";
@@ -2526,10 +2895,10 @@ namespace MyDeck
                         Text = label, Foreground = textBrush, FontSize = Math.Clamp(_size * 0.14 * labelScale, 8, 30), TextAlignment = TextAlignment.Center,
                         TextWrapping = TextWrapping.Wrap, MaxHeight = _size * 0.5, TextTrimming = TextTrimming.CharacterEllipsis,
                         MaxWidth = _size - 8, HorizontalAlignment = HorizontalAlignment.Center,
-                        FontWeight = b.Bool("bold") || g.Bool("fontBold") ? FontWeights.Bold : FontWeights.Medium,
-                        FontStyle = b.Bool("italic") ? FontStyles.Italic : FontStyles.Normal,
+                        FontWeight = g.Bool("fontBold") ? FontWeights.Bold : FontWeights.Medium,
+                        FontStyle = FontStyles.Normal,
                     };
-                    if (b.Bool("underline")) t.TextDecorations = TextDecorations.Underline;
+                    
                     t.Opacity = textOpacity;
                     var font = g.Str("font");
                     if (font != "") t.FontFamily = KeyFont(font);
@@ -2543,6 +2912,19 @@ namespace MyDeck
                 void Place(FrameworkElement el)
                 {
                     if (iz == 1 && ix == 0 && iy == 0) return;
+                    // 꽉 채우기: 네모로 잘린 그림을 옮기지 않고, 그림 붓(brush)을 옮겨서 잘렸던 부분이 보이게 (웹과 같게).
+                    // 버튼을 항상 다 덮도록 확대는 100% 이상, 옮기기는 그림 끝이 버튼 안으로 안 들어오게
+                    if (el is Border bd && bd.Background is ImageBrush ib && ib.ImageSource is System.Windows.Media.Imaging.BitmapSource src && src.PixelWidth > 0 && src.PixelHeight > 0)
+                    {
+                        // 붓을 옮기면 네모 밖으로 넘친 부분이 이미 잘려 있어서 빈 곳이 생김 → 그림에서 보여 줄 영역(Viewbox)을 고름
+                        double z = Math.Max(1, iz), rw = Math.Max(1, (double)src.PixelWidth / src.PixelHeight), rh = Math.Max(1, (double)src.PixelHeight / src.PixelWidth);
+                        double wf = 1 / (rw * z), hf = 1 / (rh * z);   // 버튼에 보이는 부분 = 그림의 이만큼 (0~1)
+                        double cx = Math.Clamp(0.5 - ix / (rw * z), wf / 2, 1 - wf / 2), cy = Math.Clamp(0.5 - iy / (rh * z), hf / 2, 1 - hf / 2);
+                        ib.Stretch = Stretch.Fill;
+                        ib.ViewboxUnits = BrushMappingMode.RelativeToBoundingBox;
+                        ib.Viewbox = new Rect(cx - wf / 2, cy - hf / 2, wf, hf);
+                        return;
+                    }
                     var tg = new TransformGroup();
                     tg.Children.Add(new ScaleTransform(iz, iz));
                     tg.Children.Add(new TranslateTransform(ix * el.Width, iy * el.Height));
@@ -2606,6 +2988,7 @@ namespace MyDeck
                     _content.Children.Add(t);
                 }
                 Split(_shell.Effect != null && _content.Children.OfType<FrameworkElement>().Any(e => e.Tag is AnimationClock));
+                PlaceFx(cover, b.Str("fx") == "neon");
                 if (_w._animOn == false)   // 버튼판이 가려져 있으면 새 GIF도 멈춘 채로
                     foreach (var e in _content.Children.OfType<FrameworkElement>()) if (e.Tag is AnimationClock c) c.Controller?.Pause();
             }
@@ -2621,6 +3004,11 @@ namespace MyDeck
         }
 
         string PageIndexLabel() => $"{_pageIdx + 1}";
+
+        // IDeck (트레이·설정 화면에서 씀)
+        public bool Shown => IsVisible && WindowState != WindowState.Minimized;
+        public Rect? ScreenRect => IsVisible ? new Rect(Left, Top, ActualWidth, ActualHeight) : null;
+        public void CloseDeck() => Close();
     }
 
     /// 키 이름의 자리표시자 채우기 (PC 창, 서버 공용)
