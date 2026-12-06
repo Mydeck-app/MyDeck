@@ -2132,7 +2132,7 @@ function imgFrame() {
   const img = $('#pv .key .ico img', box); let f = $('.ifr', box);
   if (!img) { f?.remove(); return; }
   if (!img.naturalWidth) { img.addEventListener('load', imgFrame, { once: true }); return; }
-  if (!f) { f = document.createElement('div'); f.className = 'ifr'; box.prepend(f); }
+  if (!f) { f = document.createElement('div'); f.className = 'ifr'; f.innerHTML = '<i class="ifh tl"></i><i class="ifh tr"></i><i class="ifh bl"></i><i class="ifh br"></i>'; box.prepend(f); }
   const R = img.getBoundingClientRect(), B = box.getBoundingClientRect(), sc = B.width / (box.offsetWidth || B.width);
   const cover = getComputedStyle(img).objectFit === 'cover';
   const s = (cover ? Math.max : Math.min)(R.width / img.naturalWidth, R.height / img.naturalHeight);
@@ -2524,7 +2524,7 @@ function bindInspector(m, k) {
   }
 }
 
-/// 미리보기 버튼에서 이미지를 끌어 옮기고(위치), 휠·두 손가락으로 키우기(크기). 두 번 클릭 = 원래대로
+/// 미리보기 버튼에서 이미지를 끌어 옮기고(위치), 테두리 모서리를 끌거나 두 손가락으로 키우기(크기). 두 번 클릭 = 원래대로
 function bindImagePan(box) {
   if (!box) return;
   const pv = $('#pv', box);
@@ -2568,6 +2568,13 @@ function bindImagePan(box) {
     box.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     v = cur();
+    // 테두리 모서리: 그림 가운데에서 멀어지는 만큼 크게
+    if (e.target.closest('.ifh')) {
+      const r = $('.ifr', box).getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      start = { v: { ...v }, pts: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), rs: { cx, cy, d0: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)) } };
+      box.classList.add('panning', 'sizing');
+      return;
+    }
     const img = $('.ico img, .ico svg', pv);
     start = { v: { ...v }, pts: new Map([...pts].map(([i, p]) => [i, { ...p }])), w: img?.offsetWidth || 96, h: img?.offsetHeight || 96 };
     // 자석: 가운데·가장자리·원래 자리에 살짝 달라붙음 (글씨 끌기와 같은 안내선)
@@ -2587,6 +2594,7 @@ function bindImagePan(box) {
   box.addEventListener('pointermove', e => {
     if (!start || !pts.has(e.pointerId)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (start.rs) { const R = start.rs; v.z = clamp(Math.round(start.v.z * Math.hypot(e.clientX - R.cx, e.clientY - R.cy) / R.d0), 50, 300); return show(); }
     const ids = [...pts.keys()];
     if (ids.length >= 2 && start.pts.size >= 2) {
       const d = m => Math.hypot(m.get(ids[0]).x - m.get(ids[1]).x, m.get(ids[0]).y - m.get(ids[1]).y);
@@ -2620,16 +2628,10 @@ function bindImagePan(box) {
     pts.delete(e.pointerId);
     if (pts.size) { v = cur(); start.v = { ...v }; start.pts = new Map([...pts].map(([i, p]) => [i, { ...p }])); return; }
     start?.guides?.forEach(g => g.remove());
-    start = null; box.classList.remove('panning');
+    start = null; box.classList.remove('panning', 'sizing');
   };
   box.addEventListener('pointerup', up);
   box.addEventListener('pointercancel', up);
-  box.addEventListener('wheel', e => {
-    e.preventDefault();
-    v = v && start ? v : cur();
-    v.z = clamp(v.z + (e.deltaY < 0 ? 1 : -1), 50, 300);
-    show();
-  }, { passive: false });
   box.addEventListener('dblclick', e => {
     if (e.target.closest('.menu-btn')) return;
     v = { z: 100, x: 0, y: 0 };
