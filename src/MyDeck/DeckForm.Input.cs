@@ -234,7 +234,7 @@ namespace MyDeck
                 if (k == _pageIdx) return;
                 _pageIdx = k;
                 BuildItems();
-                _bgSrc = BgSource(BgNow());
+                _bgSrc = BgSource(BgNow()); PrewarmSoon();
             }
             else return;
             Layout(force: true);
@@ -296,24 +296,10 @@ namespace MyDeck
         /// i번째 장을 키로 만들어 dx만큼 옆에 둠 (누를 수는 없음)
         void SwAddPreview(int i, float dx)
         {
-            int savePage = _pageIdx, saveSub = _sub, saveSubPages = _subPages;
-            var saveItems = _items; var saveSig = _autoSig;
-            try
-            {
-                if (_swSub) _sub = i;
-                else { _pageIdx = i; _items = new(); BuildItems(); }
-                int n = _items.Count == 0 ? 0 : _items.Max(t => t.pos) + 1;
-                int k = _sub;
-                var cells = DeckWindow.PageCells(n, Cols * Rows, InFolder, ref k, out var pages);
-                _sub = k; _subPages = pages;
-                var slots = MakeSlots(cells);
-                for (int j = 0; j < slots.Count; j++) { slots[j].Index = j; slots[j].Size = _size; if (slots[j] is KeyItem ki) ki.Preview = true; }
-                _swPreviews.Add(new PageView { Slots = slots, Bg = BgFixed ? null : BgSource(BgNow()), Dx = dx });
-            }
-            finally
-            {
-                _pageIdx = savePage; _sub = saveSub; _subPages = saveSubPages; _items = saveItems; _autoSig = saveSig;
-            }
+            CheckSlotVer();
+            var (slots, key, bg) = SlotsOfPage(i, i, _swSub);
+            for (int j = 0; j < slots.Count; j++) { slots[j].Index = j; slots[j].Size = _size; if (slots[j] is KeyItem ki) ki.Preview = true; }
+            _swPreviews.Add(new PageView { Slots = slots, Bg = bg, Dx = dx, Key = key });
         }
 
         void SwEnd()
@@ -339,15 +325,17 @@ namespace MyDeck
 
         void SwFinish(int dir)
         {
+            // 옆 장 키는 버리지 않고 모아 둠 → 그 장으로 넘어갔으면 바로 그 키를 씀
+            foreach (var v in _swPreviews) StashSlots(v.Key, v.Slots);
+            _swPreviews.Clear();
             if (dir != 0)
             {
                 if (_swSub) _sub = _swCur + dir;
-                else { _pageIdx = _swCur + dir; BuildItems(); _bgSrc = BgSource(BgNow()); }
+                else { _pageIdx = _swCur + dir; BuildItems(); _bgSrc = BgSource(BgNow()); PrewarmSoon(); }
                 Layout(force: true);
                 BuildBar();
             }
-            foreach (var v in _swPreviews) foreach (var s in v.Slots) s.Dispose();
-            _swPreviews.Clear();
+
             _swTr = null;
             _swSettling = false;
             Invalidate2();

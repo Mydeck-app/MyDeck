@@ -56,6 +56,7 @@ namespace MyDeck
         public List<Slot> Slots;
         public WMI.BitmapSource Bg;
         public float Dx;
+        public string Key;   // 모아 둘 때 이름
     }
 
     /// 키 하나: 모양(꾸미기·그림·아이콘·글자)과 누르기
@@ -165,6 +166,7 @@ namespace MyDeck
             _content.Clear();
             _shadowBmp?.Dispose(); _shadowBmp = null; _shadowSig = null;
             _lgBmp?.Dispose(); _lgBmp = null;
+            _fxBorder?.Dispose(); _fxAff?.Dispose(); _fxDisp?.Dispose(); _fxBorder = null; _fxAff = null; _fxDisp = null;
             StopTimers();
         }
 
@@ -498,7 +500,69 @@ namespace MyDeck
         }
 
         // ---------- 그리기 준비 (그리기 시작 전에: 그림자·굴절 그림) ----------
-        ID2D1Bitmap1 _lgBmp; RectF _lgAt = RectF.Empty; double _lgLast; WMI.BitmapSource _lgSrc; string _lgSig;
+        ID2D1Bitmap1 _lgBmp; RectF _lgAt = RectF.Empty; WMI.BitmapSource _lgSrc; int _lgRp = -1; bool _lgReady;
+        Vortice.Direct2D1.Effects.Border _fxBorder; Vortice.Direct2D1.Effects.AffineTransform2D _fxAff; Vortice.Direct2D1.Effects.DisplacementMap _fxDisp;
+        const int LgN = 512;
+        /// 이 버튼이 쓰는 흐림 정도 (없으면 0) — 옆 장 배경을 미리 흐려 둘 때
+        public int BlurNeed => _liquid ? Math.Max(1, (int)_blur) : _blur > 0 ? (int)_blur : 0;
+
+        /// 굴절 모양(버튼 안 픽셀마다 '어디를 보여 줄지')을 그림으로: 빨강=가로, 초록=세로. 둥글기별로 한 번
+        static readonly Dictionary<int, (ID2D1Bitmap1 bmp, float scale, float bias)> _lgMaps = new();
+        static (ID2D1Bitmap1 bmp, float scale, float bias) LgMap(ID2D1DeviceContext ctx, int rp)
+        {
+            if (_lgMaps.TryGetValue(rp, out var hit)) return hit;
+            const int n = LgN;
+            var d = DeckWindow.LgDisp(n, rp);
+            double m = 1e-6;
+            foreach (var v in d) m = Math.Max(m, Math.Abs(v * DeckWindow.LgMax));
+            var px = new byte[n * n * 4];
+            for (int i = 0; i < n * n; i++)
+            {
+                // 128이 '안 움직임' (0.5는 8비트로 못 나타내서 128/255로 두고 그 차이는 아래 bias로 되돌림)
+                px[i * 4 + 2] = (byte)Math.Clamp(Math.Round(128 + d[i * 2] * DeckWindow.LgMax / m * 127), 1, 255);
+                px[i * 4 + 1] = (byte)Math.Clamp(Math.Round(128 + d[i * 2 + 1] * DeckWindow.LgMax / m * 127), 1, 255);
+                px[i * 4 + 3] = 255;
+            }
+            // 옮김(출력 픽셀) = scale × (값 − 0.5) → 값 = (128 + 127v)/255 이면 v·m·n 이 되게
+            float scale = (float)(m * n * 255 / 127), bias = scale * 0.5f / 255;
+            var r = (Gpu.Raw(ctx, n, n, px), scale, bias);
+            _lgMaps[rp] = r;
+            return r;
+        }
+
+        /// 흐린 배경의 이 버튼 자리를 그래픽카드에서 굴절시켜 _lgBmp(512×512)에 그림
+        void RenderLiquid(ID2D1DeviceContext ctx, ID2D1Bitmap1 blur, RectF at, int rp)
+        {
+            const int n = LgN;
+            var (map, scale, bias) = LgMap(ctx, rp);
+            _lgBmp ??= ctx.CreateBitmap(new Vortice.Mathematics.SizeI(n, n), IntPtr.Zero, 0,
+                new BitmapProperties1(new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.Target));
+            if (_fxDisp == null)
+            {
+                _fxBorder = new Vortice.Direct2D1.Effects.Border(ctx) { EdgeModeX = BorderEdgeMode.Clamp, EdgeModeY = BorderEdgeMode.Clamp };
+                _fxAff = new Vortice.Direct2D1.Effects.AffineTransform2D(ctx) { InterPolationMode = AffineTransform2DInterpolationMode.Linear, BorderMode = BorderMode.Soft };
+                _fxDisp = new Vortice.Direct2D1.Effects.DisplacementMap(ctx) { XChannelSelect = ChannelSelector.R, YChannelSelect = ChannelSelector.G };
+                _fxAff.SetInput(0, _fxBorder.Output, true);
+                _fxDisp.SetInput(0, _fxAff.Output, true);
+            }
+            _fxBorder.SetInput(0, blur, true);
+            // 흐린 그림의 at 자리 → 0..n
+            _fxAff.TransformMatrix = Matrix3x2.CreateTranslation(-at.X, -at.Y) * Matrix3x2.CreateScale(n / at.Width, n / at.Height) * Matrix3x2.CreateTranslation(bias, bias);
+            _fxDisp.SetInput(1, map, true);
+            _fxDisp.Scale = scale;
+            var old = ctx.Target;
+            var oldDpi = ctx.Dpi;   // 다른 키의 그림자 배율 계산이 틀어지지 않게 되돌려 둠
+            ctx.Target = _lgBmp;
+            ctx.SetDpi(96, 96);
+            ctx.BeginDraw();
+            ctx.Transform = Matrix3x2.Identity;
+            ctx.Clear(new Color4(0, 0, 0, 0));
+            ctx.DrawImage(_fxDisp.Output, Vector2.Zero, new Vortice.RawRectF(0, 0, n, n), Vortice.Direct2D1.InterpolationMode.Linear, CompositeMode.SourceCopy);
+            ctx.EndDraw();
+            ctx.Target = old;
+            old?.Dispose();
+            ctx.SetDpi(oldDpi.Width, oldDpi.Height);
+        }
 
         public void Prepare(ID2D1DeviceContext ctx, Vector2 p, DeckForm.BgRef bg, double now)
         {
@@ -518,25 +582,22 @@ namespace MyDeck
                 }
             }
             // 굴절: 흐린 배경의 이 자리를 512로 한 번 그려 두고 늘려 씀
+            _lgReady = false;
             if (_liquid && bg.Src != null)
             {
                 var bl = _w.BlurOf(bg.Src, Math.Max(1, (int)_blur));
-                if (bl == null) return;
+                if (bl == null) return;   // 흐린 배경 준비 중 → 굴절 없이 (예전 장의 그림을 쓰지 않음)
                 var src = bl.Value.bs;
                 double sx = src.PixelWidth / bg.Rect.Width, sy = src.PixelHeight / bg.Rect.Height;
                 var at = new RectF((float)((p.X - bg.Rect.X) * sx), (float)((p.Y - bg.Rect.Y) * sy), (float)(Size * sx), (float)(Size * sy));
                 int rp = (int)Math.Round(Math.Clamp(_rad / Size * 100, 0, 50));
-                var lsig = $"{rp}";
-                bool near = ReferenceEquals(src, _lgSrc) && lsig == _lgSig && Near(at, _lgAt, Math.Max(2, _lgAt.Width * 0.03));
-                if (!near)
+                // 자리가 조금이라도 바뀌면 다시 (그래픽카드라 매 장면 해도 가벼움 → 움직여도 배경이 제자리에 맞음)
+                if (!(ReferenceEquals(src, _lgSrc) && rp == _lgRp && Near(at, _lgAt, 0.2)))
                 {
-                    if (now - _lgLast < 33 && _lgBmp != null) { _w.Invalidate2(); return; }   // 움직이는 동안은 초당 30번까지
-                    _lgLast = now; _lgAt = at; _lgSrc = src; _lgSig = lsig;
-                    const int n = 512;
-                    var px = DeckWindow.RefractPx(src, new System.Windows.Rect(at.X, at.Y, at.Width, at.Height), n, rp);
-                    _lgBmp?.Dispose();
-                    _lgBmp = Gpu.Raw(ctx, n, n, px);
+                    try { RenderLiquid(ctx, bl.Value.bmp, at, rp); _lgAt = at; _lgSrc = src; _lgRp = rp; }
+                    catch (Exception e) { Log.Write("굴절 실패: " + e.Message); _lgSrc = null; return; }
                 }
+                _lgReady = true;
             }
         }
         static bool Near(RectF a, RectF b, double tol) => b.Width > 0 && Math.Abs(a.X - b.X) < tol && Math.Abs(a.Y - b.Y) < tol && Math.Abs(a.Width - b.Width) < tol && Math.Abs(a.Height - b.Height) < tol;
@@ -610,7 +671,7 @@ namespace MyDeck
             // 흐린 배경 / 굴절
             if ((_blur > 0 || _liquid) && bg.Src != null)
             {
-                if (_liquid && _lgBmp != null)
+                if (_liquid && _lgReady && _lgBmp != null)
                     ctx.DrawBitmap(_lgBmp, rect, (float)_blurOp, HQ, null, null);
                 else if (!_liquid)
                 {

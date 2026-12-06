@@ -257,7 +257,7 @@ function connect() {
     if (!dragging && !S.swiping) renderGrid({ soft: true });
   });
   es.addEventListener('logout', () => { es.close(); showLogin(); });
-  es.addEventListener('funnel', () => { if ($('#c-fun')) api('/api/info').then(r => drawFunnel(r.funnel)).catch(() => { }); });
+  es.addEventListener('funnel', () => { if ($('#c-urls')) api('/api/info').then(drawConn).catch(() => { }); });
   es.onopen = () => setOnline(true);
   es.onerror = () => { setOnline(false); if (es.readyState === 2) setTimeout(() => { if (S.es === es) load(); }, 3000); };
 }
@@ -2775,27 +2775,26 @@ function addVirtualDevice() {
 }
 
 // ---------------- 밖에서 쓰기 (Tailscale Funnel 공개 주소, 폰에 VPN 없이) ----------------
-function drawFunnel(f) {
-  const row = $('#c-funrow'), el = $('#c-fun');
-  if (!row || !el || !f?.available) return;
-  row.hidden = false;
-  const st = f.on ? f.state : 'off';
-  const go = (label, cls = '') => `<button class="btn ${cls}" id="c-fungo">${label}</button>`;
-  const body = {
-    off: '',
-    pin: `<span class="dim">PIN ${f.minPin}자리 이상</span>`,
-    starting: '<span class="dim">연결 중…</span>',
-    login: go('로그인', 'primary'),
-    enable: go('Funnel 허용', 'primary'),
-    ready: `<button class="url" data-copy="${esc(f.url)}" title="복사">${esc(f.url)}</button>`,
-    error: `<span class="dim" title="${esc(f.msg || '')}">오류</span>`,
-  }[st] ?? '';
-  el.innerHTML = `<label class="tgl"><input type="checkbox" id="c-funon" ${f.on ? 'checked' : ''}><i></i></label>${body}`;
-  $('#c-funon').onchange = async e => {
-    try { drawFunnel(await api('/api/funnel', { on: e.target.checked })); cfgFlash(e.target); } catch (err) { toast(err.message, true); }
-  };
-  const g = $('#c-fungo'); if (g) g.onclick = () => api('/api/funnel', { action: 'open', on: true }).catch(err => toast(err.message, true));
-  const c = $('[data-copy]', el); if (c) c.onclick = () => { navigator.clipboard?.writeText(c.dataset.copy); cfgFlash(c); };
+function drawConn(r) {
+  const el = $('#c-urls'); if (!el) return;
+  const f = r.funnel;   // PC에서만 옴
+  const fu = f ? (f.state === 'ready' ? f.url : '') : r.funnelUrl;
+  // 공개 주소가 있으면 그 하나로 집 안·밖 다 됨
+  const urls = fu ? [fu] : [...(r.urls || []), ...(r.remote || [])];
+  const go = t => `<button class="btn primary" id="c-fungo">${t}</button>`;
+  const st = f?.available && f.on && !fu ? ({ pin: `<span class="dim">PIN ${f.minPin}자리 이상</span>`, starting: '<span class="dim">연결 중…</span>', login: go('Tailscale 로그인'), enable: go('Funnel 허용') }[f.state] || '') : '';
+  el.innerHTML = st + (urls.length ? urls.map(u => `<button class="url" data-copy="${esc(u)}" title="복사">${esc(u)}</button>`).join('') : st ? '' : '<span class="dim">없음</span>');
+  $$('[data-copy]', el).forEach(bt => bt.onclick = () => { navigator.clipboard?.writeText(bt.dataset.copy); cfgFlash(bt); });
+  const g = $('#c-fungo'); if (g) g.onclick = () => api('/api/funnel', { action: 'open' }).catch(err => toast(err.message, true));
+  // 폰 연결 설정(같은 공유기): 공개 주소가 있으면 필요 없음
+  const net = $('#c-net');
+  if (net) {
+    net.closest('.cf').hidden = !!fu;
+    const ready = r.lan && (!(r.remote || []).length || r.tailnetReady);
+    net.innerHTML = ready ? `<span class="netok">${svg('check')}연결 완료</span>`
+      : `<span class="dim">연결 안 됨</span><button class="btn" id="c-psetup">연결 설정</button>`;
+    const ps = $('#c-psetup'); if (ps) ps.onclick = async ev => { const bt = ev.currentTarget; try { await api('/api/phone-setup', {}); cfgFlash(bt); } catch (err) { toast(err.message, true); } };
+  }
 }
 
 // ---------------- 설정: 분류 버튼 + 바꾸면 바로 저장 ----------------
@@ -2893,7 +2892,6 @@ function cfgUI(host, close, anim) {
         `<button class="btn" id="c-freset" title="버튼마다 따로 정한 글자 설정을 지우고 이 설정으로">모든 버튼에 적용</button>`) +
       sec('연결',
         (S.local ? `<div class="cf"><span class="cfl">폰 연결</span><div class="cfc" id="c-net"><span class="dim">…</span></div></div>` : '') +
-        (S.local ? `<div class="cf" id="c-funrow" hidden><span class="cfl">밖에서</span><div class="cfc" id="c-fun"></div></div>` : '') +
         `<div class="cf wrap"><span class="cfl">주소</span><div class="cfc" id="c-urls"><span class="dim">…</span></div></div>` +
         row('PIN', `${S.local ? `<b class="pinnow">${esc(s.pin || '')}</b>` : ''}<input class="inp" id="c-pin" inputmode="numeric" maxlength="8" placeholder="새 PIN"><button class="btn" id="c-pinbtn">바꾸기</button>`),
         `<button class="btn" id="c-logout">모든 기기 로그아웃</button>`) +
@@ -3031,21 +3029,7 @@ function cfgUI(host, close, anim) {
     // 연결
     api('/api/info').then(r => {
       const au = q('#c-autostart'); if (au) au.checked = !!r.autostart;
-      const el = q('#c-urls');
-      if (!el) return;
-      const fu = r.funnel?.state === 'ready' ? r.funnel.url : r.funnelUrl;
-      const all = [...(fu ? [fu] : []), ...(r.urls || []), ...(r.remote || [])];
-      drawFunnel(r.funnel);
-      el.innerHTML = all.length ? all.map(u => `<button class="url" data-copy="${esc(u)}" title="복사">${esc(u)}</button>`).join('') : '<span class="dim">없음</span>';
-      $$('[data-copy]', el).forEach(bt => bt.onclick = () => { navigator.clipboard?.writeText(bt.dataset.copy); cfgFlash(bt); });
-      // 폰 연결 설정: 아직 PC 안에서만 → 설정 / 밖에서(Tailscale) 쓸 준비 안 됨 → 설정 / 다 됨 → 표시만
-      const net = q('#c-net');
-      if (net) {
-        const ready = r.lan && (!(r.remote || []).length || r.tailnetReady);
-        net.innerHTML = ready ? `<span class="netok">${svg('check')}연결 완료</span>`
-          : `<span class="dim">연결 안 됨</span><button class="btn" id="c-psetup">연결 설정</button>`;
-        on('#c-psetup', 'click', async ev => { const bt = ev.currentTarget; try { await api('/api/phone-setup', {}); cfgFlash(bt); } catch (err) { toast(err.message, true); } });
-      }
+      drawConn(r);
     }).catch(() => { });
     on('#c-pinbtn', 'click', async e => {
       const val = q('#c-pin').value.trim();

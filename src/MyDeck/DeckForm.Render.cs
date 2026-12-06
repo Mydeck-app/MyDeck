@@ -91,6 +91,28 @@ namespace MyDeck
         }
         internal bool BlurBusy => _blurPending.Count > 0;
 
+        /// 지금 장과 옆 장(이전·다음) 배경의 흐린 그림을 미리 만들어 둠 → 넘기는 순간 유리·흐림이 바로 붙음
+        void PrewarmBlur()
+        {
+            if (_cfg == null || IsDisposed) return;
+            var levels = _slots.OfType<KeyItem>().Select(k => k.BlurNeed).Where(b => b > 0).Distinct().ToList();
+            if (levels.Count == 0) return;
+            var srcs = new List<WMI.BitmapSource> { _bgSrc };
+            if (!BgFixed && !InFolder)
+            {
+                var pages = Profile(_cfg)?.Objs("pages").ToList();
+                if (pages != null && pages.Count > 1)
+                    foreach (var i in new[] { (_pageIdx + pages.Count - 1) % pages.Count, (_pageIdx + 1) % pages.Count })
+                        srcs.Add(BgSource(pages[i].Str("background")));
+            }
+            foreach (var s in srcs.Where(x => x != null).Distinct())
+            {
+                Gpu.Bmp(_ctx, s);   // 배경 그림도 그래픽카드에 미리 올려 둠
+                foreach (var b in levels) BlurOf(s, b);
+            }
+        }
+        void PrewarmSoon() => _disp.BeginInvoke(new Action(() => { PrewarmBlur(); PrewarmPages(); }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
         ID2D1SolidColorBrush _solid;
         internal ID2D1SolidColorBrush Solid(Color4 c) { _solid ??= _ctx.CreateSolidColorBrush(c); _solid.Color = c; _solid.Opacity = 1; return _solid; }
 
@@ -177,12 +199,13 @@ namespace MyDeck
         void Paced(double t0)
         {
             double t1 = Now, took = t1 - t0;
-            if (took > 8)
+            if (took > 20)   // 화면 맞추기 대기(한 장면 ≤16ms)는 묶임으로 치지 않음
             {
                 double period = t1 - _lastPresent;
                 if (_lastPresent > 0 && period < 250 && period > _minGap) { _minGap = period; _gapProbeAt = t1; }
             }
-            else if (_minGap > 0 && t1 - _gapProbeAt > 5000) { _minGap = _minGap * 0.75 < 10 ? 0 : _minGap * 0.75; _gapProbeAt = t1; }
+            // 묶임이 풀렸는지 자주 확인: 1초마다 절반으로, 한동안 안 그렸으면 처음부터 다시 잼 (묶여 있으면 한두 장면 만에 다시 알아챔)
+            else if (_minGap > 0 && t1 - _gapProbeAt > 1000) { _minGap = t1 - _gapProbeAt > 3000 || _minGap * 0.5 < 10 ? 0 : _minGap * 0.5; _gapProbeAt = t1; }
             _lastPresent = t1;
         }
         bool TooSoon(double now) => _minGap > 0 && now - _lastPresent < _minGap - 6;   // 틱이 15ms 단위라 조금 일찍 (기다림은 몇 ms뿐)

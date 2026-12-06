@@ -193,7 +193,7 @@ namespace MyDeck
                 ["settings"] = new JsonObject
                 {
                     ["title"] = Title,
-                    ["pin"] = RandomNumberGenerator.GetInt32(0, 10000).ToString("D4"),
+                    ["pin"] = RandomNumberGenerator.GetInt32(0, 1000000).ToString("D6"),   // 공개 주소(밖에서 쓰기)는 6자리 이상이어야 켜짐
                     ["port"] = Port,
                     ["columns"] = 5,
                     ["rows"] = 2,

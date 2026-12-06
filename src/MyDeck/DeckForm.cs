@@ -357,6 +357,7 @@ namespace MyDeck
             ApplyVsd();
             BuildItems();
             _bgSrc = BgSource(BgNow());
+            PrewarmSoon();
             Layout(force: true);
             BuildBar();
             FitHeight();
@@ -475,9 +476,12 @@ namespace MyDeck
             int oldSub = _sub, oldPages = _subPages;
             var cells = DeckWindow.PageCells(n, cols * rows, InFolder, ref _sub, out _subPages);
             if (InFolder && (oldSub != _sub || oldPages != _subPages)) _barSig = null;
-            foreach (var s in _slots) s.Dispose();
+            // 지금 장의 키는 모아 두고, 갈 장의 키는 모아 둔 게 있으면 그걸 씀
+            CheckSlotVer();
+            StashSlots(_slotKey, _slots.ToList());
             _slots.Clear();
-            _slots.AddRange(MakeSlots(cells));
+            _slotKey = SlotKey(_pageIdx, _sub);
+            _slots.AddRange(TakeSlots(_slotKey) ?? MakeSlots(cells));
             for (int i = 0; i < _slots.Count; i++) { _slots[i].Index = i; _slots[i].Size = size; }
             _hover = null;
             ApplyWiggle();

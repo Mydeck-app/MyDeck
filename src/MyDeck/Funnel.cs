@@ -20,7 +20,7 @@ namespace MyDeck
         public static bool PinOk => Store.I.Pin.Length >= MinPin;
         public static bool On
         {
-            get { try { return File.Exists(OnFile) && JsonNode.Parse(File.ReadAllText(OnFile))?["on"]?.GetValue<bool>() == true; } catch { return false; } }
+            get { try { return !File.Exists(OnFile) || JsonNode.Parse(File.ReadAllText(OnFile))?["on"]?.GetValue<bool>() != false; } catch { return true; } }   // 기본으로 켬
             set { try { File.WriteAllText(OnFile, new JsonObject { ["on"] = value }.ToJsonString()); } catch (Exception e) { Log.Write("밖에서 쓰기 저장 실패: " + e.Message); } Apply(); }
         }
 
