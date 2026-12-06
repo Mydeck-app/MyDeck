@@ -353,7 +353,7 @@ namespace MyDeck
                     cfg = (JsonObject)cfg.DeepClone();
                     (cfg["settings"] as JsonObject)?.Remove("pin");   // PIN은 newPin으로만
                     var newPin = body.Str("newPin");
-                    if (newPin != "" && !Regex.IsMatch(newPin, @"^\d{4,8}$")) { Send(ctx, 400, new JsonObject { ["error"] = "PIN: 숫자 4~8자리" }); return; }
+                    if (newPin != "" && !Regex.IsMatch(newPin, @"^\d{6,8}$")) { Send(ctx, 400, new JsonObject { ["error"] = "PIN: 숫자 6~8자리" }); return; }
                     var (ok, ver, err) = Store.I.Save(cfg, body.Int("baseVersion", -1), newPin == "" ? null : newPin);
                     if (ok) Send(ctx, 200, new JsonObject { ["ok"] = true, ["version"] = ver });
                     else if (err == "conflict") Send(ctx, 409, new JsonObject { ["error"] = "다른 기기에서 먼저 변경됨", ["version"] = ver });

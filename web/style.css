@@ -309,8 +309,13 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 .tool.on { color: var(--accent); }
 
 /* 편집 화면 오른쪽 설정 칸 (서랍과 같은 너비) */
-.ed.wcfg { grid-template-columns: minmax(0, 1fr) 300px 300px; }
-.ed .cfgp { grid-column: 3; grid-row: 1 / span 2; border-left: 1px solid var(--line); background: var(--bg2); overflow-y: auto; min-height: 0; }
+.ed.wcfg { grid-template-columns: minmax(0, 1fr) 340px; }
+/* 설정 칸의 '만들기' 분류 = 버튼 만들기·동작 목록 */
+.cfgp .cfbody .lib { display: block; border: 0; background: none; margin: 0 -14px; }
+.cfgp .cfbody .lib .list { overflow: visible; }
+.cftabs button.hint svg { color: var(--accent); animation: toolpulse 1.6s ease-in-out 3; }
+@keyframes toolpulse { 0%, 100% { transform: none; } 50% { transform: scale(1.3); } }
+.ed .cfgp { grid-column: 2; grid-row: 1 / span 2; border-left: 1px solid var(--line); background: var(--bg2); overflow-y: auto; min-height: 0; }
 .cfgp .cfgsec + .cfgsec { border-top: 1px solid var(--line); }
 .cfgp [data-x] { display: none; }
 .cfgp .three { grid-template-columns: 1fr 1fr; }
@@ -342,8 +347,10 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 .cf.wrap { align-items: flex-start; }
 .cf.wrap .cfc { flex-wrap: wrap; }
 .cfl { flex: 0 0 84px; font-size: 12.5px; color: var(--dim); }
-.cfc { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
-.cfc .inp { flex: 1; min-width: 0; }
+.cfc { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: flex-end; }
+/* 입력칸은 찌그러지지 않게: 자리가 모자라면 옆 버튼이 아랫줄로 */
+.cfc .inp { flex: 1 1 96px; min-width: 0; }
+.cfc .inp.pinin { font-weight: 700; font-size: 15px; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
 .cfc .inp.num { flex: 0 0 56px; text-align: center; }
 .cfc .x { color: var(--dim); }
 .cfc input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); }
@@ -538,17 +545,17 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 .cbox > input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 
 /* ===== 설정 세 곳 (버튼판 · 프로필 · 전체) ===== */
-.cftabs { position: relative; grid-template-columns: repeat(3, 1fr); gap: 0; padding: 0 8px; }
-.cfgbox .cftabs { grid-template-columns: repeat(3, 1fr); padding-right: 52px; }
-.cftabs button { flex-direction: row; justify-content: center; gap: 7px; height: 44px; padding: 0; border-radius: 0; font-size: 14px; }
+.cftabs { position: relative; grid-template-columns: repeat(var(--tn, 3), 1fr); gap: 0; padding: 0 8px; }
+.cfgbox .cftabs { grid-template-columns: repeat(var(--tn, 3), 1fr); padding-right: 52px; }
+.cftabs button { flex-direction: row; justify-content: center; gap: 6px; height: 44px; padding: 0; border-radius: 0; font-size: 14px; white-space: nowrap; }
 .cftabs button:hover, .cftabs button.on { background: none; }
 .cftabs button svg { width: 18px; height: 18px; }
 .cftabs button.on { color: var(--text); font-weight: 600; }
 .cftabs button.on svg { transform: none; }
 /* 고른 분류 밑줄: 옆으로 미끄러짐 */
-.cfind { position: absolute; bottom: -1px; left: 8px; width: calc((100% - 16px) / 3); height: 2px; border-radius: 2px; background: var(--accent);
+.cfind { position: absolute; bottom: -1px; left: 8px; width: calc((100% - 16px) / var(--tn, 3)); height: 2px; border-radius: 2px; background: var(--accent);
   transform: translateX(calc(var(--ti, 0) * 100%)); transition: transform .3s cubic-bezier(.3, 1.3, .5, 1); }
-.cfgbox .cfind { width: calc((100% - 60px) / 3); }
+.cfgbox .cfind { width: calc((100% - 60px) / var(--tn, 3)); }
 /* 위 막대 버튼으로 열면 그 분류가 톡 튐 */
 .cfgp.hey .cftabs button.on svg { animation: cfhey .45s ease-out; }
 @keyframes cfhey { 0% { transform: scale(1); } 40% { transform: scale(1.35); color: var(--accent); } 100% { transform: scale(1); } }

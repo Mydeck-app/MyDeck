@@ -695,6 +695,7 @@ function markEmptyHint(grid) {
   const empty = !grid.querySelector('.key[data-id]');
   if (empty) grid.querySelector('.key.slot')?.classList.add('hintslot');
   $('.ed .lib')?.classList.toggle('hint', empty && !narrow());
+  $('.cfgp [data-tab=make]')?.classList.toggle('hint', empty && S.cfgTab !== 'make');
 }
 // 동작 목록에서 끄는 동안: 놓을 수 있는 빈 칸이 숨 쉬듯 빛남
 document.addEventListener('dragstart', e => { if (e.target.closest?.('[data-lib],[data-dw]')) document.body.classList.add('libdragging'); });
@@ -713,7 +714,11 @@ function renderPager() {
     `<button class="${i === cur ? 'on' : ''}" data-go="${i}" aria-label="${i + 1}페이지"><i></i></button>`).join('')}</div>
     <span class="pgnum">${cur + 1} / ${total}</span>`;
 }
-addEventListener('resize', () => { if (S.cfg) { const g = $('.grid'); if (g) sizeGrid(g, g.parentElement); } });
+addEventListener('resize', () => {
+  if (!S.cfg) return;
+  if (S.edit && S.edNarrow !== undefined && S.edNarrow !== narrow()) return render();
+  const g = $('.grid'); if (g) sizeGrid(g, g.parentElement);
+});
 
 // ---------------- 누르기 (보기 화면) ----------------
 let quietBusy = false;
@@ -1264,7 +1269,8 @@ function flash(el, ok) {
 function renderEditor() {
   const d = dev(), p = prof();
   const narrowEd = narrow();
-  const cfgOn = !narrowEd && innerWidth >= 1100;   // 넓은 화면: 서랍 옆에 설정 칸
+  const cfgOn = !narrowEd;   // 넓은 화면: 오른쪽에 설정 칸 (버튼 만들기 칸은 메뉴 버튼으로 그 위에 열림)
+  S.edNarrow = narrowEd;
   const cfgKey = `${S.devId}|${p.id}`, oldCfg = $('.ed .cfgp'), cfgScroll = oldCfg?.scrollTop || 0;
   // 버튼판 1줄, 프로필 1줄: 전부 옆으로 나열 (기본 프로필은 작은 점)
   const chip = (kind, x, on, dot) => `<button class="pchip ${on ? 'on' : ''}" data-${kind}="${esc(x.id)}">${dot ? '<i class="pdot"></i>' : ''}${esc(x.name)}</button>`;
@@ -1275,7 +1281,7 @@ function renderEditor() {
       <button class="pchip add" data-prof="__add" title="새 프로필">${svg('plus')}</button>
       <button class="tool" data-act="prof" title="프로필 설정">${svg('layers')}</button></div>`;
   const actions = `
-      ${narrowEd ? `<button class="tool" data-act="lib" title="동작 목록">${svg('plus')}</button>` : ''}
+      ${narrowEd ? `<button class="tool" data-act="lib" title="버튼 만들기">${svg('plus')}</button>` : ''}
       <button class="tool" data-act="settings" title="전체 설정">${svg('sliders')}</button>
       ${S.editorMode ? '' : `<button class="btn primary" data-act="done">완료</button>`}`;
   // 좁은 화면(폰)은 두 줄: 위 = 편집·완료, 아래 = 기기·프로필
@@ -1286,7 +1292,6 @@ function renderEditor() {
     <div class="ed ${cfgOn ? 'wcfg' : ''}">
       <div class="canvas"><div class="crumbs"></div><div class="grid"></div><div class="pagebar"></div></div>
       <div class="insp"></div>
-      ${narrowEd ? '' : '<div class="lib"></div>'}
       ${cfgOn ? '<div class="cfgp"></div>' : ''}
     </div>`;
   $('#e-devs').onclick = e => {
@@ -1316,7 +1321,7 @@ function renderEditor() {
   renderGrid();
   bindEditorGrid($('.grid'));
   bindSwipe($('.canvas'));
-  if (!narrowEd) drawLib($('.lib'));
+  const lb = $('.ed .lib'); if (lb) drawLib(lb);
   drawInspector();
   loadLib();
 }
@@ -2351,6 +2356,7 @@ function drawInspector(keepScroll) {
     </div>`;
   const imageBlock = `
     ${k.image ? `<div class="row"><span class="lab">맞추기</span><select class="inp" data-p="imageFit"><option value="cover" ${k.imageFit === 'cover' ? 'selected' : ''}>버튼에 꽉 채우기</option><option value="contain" ${k.imageFit !== 'cover' ? 'selected' : ''}>아이콘 자리에 작게</option></select></div>
+      <div class="row imgz"><span class="lab">크기 <span id="v-imageZoom">${Math.max(k.imageFit === 'cover' ? 100 : 50, +k.imageZoom || 100)}%</span></span><input type="range" min="${k.imageFit === 'cover' ? 100 : 50}" max="300" step="5" data-p="imageZoom" data-num data-unit="%" value="${Math.max(k.imageFit === 'cover' ? 100 : 50, +k.imageZoom || 100)}"></div>
       ` : ''}`;
   // 놓인 버튼: 꼭 적어야 하는 값(경로·주소 등)이 비었을 때만 '하는 일'을 보여 줌
   const act = !S.dw && needsInput(a);
@@ -2419,7 +2425,7 @@ function bindInspector(m, k) {
     if (vl && el.type === 'range') vl.textContent = el.value + (el.dataset.unit || '');
     if (p === 'border' && (+el.value > 0) !== !!$('.bsq[data-path="borderColor"]', m) && k.fx !== 'glow') { clearTimeout(m._bt); m._bt = setTimeout(redraw, 250); }
     const lab = { bgOpacity: '#v-bo', iconSize: '#v-is', labelSize: '#v-ls', imageOpacity: '#v-io', imageZoom: '#v-iz', imageX: '#v-ix', imageY: '#v-iy' }[p];
-    if (lab) $(lab, m).textContent = el.value + (p === 'imageX' || p === 'imageY' ? '' : '%');
+    const le = lab && $(lab, m); if (le) le.textContent = el.value + (p === 'imageX' || p === 'imageY' ? '' : '%');
   });
   m.addEventListener('change', e => {
     const el = e.target;
@@ -2539,6 +2545,7 @@ function bindImagePan(box) {
   const show = () => {
     lim();
     const key = $('.key', pv);
+    const zr = $('[data-p=imageZoom]'); if (zr) { zr.value = v.z; const zl = $('#v-imageZoom'); if (zl) zl.textContent = Math.round(v.z) + '%'; }
     if (key) { key.style.setProperty('--iz', v.z / 100); key.style.setProperty('--ix', v.x + '%'); key.style.setProperty('--iy', v.y + '%'); key.style.setProperty('--ixn', v.x); key.style.setProperty('--iyn', v.y); }
     imgFrame();
     if (raf) return;
@@ -2786,29 +2793,21 @@ function drawConn(r) {
   const el = $('#c-urls'); if (!el) return;
   const f = r.funnel;   // PC에서만 옴
   const fu = f ? (f.state === 'ready' ? f.url : '') : r.funnelUrl;
-  // 공개 주소가 있으면 그 하나로 집 안·밖 다 됨
-  const urls = fu ? [fu] : [...(r.urls || []), ...(r.remote || [])];
+  // 주소는 공개 주소 하나만 (집 안·밖 다 됨)
   const go = t => `<button class="btn primary" id="c-fungo">${t}</button>`;
-  const st = f?.available && f.on && !fu ? ({ pin: `<span class="dim">PIN ${f.minPin}자리 이상</span>`, starting: '<span class="dim">연결 중…</span>', login: go('Tailscale 로그인'), enable: go('Funnel 허용') }[f.state] || '') : '';
-  el.innerHTML = st + (urls.length ? urls.map(u => `<button class="url" data-copy="${esc(u)}" title="복사">${esc(u)}</button>`).join('') : st ? '' : '<span class="dim">없음</span>');
+  const st = fu ? '' : !f ? '<span class="dim">없음</span>'
+    : !f.available || !f.on ? '<span class="dim">꺼짐</span>'
+    : ({ pin: `<span class="dim">PIN ${f.minPin}자리 이상</span>`, starting: '<span class="dim">연결 중…</span>', login: go('Tailscale 로그인'), enable: go('Funnel 허용') }[f.state] || '<span class="dim">연결 안 됨</span>');
+  el.innerHTML = fu ? `<button class="url" data-copy="${esc(fu)}" title="복사">${esc(fu)}</button>` : st;
   $$('[data-copy]', el).forEach(bt => bt.onclick = () => { navigator.clipboard?.writeText(bt.dataset.copy); cfgFlash(bt); });
   const g = $('#c-fungo'); if (g) g.onclick = () => api('/api/funnel', { action: 'open' }).catch(err => toast(err.message, true));
-  // 폰 연결 설정(같은 공유기): 공개 주소가 있으면 필요 없음
-  const net = $('#c-net');
-  if (net) {
-    net.closest('.cf').hidden = !!fu;
-    const ready = r.lan && (!(r.remote || []).length || r.tailnetReady);
-    net.innerHTML = ready ? `<span class="netok">${svg('check')}연결 완료</span>`
-      : `<span class="dim">연결 안 됨</span><button class="btn" id="c-psetup">연결 설정</button>`;
-    const ps = $('#c-psetup'); if (ps) ps.onclick = async ev => { const bt = ev.currentTarget; try { await api('/api/phone-setup', {}); cfgFlash(bt); } catch (err) { toast(err.message, true); } };
-  }
 }
 
 // ---------------- 설정: 분류 버튼 + 바꾸면 바로 저장 ----------------
 /// 버튼판 설정: 이 기기 모든 버튼의 불투명도 (버튼마다 정한 값에 곱함)
 const OP_KINDS = [['icon', '아이콘'], ['text', '글자'], ['image', '그림'], ['key', '버튼'], ['bg', '배경']];
 // 설정은 세 곳: 이 버튼판 / 이 버튼판의 프로필 / 모든 기기 공통
-const CFG_TABS = [['deck', 'grid', '버튼판'], ['profile', 'layers', '프로필'], ['all', 'sliders', '전체']];
+const CFG_TABS = [['make', 'plus', '만들기'], ['deck', 'grid', '버튼판'], ['profile', 'layers', '프로필'], ['all', 'sliders', '전체']];
 const CFG_OLD = { screen: 'deck', font: 'all', image: 'all', phone: 'all', general: 'all' };
 let cfgQ = Promise.resolve();
 const cfgSave = fn => (cfgQ = cfgQ.then(() => save(fn)));
@@ -2847,7 +2846,9 @@ function openSettings() { openCfgSheet('all'); }
 
 function cfgUI(host, close, anim) {
   S.cfgTab = CFG_OLD[S.cfgTab] || S.cfgTab;
-  if (!CFG_TABS.some(t => t[0] === S.cfgTab)) S.cfgTab = 'deck';
+  const inEd = !!host.closest('.ed');   // 버튼 만들기는 편집 화면 오른쪽 칸에서만 (팝업·폰은 + 버튼)
+  const TABS = inEd ? CFG_TABS : CFG_TABS.filter(t => t[0] !== 'make');
+  if (!TABS.some(t => t[0] === S.cfgTab)) S.cfgTab = 'deck';
   const tab = S.cfgTab;
   const d = dev(), v = d.vsd || {}, virt = d.kind === 'virtual', p = prof(), s = S.cfg.settings;
   const row = (lab, inner, cls = '') => `<div class="cf ${cls}"><span class="cfl">${lab}</span><div class="cfc">${inner}</div></div>`;
@@ -2898,9 +2899,8 @@ function cfgUI(host, close, anim) {
         row('이름 보이기', sw('c-labels', s.showLabels !== false)),
         `<button class="btn" id="c-freset" title="버튼마다 따로 정한 글자 설정을 지우고 이 설정으로">모든 버튼에 적용</button>`) +
       sec('연결',
-        (S.local ? `<div class="cf"><span class="cfl">폰 연결</span><div class="cfc" id="c-net"><span class="dim">…</span></div></div>` : '') +
         `<div class="cf wrap"><span class="cfl">주소</span><div class="cfc" id="c-urls"><span class="dim">…</span></div></div>` +
-        row('PIN', `${S.local ? `<b class="pinnow">${esc(s.pin || '')}</b>` : ''}<input class="inp" id="c-pin" inputmode="numeric" maxlength="8" placeholder="새 PIN"><button class="btn" id="c-pinbtn">바꾸기</button>`),
+        row('PIN', `<input class="inp pinin" id="c-pin" inputmode="numeric" maxlength="8" autocomplete="off" spellcheck="false" value="${S.local ? esc(s.pin || '') : ''}" data-now="${S.local ? esc(s.pin || '') : ''}" placeholder="새 PIN (숫자 6~8자리)"><button class="btn" id="c-pinbtn" disabled>바꾸기</button>`),
         `<button class="btn" id="c-logout">모든 기기 로그아웃</button>`) +
       sec('기타',
         (S.local ? row('PC 켜면 실행', sw('c-autostart', false)) : '') +
@@ -2911,11 +2911,12 @@ function cfgUI(host, close, anim) {
   // 같은 분류를 다시 그릴 때는 스크롤 위치 그대로 (분류를 바꿀 때만 맨 위로)
   const keepTop = host.dataset.tab === tab ? host.scrollTop : 0;
   host.dataset.tab = tab;
-  host.innerHTML = `<div class="cftabs">${CFG_TABS.map(([k, ic, t]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${svg(ic)}<span>${t}</span></button>`).join('')}<i class="cfind"></i></div>
+  host.innerHTML = `<div class="cftabs" style="--tn:${TABS.length}">${TABS.map(([k, ic, t]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${svg(ic)}<span>${t}</span></button>`).join('')}<i class="cfind"></i></div>
     ${close ? `<button class="tool cfx" data-x>${svg('close')}</button>` : ''}
-    <div class="cfbody ${anim || ''}">${b}</div>`;
+    <div class="cfbody ${anim || ''}">${tab === 'make' ? '<div class="lib"></div>' : b}</div>`;
+  if (tab === 'make') drawLib($('.cfbody .lib', host));
   // 고른 분류 밑줄이 옆으로 미끄러짐
-  const ti = Math.max(0, CFG_TABS.findIndex(t => t[0] === tab));
+  const ti = Math.max(0, TABS.findIndex(t => t[0] === tab));
   const ind = host.querySelector('.cfind');
   if (ind) { ind.style.setProperty('--ti', host.dataset.ti ?? ti); host.dataset.ti = ti; void ind.offsetWidth; ind.style.setProperty('--ti', ti); }
   // 들어오는 애니메이션은 한 번만 (저장 뒤 화면을 다시 그릴 때 칸을 옮기면 애니메이션이 또 돌아서)
@@ -2924,7 +2925,7 @@ function cfgUI(host, close, anim) {
   setTimeout(() => bodyEl.classList.remove('from-r', 'from-l'), 260);
   const q = sel => $(sel, host);
   const on = (sel, ev, fn) => q(sel)?.addEventListener(ev, fn);
-  const tabIdx = k => CFG_TABS.findIndex(t => t[0] === k);
+  const tabIdx = k => TABS.findIndex(t => t[0] === k);
   $$('[data-tab]', host).forEach(t => t.onclick = () => { const k = t.dataset.tab; if (k === S.cfgTab) return; const dir = tabIdx(k) > tabIdx(S.cfgTab) ? 'from-r' : 'from-l'; S.cfgTab = k; cfgUI(host, close, dir); });
   on('[data-x]', 'click', () => close?.());
   // 슬라이더: 움직이는 동안 숫자만, 놓으면 저장
@@ -3038,10 +3039,12 @@ function cfgUI(host, close, anim) {
       const au = q('#c-autostart'); if (au) au.checked = !!r.autostart;
       drawConn(r);
     }).catch(() => { });
+    on('#c-pin', 'input', e => { const el = e.target; el.value = el.value.replace(/\D/g, ''); q('#c-pinbtn').disabled = !el.value || el.value === el.dataset.now; });
+    on('#c-pin', 'keydown', e => { if (e.key === 'Enter') q('#c-pinbtn').click(); });
     on('#c-pinbtn', 'click', async e => {
-      const val = q('#c-pin').value.trim();
-      if (!/^\d{4,8}$/.test(val)) { const r = q('#c-pin').closest('.cf'); r.classList.remove('bad'); void r.offsetWidth; r.classList.add('bad'); setTimeout(() => r.classList.remove('bad'), 400); return; }
-      if (await save(() => { }, { newPin: val })) { q('#c-pin').value = ''; const pn = q('.pinnow'); if (pn) pn.textContent = val; cfgFlash(e.target); }
+      const pin = q('#c-pin'), val = pin.value.trim();
+      if (!/^\d{6,8}$/.test(val)) { const r = pin.closest('.cf'); r.classList.remove('bad'); void r.offsetWidth; r.classList.add('bad'); setTimeout(() => r.classList.remove('bad'), 400); toast('PIN: 숫자 6~8자리', true); return; }
+      if (await save(() => { }, { newPin: val })) { if (S.local) { pin.dataset.now = val; } else pin.value = ''; e.target.disabled = true; cfgFlash(e.target); }
     });
     // 업데이트: 저장소가 정해져 있을 때만 버튼이 보임. 새 버전이 있으면 '설치'로 바뀜
     const updBtn = q('#c-upd');
