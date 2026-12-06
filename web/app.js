@@ -1796,14 +1796,17 @@ function drawLib(box) {
       <div class="items">${dws.map(d => `<div class="item" draggable="true" data-dw="${esc(d.id)}">
         ${dwIcon(d)}<span>${esc(keyName(d))}</span>
         <button class="dmore" data-dwmenu="${esc(d.id)}" title="고치기·복제·지우기">${svg('pencil')}</button></div>`).join('')}</div></div>` : ''}`;
-  box.innerHTML = `<div class="search"><input class="inp" placeholder="버튼·동작 찾기" value="${esc(libQuery)}" spellcheck="false"></div>
-    <div class="list">${drawerHTML}${groups.map(([name, items]) => `<div class="cat ${libClosed.has(name) && !q ? 'closed' : ''}">
+  // 찾기 칸은 한 번만 만들고 목록만 다시 그림 (칸을 새로 만들면 한글 조합이 끊겨 'ㅊㅣ'처럼 풀림)
+  if (!$('.search input', box)) {
+    box.innerHTML = `<div class="search"><input class="inp" placeholder="버튼·동작 찾기" value="${esc(libQuery)}" spellcheck="false"></div><div class="list"></div>`;
+    const inp = $('input', box);
+    inp.oninput = () => { libQuery = inp.value; drawLib(box); };
+  }
+  $('.list', box).innerHTML = `${drawerHTML}${groups.map(([name, items]) => `<div class="cat ${libClosed.has(name) && !q ? 'closed' : ''}">
       <button data-cat="${esc(name)}">${svg('arrow-down')}${esc(name)}</button>
       <div class="items">${items.map(it => `<div class="item" draggable="true" data-lib="${it.id}">
         <span class="ib ${it.color ? 'c' : ''}" ${it.color ? `style="background:${it.color}"` : ''}>${it.icon ? svg(it.icon) : ''}</span>
-        <span>${esc(it.name)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span></div>`).join('')}</div></div>`).join('')}</div>`;
-  const inp = $('input', box);
-  inp.oninput = () => { libQuery = inp.value; const pos = inp.selectionStart; drawLib(box); const n = $('input', box); n.focus(); n.setSelectionRange(pos, pos); };
+        <span>${esc(it.name)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span></div>`).join('')}</div></div>`).join('')}`;
   $$('[data-cat]', box).forEach(b => b.onclick = () => { const n = b.dataset.cat; libClosed.has(n) ? libClosed.delete(n) : libClosed.add(n); localStorage.setItem('deck.libClosed', JSON.stringify([...libClosed])); b.parentElement.classList.toggle('closed'); });
   $$('[data-lib]', box).forEach(el => {
     el.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'lib:' + el.dataset.lib));
@@ -1992,7 +1995,11 @@ function drawMakerPick(anim) {
   <div class="mfoot"><button class="btn" data-mx>취소</button><span class="sp"></span><button class="btn primary" data-mkdone ${MK.items.length ? '' : 'disabled'}>만들기</button></div>`;
   const add = it => { MK.items.push(it); drawMakerPick(MK.items.length - 1); };
   const inp = $('[data-mq]', box);
-  if (inp) inp.oninput = () => { MK.q = inp.value; const p = inp.selectionStart; drawMakerPick(); const n = $('.makersheet [data-mq]'); n.focus(); n.setSelectionRange(p, p); };
+  // 찾기: 칸을 다시 만들지 않고 목록만 숨김/보임 (다시 만들면 한글 조합이 끊김)
+  if (inp) inp.oninput = () => {
+    MK.q = inp.value; const q2 = MK.q.trim().toLowerCase();
+    $$('[data-app]', box).forEach(b => b.hidden = !!q2 && !b.title.toLowerCase().includes(q2));
+  };
   const url = $('[data-url]', box);
   const addUrl = () => {
     let u = url.value.trim();

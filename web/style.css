@@ -534,7 +534,7 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 .cbox.s { width: 22px; height: 22px; flex-basis: 22px; }
 .cbox:hover { transform: scale(1.08); }
 .cbox:active { transform: scale(.92); }
-.cbox[hidden] { display: none; }
+.cbox[hidden], .mkapp[hidden] { display: none; }
 .cbox > input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 
 /* ===== 설정 세 곳 (버튼판 · 프로필 · 전체) ===== */
@@ -557,6 +557,7 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 .cfsec h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; margin: 8px 0 0; font-size: 12.5px; font-weight: 600; color: var(--accent); }
 .cfsec h4 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cfsec h4 .btn { font-weight: 400; color: var(--text); padding: 4px 10px; font-size: 12.5px; }
+.cfsec h4 .btn.primary { color: #111; font-weight: 600; }   /* 하얀 바탕에 하얀 글자가 되지 않게 */
 .cf { min-height: 35px; padding: 2px 8px; }
 .cfl { flex: 0 0 108px; font-size: 13.5px; color: #cfcfcf; }
 .cfc output { font-size: 13px; }
