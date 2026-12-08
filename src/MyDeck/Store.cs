@@ -23,6 +23,15 @@ namespace MyDeck
         public static readonly string Log = Path.Combine(Data, "deck.log");
         public static readonly string WebView = Path.Combine(Data, "webview2");
 
+        /// 이 PC에만 있는 스크립트: Claude-Scripts 폴더에 먼저, 없으면 예전 자리(홈)
+        public static string UserScript(string sub, string name)
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var p = Path.Combine(home, "Claude-Scripts", sub, name);
+            return File.Exists(p) ? p : Path.Combine(home, name);
+        }
+        public static bool HasPcScript => File.Exists(UserScript("pc-control", "pc.ps1"));
+
         static Paths()
         {
             bool fresh = !File.Exists(Path.Combine(Data, "config.json"));

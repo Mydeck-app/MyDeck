@@ -33,6 +33,7 @@ namespace MyDeck
         IDeck _deck => _decks.Values.FirstOrDefault();
         EditorWindow _editor;
         WF.NotifyIcon _tray;
+        static System.Threading.Timer _memLog;
         WF.ToolStripMenuItem _miShow, _miTop, _miAuto, _miUpd;
         bool _balloonUpdate;   // 지금 뜬 알림이 '새 버전' 알림이면 누를 때 설치
 
@@ -52,6 +53,17 @@ namespace MyDeck
             Icons.Load();
             State.Start();
             Audio.StartMicWatch();
+            // 메모리 기록 (누수 찾기, 30분마다): 전체 · .NET · 핸들
+            _memLog = new System.Threading.Timer(_ =>
+            {
+                try
+                {
+                    using var me = System.Diagnostics.Process.GetCurrentProcess();
+                    var gi = GC.GetGCMemoryInfo();
+                    Log.Write($"메모리 전체 {me.PrivateMemorySize64 >> 20}MB · .NET {GC.GetTotalMemory(false) >> 20}MB (힙 {gi.HeapSizeBytes >> 20}MB, GC {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}) · 핸들 {me.HandleCount} · 스레드 {me.Threads.Count}");
+                }
+                catch { }
+            }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(30));
             var server = new Server
             {
                 PickFile = () => Dispatcher.Invoke(() =>

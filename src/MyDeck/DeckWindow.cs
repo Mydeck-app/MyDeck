@@ -1717,7 +1717,7 @@ namespace MyDeck
         }
 
         // ---------- 누르기 ----------
-        async void Press(Key k, string how)
+        async void Press(Key k, string how, int secs = 0)
         {
             var b = k.Data;
             var id = b.Str("id");
@@ -1742,10 +1742,11 @@ namespace MyDeck
                 if (t == "pageIndicator" || t == "none") return;
                 if (t == "rgb" && a.Str("mode") == "pick") { ColorPick.Show(this); return; }
                 if (t == "deck" && (a.Str("device") == "" || a.Str("device") == DeviceId)) { HideDeck(); return; }
+                if (t == "timer" && how == "press" && secs == 0 && Timers.Pick(a) && Timers.IsIdle(id)) { TimerPick.Show(this, Labels.TimerName(b), Timers.Default(id, a), v => Press(k, "press", v)); return; }
             }
             var folder = InFolder ? _folders[^1] : "";
             k.Busy(true);
-            var res = await Task.Run(() => Runner.Press(id, how, folder, DeviceId, "PC"));
+            var res = await Task.Run(() => Runner.Press(id, how, folder, DeviceId, "PC", secs));
             k.Busy(false);
             k.Flash(res.ok);
             if (!res.ok) Toast(res.message, true);
@@ -2821,7 +2822,7 @@ namespace MyDeck
                 string icon = b.Str("icon"), image = b.Str("image"), color = b.Str("color", Defaults.KeyColor), label = b.Str("label");
                 if (on)
                 {
-                    if (st.Str("icon") != "") { icon = st.Str("icon"); image = ""; }
+                    if (st.Str("icon") != "") icon = st.Str("icon");   // 상태 2 아이콘은 그림이 없을 때만 보임 (넣은 그림은 그대로)
                     if (st.Str("image") != "") image = st.Str("image");
                     if (st.Str("color") != "") color = st.Str("color");
                     if (st.Str("label") != "") label = st.Str("label");
@@ -2907,8 +2908,8 @@ namespace MyDeck
                 }
 
                 // 이미지 크기·위치 (설정 칸의 이미지 크기 50~300%, 좌우·위아래 -50~50%)
-                double iz = Math.Clamp(b.Int("imageZoom", 100), 50, 300) / 100.0;
-                double ix = Math.Clamp(b.Num("imageX", 0), -50, 50) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -50, 50) / 100.0;
+                double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
+                double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
                 void Place(FrameworkElement el)
                 {
                     if (iz == 1 && ix == 0 && iy == 0) return;
@@ -3039,8 +3040,95 @@ namespace MyDeck
             }
             if (type == "mv" && MvSlotCmds.Contains(a.Str("cmd")) && label == "") return "{mvname}";
             if (type == "rgb" && a.Str("mode") == "now") return label != "" ? label + " {rgbnow}" : "{rgbnow}";
+            if (type == "timer") return label != "" ? label + " {timer}" : "{timer}";
+            if (type == "stat")
+            {
+                string With(string head, string tok) => (label != "" ? label : head) is var h && h != "" ? h + " " + tok : tok;
+                return a.Str("show", "all") switch
+                {
+                    "output" => With("", "{output}"),
+                    "input" => With("", "{input}"),
+                    "cpu" => With("CPU", "{cpu}%"),
+                    "gpu" => With("GPU", "{gpu}%"),
+                    "gputemp" => With("GPU", "{gputemp}°"),
+                    "cputemp" => With("CPU", "{cputemp}°"),
+                    "cpuclock" => With("CPU", "{cpuclock}"),
+                    "gpuclock" => With("GPU", "{gpuclock}"),
+                    "ram" => With("RAM", "{ram}%"),
+                    "net" => "↓ {down}\n↑ {up}",
+                    "cpuAll" or "gpuAll" or "ramAll" => "{statall}",
+                    _ => "{statall}",
+                };
+            }
             return label;
         }
+
+        // ---------- 타이머·PC 상태 ----------
+        static readonly string[] GenericDev = { "스피커", "Speakers", "Speaker", "마이크", "Microphone", "헤드폰", "Headphones", "헤드셋", "Headset",
+            "Headset Earphone", "Headset Microphone", "이어폰", "Earphones", "라인", "Line", "디지털 오디오", "Digital Audio", "마이크 배열", "Microphone Array" };
+        /// 장치 이름에서 보여 줄 부분: 윈도우에서 이름을 바꿨으면 그 이름(괄호 앞), 아니면 괄호 안 제품명. "스피커(3- FiiO KA13)" → "FiiO KA13", "1 (FiiO KA13)" → "1"
+        public static string DevShort(string name)
+        {
+            name ??= "";
+            var m = System.Text.RegularExpressions.Regex.Match(name, @"^(.*?)\s*\((?:\d+-\s*)?(.+)\)\s*$");
+            if (!m.Success) return name.Trim();
+            var head = m.Groups[1].Value.Trim();
+            return head == "" || GenericDev.Any(g => g.Equals(head, StringComparison.OrdinalIgnoreCase)) ? m.Groups[2].Value.Trim() : head;
+        }
+        static JsonNode Stat => State.Current["stat"];
+        static string Pct(string k) { var v = Stat.Int(k, -1); return v < 0 ? "-" : v.ToString(); }
+        public static JsonNode TimerOf(JsonNode key) => State.Current["timer"]?[key.Str("id")];
+        public static string TimerText(JsonNode key)
+        {
+            var t = TimerOf(key);
+            if (t == null) return Timers.Fmt(Timers.Default(key.Str("id"), key["action"]));
+            return t.Bool("done") ? "완료" : Timers.Fmt(t.Int("left", 0));
+        }
+        /// 시간 고르기 창 제목: 버튼 이름에서 {timer} 뺀 것
+        public static string TimerName(JsonNode key) => key.Str("label").Replace("{timer}", "").Trim() is { Length: > 0 } n ? n : "타이머";
+        /// 끝나서 확인 기다리는 타이머: 깜빡임 켜진 차례면 true
+        public static bool TimerDone(JsonNode key, out bool lit) { var t = TimerOf(key); lit = t.Bool("blink"); return t.Bool("done"); }
+        /// 버튼 아래부터 채우는 양 (0~100, 없으면 -1): 타이머 남은 시간, CPU·GPU·RAM
+        public static int Meter(JsonNode key)
+        {
+            var a = key["action"];
+            switch (a.Str("type"))
+            {
+                case "timer":
+                    var t = TimerOf(key);
+                    if (t == null) return -1;
+                    if (t.Bool("done")) return t.Bool("blink") ? 100 : 0;   // 끝: 버튼 전체가 깜빡임
+                    int total = Math.Max(1, t.Int("total", 1));
+                    return (int)Math.Round(Math.Clamp(t.Int("left", 0) * 100.0 / total, 0, 100));
+                case "stat":
+                    var k = a.Str("show", "all") switch { "cpu" or "cpuAll" => "cpu", "gpu" or "gpuAll" => "gpu", "ram" or "ramAll" => "ram", "gputemp" => "gpuTemp", "cputemp" => "cpuTemp", _ => null };
+                    return k == null ? -1 : Math.Clamp(Stat.Int(k, -1), -1, 100);
+            }
+            return -1;
+        }
+        /// 여러 줄로 보여 주는 PC 상태 버튼인지 (전체 · CPU · GPU · RAM)
+        public static bool IsStatPanel(JsonNode a) => a.Str("type") == "stat" && a.Str("show", "all") is "all" or "cpuAll" or "gpuAll" or "ramAll";
+        static string Clock(int mhz) => mhz < 0 ? "-" : mhz >= 1000 ? $"{mhz / 1000.0:0.00}GHz" : $"{mhz}MHz";
+        static string Deg(string k) => Stat.Int(k, -1) < 0 ? "-" : Stat.Int(k, -1) + "°";
+        public static List<(string name, string value)> StatRows(string show) => show switch
+        {
+            "cpuAll" => new() { ("CPU", Pct("cpu") + "%"), ("온도", Deg("cpuTemp")), ("클럭", Clock(Stat.Int("cpuMhz", -1))) },
+            "gpuAll" => new() { ("GPU", Stat.Int("gpu", -1) < 0 ? "-" : Pct("gpu") + "%"), ("온도", Deg("gpuTemp")), ("클럭", Clock(Stat.Int("gpuClock", -1))) },
+            "ramAll" => new() { ("RAM", Stat.Int("ram", -1) < 0 ? "-" : Pct("ram") + "%"), ("사용", Stat.Int("ram", -1) < 0 ? "-" : $"{Stat.Num("ramUsed", 0):0.#}/{Stat.Num("ramTotal", 0):0}G"),
+                ("속도", Stat.Int("ramMts", -1) < 0 ? "-" : Stat.Int("ramMts", -1) + "MT") },
+            _ => StatRows(),
+        };
+        /// CPU·GPU·RAM 버튼 맨 위 작은 제품 이름 (없으면 "")
+        public static string StatTitle(string show) => show switch { "cpuAll" => Stat.Str("cpuName"), "gpuAll" => Stat.Str("gpuName"), "ramAll" => Stat.Str("ramName"), _ => "" };
+        /// PC 상태 '전체' 버튼의 줄들
+        public static List<(string name, string value)> StatRows() => new()
+        {
+            ("출력", DevShort(State.Current.Str("output")) is var o && o != "" ? o : "-"),
+            ("입력", DevShort(State.Current.Str("input")) is var i && i != "" ? i : "-"),
+            ("CPU", Pct("cpu") + "%"),
+            ("GPU", Stat.Int("gpu", -1) < 0 ? "-" : Pct("gpu") + "%" + (Stat.Int("gpuTemp", -1) >= 0 ? $" {Pct("gpuTemp")}°" : "")),
+            ("RAM", Stat.Int("ram", -1) < 0 ? "-" : Pct("ram") + "%"),
+        };
 
         public static string Fill(string label, JsonNode key, int sliderValue, string page)
         {
@@ -3057,7 +3145,13 @@ namespace MyDeck
             int mic = a.Str("type") == "slider" && tg == "mic" ? sliderValue : State.Current.Int("micVol", -1);
             return label.Replace("{volume}", N(vol)).Replace("{micvolume}", N(mic)).Replace("{brightness}", N(bri))
                 .Replace("{contrast}", N(con)).Replace("{sitevolume}", N(site)).Replace("{tilevolume}", N(tile)).Replace("{page}", page ?? "")
-                .Replace("{rgbnow}", State.Current.Str("rgbNow") is var rn && rn != "" ? rn : "-");
+                .Replace("{rgbnow}", State.Current.Str("rgbNow") is var rn && rn != "" ? rn : "-")
+                .Replace("{timer}", a.Str("type") == "timer" && label.Contains("{timer}") ? TimerText(key) : "-")
+                .Replace("{output}", DevShort(State.Current.Str("output"))).Replace("{input}", DevShort(State.Current.Str("input")))
+                .Replace("{cpu}", Pct("cpu")).Replace("{gpu}", Pct("gpu")).Replace("{gputemp}", Pct("gpuTemp")).Replace("{cputemp}", Pct("cpuTemp"))
+                .Replace("{cpuclock}", Clock(Stat.Int("cpuMhz", -1))).Replace("{gpuclock}", Clock(Stat.Int("gpuClock", -1))).Replace("{ram}", Pct("ram"))
+                .Replace("{down}", Stats.Speed(Stat.Int("down", -1))).Replace("{up}", Stats.Speed(Stat.Int("up", -1)))
+                .Replace("{statall}", label.Contains("{statall}") ? string.Join("|", StatRows(a.Str("show", "all")).Select(r => r.value)) : "");
         }
     }
 }

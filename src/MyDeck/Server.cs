@@ -234,7 +234,7 @@ namespace MyDeck
                     {
                         ["urls"] = new JsonArray(Urls().Select(u => (JsonNode)u).ToArray()),
                         // 기상·취침 스크립트가 있는지 (버튼 목록에 넣을지)
-                        ["pc"] = System.IO.File.Exists(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "pc.ps1")),
+                        ["pc"] = Paths.HasPcScript,
                         ["remote"] = new JsonArray(RemoteUrls().Select(u => (JsonNode)u).ToArray()),
                         ["lan"] = LanEnabled, ["local"] = r.Local,
                     };
@@ -337,7 +337,7 @@ namespace MyDeck
                     Send(ctx, 200, new JsonObject { ["ok"] = true });
                     return;
                 case "/api/press":   // {key, how: press|double|hold, folder(자동 폴더 키), device}
-                    var res = Runner.Press(body.Str("key"), body.Str("how", "press"), body.Str("folder"), body.Str("device"), r.Local ? "PC" : r.Ip);
+                    var res = Runner.Press(body.Str("key"), body.Str("how", "press"), body.Str("folder"), body.Str("device"), r.Local ? "PC" : r.Ip, body.Int("secs", 0));
                     Send(ctx, 200, new JsonObject { ["ok"] = res.ok, ["message"] = res.message });
                     return;
                 case "/api/undo":   // Ctrl+Z / Ctrl+Y: 설정 한 단계 되돌리기·다시하기 {redo}
@@ -525,7 +525,7 @@ namespace MyDeck
                 void W(string s) { var b = Encoding.UTF8.GetBytes(s); o.Write(b, 0, b.Length); o.Flush(); }
                 W($"event: hello\ndata: {Store.I.Version}\n\n");
                 W($"event: state\ndata: {State.Current.ToJsonString()}\n\n");
-                while (true)
+                while (!q.IsCompleted)
                 {
                     if (q.TryTake(out var msg, 20000))
                     {
@@ -612,7 +612,12 @@ namespace MyDeck
         void Broadcast(string ev, string data)
         {
             var msg = $"event: {ev}\ndata: {data}\n\n";
-            foreach (var q in _subs.Values) q.Add(msg);
+            foreach (var (id, q) in _subs)
+            {
+                // 받아 가지 않는 연결 (폰이 잠들어 연결만 붙어 있는 경우 등): 쌓이기만 하니 끊음 → 다시 연결하면 새로 받음
+                if (q.Count > 300) { _subs.TryRemove(id, out _); try { q.CompleteAdding(); } catch { } continue; }
+                try { q.Add(msg); } catch (InvalidOperationException) { }
+            }
         }
 
         // ---------------- 응답 ----------------

@@ -11,7 +11,7 @@ using Microsoft.Win32;
 namespace MyDeck
 {
     /// 모니터 밝기·명암 (DDC/CI). 모니터는 명령 처리가 느려서 값은 캐시해 두고 몇 초마다만 읽음.
-    static class Display
+    static partial class Display
     {
         public const byte Brightness = 0x10, Contrast = 0x12;
         public record Mon(string Key, string Name);

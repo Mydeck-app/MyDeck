@@ -92,7 +92,7 @@ namespace MyDeck
 
         public static JsonObject Config()
         {
-            bool hasPc = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "pc.ps1"));
+            bool hasPc = Paths.HasPcScript;
             var main = new JsonArray();
             int p = 0;
             if (hasPc)

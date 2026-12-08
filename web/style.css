@@ -52,11 +52,11 @@ svg.i { display: block; fill: none; stroke: currentColor; stroke-linecap: round;
 .deck { flex: 1; overflow: hidden; position: relative; padding: 12px; display: flex; flex-direction: column; min-height: 0; }
 .grid.ghost { pointer-events: none; }
 .grid { will-change: transform; }
-.grid { display: grid; gap: var(--gap, 8px); grid-template-columns: repeat(var(--cols), var(--tile)); grid-auto-rows: var(--tile);
+.grid { display: grid; gap: var(--gap, 8px); grid-template-columns: repeat(var(--cols), var(--tile)); grid-auto-rows: var(--tileH, var(--tile));
   margin: auto; position: relative; }
 .grid.bgimg { background-size: cover; background-position: center; border-radius: 10px; }
 .bgfix { position: absolute; pointer-events: none; background-size: cover; background-position: center; border-radius: 10px; }
-.key { position: relative; width: var(--tile); height: var(--tile); border-radius: var(--r); background: var(--fxbg, linear-gradient(transparent, transparent)), var(--cbg, var(--c, var(--key))); color: var(--fg, #f0f0f0);
+.key { position: relative; width: var(--tile); height: var(--tileH, var(--tile)); border-radius: var(--r); background: var(--fxbg, linear-gradient(transparent, transparent)), var(--cbg, var(--c, var(--key))); color: var(--fg, #f0f0f0);
   box-shadow: var(--bs, none); opacity: var(--ko, 1);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6%; padding: 6%; overflow: hidden; touch-action: none; }
 .key.clear { background: var(--fxbg, linear-gradient(transparent, transparent)), transparent; }
@@ -692,3 +692,61 @@ body.libdragging .ed .key.slot::after { opacity: .9; transform: none; color: var
 /* 꽉 채우기 그림: 칸(img)은 버튼 자리에 두고, 칸 안에서 그림을 옮김 (칸째 옮기면 브라우저가 칸 크기로 자른 끝이 보여서 빈 곳이 생김) */
 .key.cover .ico img { transform: scale(var(--iz, 1));
   object-position: calc(50% + var(--ixn, 0) * var(--tile, 90px) / 100 / var(--iz, 1)) calc(50% + var(--iyn, 0) * var(--tile, 90px) / 100 / var(--iz, 1)); }
+
+/* 타이머 남은 시간 · PC 상태 사용률 채움 */
+.key .fill.tfill { background: rgba(59,130,246,.35); transition: height .4s linear; }
+.key .fill.hot { background: rgba(239,68,68,.35); }
+.key .lbl { white-space: pre-line; }
+/* PC 상태 '전체': 이름 · 값 줄 */
+.key.statk .stats { position: relative; display: grid; grid-template-columns: auto 1fr; align-content: center; gap: 0 6px; width: 100%; height: 100%;
+  padding: 7%; box-sizing: border-box; font-family: var(--kfont, var(--uifont)); font-size: clamp(7px, calc(var(--tile, 90px) * .105), 13px); line-height: 1.32; color: var(--lc); opacity: var(--top, 1); }
+.key.statk .stats i { font-style: normal; opacity: .55; }
+.key.statk .stats em { grid-column: 1 / -1; font-style: normal; font-size: .72em; opacity: .5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: .2em; }
+.key.statk .stats b { font-weight: 600; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* 보기 화면 위 막대: 페이지 점은 막대 가운데 */
+.top .pager { flex: 1; padding: 0; min-height: 0; min-width: 0; }
+.top .pager[hidden] { display: block; visibility: hidden; }
+/* 폰 보기 화면: 막대는 아래(엄지 쪽), 위는 상태 표시줄 그늘만 비움 → 버튼판이 화면을 채움 */
+@media (max-width: 699px) {
+  body:not(.edit) #app { padding-top: calc(env(safe-area-inset-top) + 4px); }
+  body:not(.edit) #app > .top { order: 3; border-bottom: 0; border-top: 1px solid var(--line); }
+  body:not(.edit) #app > .deck { order: 2; padding: 4px; }
+  body:not(.edit) #app > .top { height: 42px; }
+  body:not(.edit) #app > .offline { order: 1; }
+}
+/* 아이폰 홈 화면 앱: iOS 26이 상태 표시줄 아래를 흐리게 덮음 → 그만큼 더 띄움 */
+@media (max-width: 699px) and (display-mode: standalone) {
+  body:not(.edit) #app { padding-top: calc(env(safe-area-inset-top) + 22px); }
+}
+
+.key.statk.rows3 .stats { font-size: clamp(9px, calc(var(--tile, 90px) * .112), 16px); line-height: 1.45; padding: 7% 6%; }
+.key.statk .fill { z-index: 0; }
+
+/* 타이머: 끝나면 깜빡임 (켜짐 차례에 버튼 전체 주황) */
+.key .fill.tdone { background: rgba(245,115,33,.75); }
+/* 타이머 시간 고르기 */
+.tpsheet .sheet { max-width: 380px; }
+.tpick { padding: 14px 16px 16px; }
+.tp-head { font-weight: 600; font-size: 14px; color: var(--dim); }
+.tp-big { text-align: center; font-size: 40px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0 12px; }
+.tp-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.tp-col { display: flex; flex-direction: column; gap: 6px; }
+.tp-col > button { height: 40px; border-radius: 8px; background: var(--bg4); display: flex; align-items: center; justify-content: center; touch-action: none; }
+.tp-col > button:active { background: #353535; }
+.tp-col label { display: flex; align-items: baseline; justify-content: center; gap: 4px; }
+.tp-col input { width: 3.2em; text-align: right; font-size: 18px; font-weight: 600; background: transparent; border: 0; border-bottom: 1px solid var(--line2); padding: 4px 0; -moz-appearance: textfield; }
+.tp-col input::-webkit-inner-spin-button, .tp-col input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.tp-col label span { color: var(--dim); font-size: 13px; }
+.tp-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.tp-chips button { padding: 7px 12px; border-radius: 8px; background: var(--bg4); font-size: 13px; }
+.tp-chips button:active { background: #353535; }
+.tp-go { width: 100%; padding: 12px 0; border-radius: 8px; background: var(--accent); color: #151515; font-weight: 700; font-size: 15px; }
+/* 타이머 끝 알림 */
+.talert { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
+.ta-box { background: var(--bg2); border: 1px solid var(--line2); border-radius: 14px; padding: 22px 22px 18px; min-width: 240px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  animation: ta-pulse 1.6s ease-in-out infinite; }
+.ta-box b { font-size: 20px; }
+.ta-box span { color: var(--dim); font-variant-numeric: tabular-nums; }
+.ta-box button { margin-top: 10px; width: 100%; padding: 12px 0; border-radius: 8px; background: var(--accent); color: #151515; font-weight: 700; font-size: 15px; }
+@keyframes ta-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(245,115,33,.0); } 50% { box-shadow: 0 0 0 6px rgba(245,115,33,.45); } }

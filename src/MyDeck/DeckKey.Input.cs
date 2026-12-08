@@ -17,7 +17,7 @@ namespace MyDeck
         bool Repeats => Data.Bool("repeat") && !IsSlider && !HasHold;
         bool HasDouble => Data["logic"]?["double"] is JsonObject;
         bool HasHold => Data["logic"]?["hold"] is JsonObject || Data.Str("id") == "__back"
-                     || (A.Str("type") == "program" && A.Str("hold", "none") != "none");
+                     || (A.Str("type") == "program" && A.Str("hold", "none") != "none") || A.Str("type") == "timer";
         int Step => Math.Clamp(A.Int("step", 2), 1, 20);
         int CurVol => _localVol >= 0 ? _localVol : DeckWindow.LevelOf(A);
         public bool IsSliderKey => IsSlider;

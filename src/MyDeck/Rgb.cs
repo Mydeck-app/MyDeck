@@ -178,7 +178,7 @@ namespace MyDeck
                 try
                 {
                     var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                    var py = Path.Combine(home, "rgb_tool.py");
+                    var py = Paths.UserScript("rgb-monitor", "rgb_tool.py");
                     var m = File.Exists(py) ? Regex.Match(File.ReadAllText(py), @"ORDER\s*=\s*\[([^\]]*)\]") : Match.Empty;
                     var old = m.Success ? Regex.Matches(m.Groups[1].Value, @"'([^']+)'|""([^""]+)""").Select(q => q.Groups[1].Success ? q.Groups[1].Value : q.Groups[2].Value).ToList() : new List<string>();
                     Put("order", new JsonArray(old.Select(x => (JsonNode)x).ToArray()));

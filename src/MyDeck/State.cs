@@ -106,12 +106,14 @@ namespace MyDeck
             var keys = Model.AllKeys(cfg).Select(x => x.key)
                 .Concat(dyn.Select(kv => kv.Value?["items"]).OfType<JsonArray>().SelectMany(a => a.OfType<JsonObject>())).ToList();
 
-            bool needProcs = false, needDisplay = false;
+            bool needProcs = false, needDisplay = false, needStats = false, needTimer = false;
             foreach (var k in keys)
             {
                 var a = k["action"]; var at = a.Str("type"); var tg = a.Str("target"); var lb = k.Str("label");
                 if (k["state"].Str("source") == "appRunning" || at == "program" || at == "close" || at == "rgb") needProcs = true;
-                if (at == "display" || tg == "brightness" || tg == "contrast" || lb.Contains("{brightness}") || lb.Contains("{contrast}")) needDisplay = true;
+                if (at == "stat") needStats = true;
+                if (at == "timer") needTimer = true;
+                if (at == "display" || at == "monitor" || tg == "brightness" || tg == "contrast" || lb.Contains("{brightness}") || lb.Contains("{contrast}")) needDisplay = true;
             }
            
             if (needDisplay && DateTime.Now - _displayAt > TimeSpan.FromSeconds(5)) { _displayAt = DateTime.Now; try { Display.ReadAll(); } catch { } }
@@ -191,6 +193,10 @@ namespace MyDeck
             var site = Site.Snapshot();
             if (site != null) obj["site"] = site;
             if (dyn.Count > 0) obj["dyn"] = dyn;
+            var timers = Timers.Snapshot();
+            if (timers != null) obj["timer"] = timers;
+            if (needTimer && Timers.LastAll() is { Count: > 0 } tl) obj["timerLast"] = tl;
+            if (needStats) { try { obj["stat"] = Stats.Snapshot(); } catch (Exception e) { Log.Write("stat: " + e.Message); } }
            
             var s = obj.ToJsonString();
             if (s == _last) return;
@@ -207,7 +213,8 @@ namespace MyDeck
                 case "audioOut": return !Has(_outs, a.Str("device"));
                 case "audioIn": return !Has(_ins, a.Str("device"));
                 case "mic": return _ins.Count == 0;
-                case "display": return !MonOk(a.Str("monitor", "all"), mons);
+                case "display":
+                case "monitor": return !MonOk(a.Str("monitor", "all"), mons);
                 case "mv": return mvs == null;
                 case "siteVol": return !Site.Has(a.Str("site", "all"));
                 case "rgb": return !Rgb.Available || !_procs.Contains("OpenRGB");
@@ -238,7 +245,7 @@ namespace MyDeck
     /// 키 누르기 (PC 창 / 폰 공통). how: press | double | hold
     static class Runner
     {
-        public static (bool ok, string message) Press(string keyId, string how, string folderId, string device, string who)
+        public static (bool ok, string message) Press(string keyId, string how, string folderId, string device, string who, int secs = 0)
         {
             var k = Store.I.FindKey(keyId) ?? Dyn.Find(folderId, keyId);
             if (k == null) return (false, "키 없음 (설정 변경됨)");
@@ -253,12 +260,19 @@ namespace MyDeck
                 var main = k["action"];
                 if (act == null && main.Str("type") == "program" && main.Str("hold", "none") != "none")
                     act = new JsonObject { ["type"] = "close", ["path"] = main.Str("process") != "" ? main.Str("process") : main.Str("path"), ["force"] = main.Str("hold") == "kill" };
+                // 타이머를 길게 누르면 처음으로
+                if (act == null && main.Str("type") == "timer") act = new JsonObject { ["type"] = "timerReset" };
             }
             else if (State.IsOn(k) && st?["action"] is JsonObject a2 && a2.Str("type", "none") != "none") act = a2;
             if (act == null) return (false, "이 누르기 방식에 지정된 동작 없음");
             try
             {
-                var msg = Actions.Run(act, 0, device);
+                var msg = act.Str("type") switch
+                {
+                    "timer" => Timers.Press(k.Str("id"), act, k.Str("label").Replace("{timer}", "").Trim(), how == "press" ? secs : 0),
+                    "timerReset" => Timers.Reset(k.Str("id")),
+                    _ => Actions.Run(act, 0, device),
+                };
                 if (how == "press" && st.Str("source") == "toggle") State.Flip(k.Str("id"));
                 Log.Write($"[{who}] {k.Str("label")} ({how}) => OK {msg}");
                 return (true, msg);

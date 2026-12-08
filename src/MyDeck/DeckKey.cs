@@ -87,7 +87,7 @@ namespace MyDeck
             string icon = b.Str("icon"), image = b.Str("image"), color = b.Str("color", Defaults.KeyColor), label = b.Str("label");
             if (on)
             {
-                if (st.Str("icon") != "") { icon = st.Str("icon"); image = ""; }
+                if (st.Str("icon") != "") icon = st.Str("icon");   // 상태 2 아이콘은 그림이 없을 때만 보임 (넣은 그림은 그대로)
                 if (st.Str("image") != "") image = st.Str("image");
                 if (st.Str("color") != "") color = st.Str("color");
                 if (st.Str("label") != "") label = st.Str("label");
@@ -109,7 +109,7 @@ namespace MyDeck
         string StateSig()
         {
             var r = Resolve();
-            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}";
+            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}";
         }
         string _stSig;
         double _builtSize = -1;
@@ -313,7 +313,49 @@ namespace MyDeck
                 _fillH = Math.Max(0, CurVol) / 100.0 * s;
                 _fillCol = Light(bg) ? new Color4(0, 0, 0, 40 / 255f) : new Color4(1, 1, 1, 38 / 255f);
             }
-            else _fillH = 0;
+            else
+            {
+                // 타이머 남은 시간, CPU·GPU·RAM 사용률: 버튼 아래부터 채움
+                int meter = Labels.Meter(b);
+                _fillH = meter > 0 ? meter / 100.0 * s : 0;
+                _fillCol = A.Str("type") == "timer" && Labels.TimerDone(b, out _) ? new Color4(0.96f, 0.45f, 0.13f, 0.75f)
+                         : A.Str("type") == "timer" ? (Light(bg) ? new Color4(0, 0, 0, 0.19f) : new Color4(0.23f, 0.51f, 0.96f, 0.35f))
+                         : meter >= 90 ? new Color4(0.94f, 0.27f, 0.27f, 0.35f) : Light(bg) ? new Color4(0, 0, 0, 40 / 255f) : new Color4(1, 1, 1, 38 / 255f);
+            }
+            // PC 상태 '전체': 아이콘 대신 이름·값 줄
+            if (Labels.IsStatPanel(A))
+            {
+                var rows = Labels.StatRows(A.Str("show", "all"));
+                var title = s >= 48 ? Labels.StatTitle(A.Str("show", "all")) : "";
+                var fam = Gpu.Family(g.Str("font") != "" ? g.Str("font") + ", Segoe UI Variable Text, Segoe UI, Malgun Gothic" : "Segoe UI Variable Text, Segoe UI, Malgun Gothic");
+                float fsz = (float)Math.Clamp(s * (rows.Count <= 3 ? (title != "" ? 0.12 : 0.13) : 0.105), 7, 16), pad = (float)Math.Max(4, s * 0.07);
+                float rowTop = pad;
+                if (title != "")
+                {
+                    // 제품 이름: 맨 위 작은 흐린 글씨, 길면 … 으로 자름
+                    float tsz = (float)Math.Clamp(s * 0.09, 7, 12);
+                    var ft = Gpu.Fmt(fam, tsz, 400);
+                    var lt = Gpu.DW.CreateTextLayout(title, ft, s - pad * 2, tsz * 2);
+                    lt.WordWrapping = WordWrapping.NoWrap;
+                    Trim(lt, ft);
+                    _content.Add(new TextC { Layout = lt, At = new Vector2(pad, pad * 0.8f), Color = textCol, Opacity = 0.5f * textOp });
+                    rowTop = pad * 0.8f + tsz * 1.45f;
+                }
+                float rh = (float)((s - rowTop - pad) / rows.Count);
+                var fn = Gpu.Fmt(fam, fsz, 400); var fv = Gpu.Fmt(fam, fsz, 600);
+                float nameW = Math.Min((s - pad * 2) * 0.36f, Gpu.TextWidth("출력", fn) + 4);
+                for (int r = 0; r < rows.Count; r++)
+                {
+                    float y = rowTop + rh * r + (rh - fsz * 1.35f) / 2;
+                    var ln = Gpu.DW.CreateTextLayout(rows[r].name, fn, nameW, rh);
+                    _content.Add(new TextC { Layout = ln, At = new Vector2(pad, y), Color = textCol, Opacity = 0.55f * textOp });
+                    var lv = Gpu.DW.CreateTextLayout(rows[r].value, fv, s - pad * 2 - nameW - 2, rh);
+                    lv.TextAlignment = TextAlignment.Trailing; lv.WordWrapping = WordWrapping.NoWrap;
+                    Trim(lv, fv);
+                    _content.Add(new TextC { Layout = lv, At = new Vector2(pad + nameW + 2, y), Color = textCol, Opacity = textOp });
+                }
+                return;
+            }
 
             var family = Gpu.Family(g.Str("font") != "" ? g.Str("font") + ", Segoe UI Variable Text, Segoe UI, Malgun Gothic" : "Segoe UI Variable Text, Segoe UI, Malgun Gothic");
             int weight = g.Bool("fontBold") ? 700 : 500;
@@ -328,8 +370,8 @@ namespace MyDeck
                 _content.Add(new TextC { Layout = l, At = new Vector2(4, (float)(s * 0.045)), Color = textCol, Opacity = 0.6f * textOp });
             }
 
-            double iz = Math.Clamp(b.Int("imageZoom", 100), 50, 300) / 100.0;
-            double ix = Math.Clamp(b.Num("imageX", 0), -50, 50) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -50, 50) / 100.0;
+            double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
+            double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
             var file = image != "" ? Paths.IconFile(image) : null;
             if (file != null && file.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) file = null;
 
@@ -468,7 +510,8 @@ namespace MyDeck
         {
             try
             {
-                var sign = Gpu.DW.CreateEllipsisTrimmingSign(f);
+                // 글자판이 자기 몫을 따로 잡아 두므로 우리 몫은 바로 놓음 (안 놓으면 다시 그릴 때마다 쌓임 = 메모리 누수)
+                using var sign = Gpu.DW.CreateEllipsisTrimmingSign(f);
                 l.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, sign);
             }
             catch { }

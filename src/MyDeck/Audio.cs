@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace MyDeck
 {
     /// 윈도우 Core Audio로 직접 출력 장치 전환 / 볼륨 / 음소거 / 마이크를 다룸
-    static class Audio
+    static partial class Audio
     {
         public record Device(string Id, string Name);
 

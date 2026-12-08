@@ -88,6 +88,17 @@ namespace MyDeck
                         catch (Exception e) { throw new Exception($"{i + 1}번째 단계 실패: {e.Message}"); }
                     }
                     return $"매크로 {steps.Count}단계 완료" + (last != "" ? " · " + last : "");
+                case "monitor": return MonitorActions.Monitor(a);
+                case "screen": return MonitorActions.Screen(a);
+                case "power": return Power.Run(a);
+                case "appVol": return Audio.AppVolume(a);
+                case "appOut": return Audio.AppOutput(a);
+                case "radio": return Radios.Run(a);
+                case "tool": return ScreenTools.Run(a);
+                case "timer":
+                case "timerReset":
+                    throw new Exception("타이머는 버튼에서만");
+                case "stat":
                 case "page":
                 case "folder":
                 case "none":

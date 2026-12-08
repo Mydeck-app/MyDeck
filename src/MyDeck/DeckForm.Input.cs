@@ -747,7 +747,7 @@ namespace MyDeck
         }
 
         // ---------- 누르기 ----------
-        internal async void Press(KeyItem k, string how)
+        internal async void Press(KeyItem k, string how, int secs = 0)
         {
             var b = k.Data;
             var id = b.Str("id");
@@ -772,10 +772,11 @@ namespace MyDeck
                 if (t == "pageIndicator" || t == "none") return;
                 if (t == "rgb" && a.Str("mode") == "pick") { ColorPick.Show(this); return; }
                 if (t == "deck" && (a.Str("device") == "" || a.Str("device") == DeviceId)) { HideDeck(); return; }
+                if (t == "timer" && how == "press" && secs == 0 && Timers.Pick(a) && Timers.IsIdle(id)) { TimerPick.Show(this, Labels.TimerName(b), Timers.Default(id, a), v => Press(k, "press", v)); return; }
             }
             var folder = InFolder ? _folders[^1] : "";
             k.Busy = true; Invalidate2();
-            var res = await Task.Run(() => Runner.Press(id, how, folder, DeviceId, "PC"));
+            var res = await Task.Run(() => Runner.Press(id, how, folder, DeviceId, "PC", secs));
             k.Busy = false;
             k.Flash(res.ok);
             Invalidate2();
