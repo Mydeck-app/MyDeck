@@ -48,6 +48,208 @@ namespace MyDeck
         /// 아이콘 도형 (그래픽카드 버튼판용)
         internal static Geometry GeometryOf(string name) => !string.IsNullOrEmpty(name) && Map.TryGetValue(name, out var g) ? g : null;
 
+        static readonly ConditionalWeakTable<BitmapSource, StrongBox<(int w, int h, byte[] px)>> SampleCache = new();
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BitmapSource, StrongBox<(double r, double g, double b)>> AvgCache = new();
+        /// 그림의 평균색 (0~1, 투명한 곳은 덜 셈). 장면마다 한 번만 계산해 둠
+        internal static (double r, double g, double b)? AvgColor(BitmapSource src)
+        {
+            if (src == null) return null;
+            if (AvgCache.TryGetValue(src, out var hit)) return hit.Value;
+            var p = SamplePixels(src);
+            if (p == null) return null;
+            double r = 0, g = 0, b = 0, n = 0;
+            var px = p.Value.px;
+            for (int i = 0; i < px.Length; i += 16) { double a = px[i + 3] / 255.0; b += px[i] * a; g += px[i + 1] * a; r += px[i + 2] * a; n += a; }
+            var v = n > 0 ? (r / n / 255, g / n / 255, b / n / 255) : (0.25, 0.25, 0.25);
+            AvgCache.AddOrUpdate(src, new StrongBox<(double r, double g, double b)>(v));
+            return v;
+        }
+
+        static (int w, int h, byte[] px)? SamplePixels(BitmapSource src)
+        {
+            if (src == null) return null;
+            if (SampleCache.TryGetValue(src, out var cached)) return cached.Value;
+            try
+            {
+                int w = src.PixelWidth, h = src.PixelHeight;
+                if (w <= 0 || h <= 0) return null;
+                int sw = Math.Min(w, 64), sh = Math.Min(h, 64);
+                BitmapSource s = src;
+                if (w > 64 || h > 64)
+                    s = new TransformedBitmap(s, new ScaleTransform((double)sw / w, (double)sh / h));
+                if (s.Format != PixelFormats.Bgra32)
+                    s = new FormatConvertedBitmap(s, PixelFormats.Bgra32, null, 0);
+                int rw = s.PixelWidth, rh = s.PixelHeight;
+                var px = new byte[rw * rh * 4];
+                s.CopyPixels(px, rw * 4, 0);
+                var hit = (w: rw, h: rh, px);
+                SampleCache.AddOrUpdate(src, new StrongBox<(int w, int h, byte[] px)>(hit));
+                return hit;
+            }
+            catch { return null; }
+        }
+
+        static (double r, double g, double b, double a) SampleAt((int w, int h, byte[] px) img, double u, double v)
+        {
+            int x = Math.Clamp((int)(u * img.w), 0, img.w - 1);
+            int y = Math.Clamp((int)(v * img.h), 0, img.h - 1);
+            int i = (y * img.w + x) * 4;
+            return (img.px[i + 2], img.px[i + 1], img.px[i], img.px[i + 3] / 255.0);
+        }
+
+        static void Blend(ref double r, ref double g, ref double b, double sr, double sg, double sb, double sa)
+        {
+            if (sa <= 0) return;
+            r = sr * sa + r * (1 - sa);
+            g = sg * sa + g * (1 - sa);
+            b = sb * sa + b * (1 - sa);
+        }
+
+        /// 버튼 실제 배경(페이지 배경 + 버튼 색 + 버튼 그림)의 글자 영역 밝기 (true면 어두운 글자)
+        internal static bool IsBackdropLight(
+            BitmapSource pageBg, double bgRelX, double bgRelY, double bgW, double bgH, double bgOp,
+            Color btnColor, bool transparent, double bgA, double ko, bool neon,
+            BitmapSource btnImg, bool cover, double imgOp, double iz, double ix, double iy,
+            string labelPos = "below", double labelX = 50, double labelY = 50, bool statPanel = false)
+            => Backdrop(pageBg, bgRelX, bgRelY, bgW, bgH, bgOp, btnColor, transparent, bgA, ko, neon, btnImg, cover, imgOp, iz, ix, iy, labelPos, labelX, labelY, statPanel).lum > 0.56;
+
+        /// 글자 '자동' 색: 글씨 뒤 대표색의 색조를 살린 아주 밝은(또는 어두운) 색.
+        /// 뒤가 얼룩덜룩하거나 중간 밝기면 글씨에 딱 붙는 반대 밝기 테두리 색도 줌 (배경은 안 건드림)
+        internal static (string fg, string outline) AutoText((double r, double g, double b, double lum, double sd) s)
+        {
+            bool light = s.lum > 0.56;
+            RgbToHsl(s.r / 255, s.g / 255, s.b / 255, out double h, out double sat, out _);
+            string fg = light ? HslHex(h, Math.Min(sat, 0.5) * 0.9, 0.11) : HslHex(h, Math.Min(sat, 0.4) * 0.8, 0.95);
+            bool busy = s.sd > 0.16 || (s.lum > 0.42 && s.lum < 0.68);
+            string outline = busy ? (light ? HslHex(h, Math.Min(sat, 0.3), 0.97) : HslHex(h, Math.Min(sat, 0.4), 0.05)) : null;
+            return (fg, outline);
+        }
+        /// 토널 판 색 (0~1 RGB): 같은 색조, 채도 55% 아래, 밝기 24%
+        internal static string Tonal(double r, double g, double b) { RgbToHsl(r, g, b, out var h, out var s, out _); return HslHex(h, Math.Min(s, 0.55), 0.24); }
+        static void RgbToHsl(double r, double g, double b, out double h, out double s, out double l)
+        {
+            double mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b));
+            l = (mx + mn) / 2; h = 0; s = 0;
+            if (mx - mn < 1e-6) return;
+            double d = mx - mn;
+            s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+            h = mx == r ? (g - b) / d + (g < b ? 6 : 0) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
+            h /= 6;
+        }
+        static (double r, double g, double b) HslRgb(double h, double s, double l)
+        {
+            double q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+            double f(double t) { if (t < 0) t += 1; if (t > 1) t -= 1; return Math.Clamp(t < 1 / 6.0 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3.0 ? p + (q - p) * (2 / 3.0 - t) * 6 : p, 0, 1); }
+            return (f(h + 1 / 3.0), f(h), f(h - 1 / 3.0));
+        }
+        static string HslHex(double h, double s, double l)
+        {
+            var (r, g, b) = HslRgb(h, s, l);
+            int c(double v) => (int)Math.Round(v * 255);
+            return $"#{c(r):x2}{c(g):x2}{c(b):x2}";
+        }
+        /// 앰비언트 빛 색 (0~1 RGB): 같은 색조, 채도 50% 이상, 밝기 62% (흰빛으로 바래지 않게). 웹 glowHex와 같은 계산
+        internal static (double r, double g, double b) Glow(double r, double g, double b)
+        {
+            RgbToHsl(r, g, b, out var h, out var s, out _);
+            return HslRgb(h, s < 0.05 ? s : Math.Max(s, 0.5), 0.62);
+        }
+
+        /// 글자 영역 15점의 평균 색 · 밝기 · 밝기 흩어짐
+        internal static (double r, double g, double b, double lum, double sd) Backdrop(
+            BitmapSource pageBg, double bgRelX, double bgRelY, double bgW, double bgH, double bgOp,
+            Color btnColor, bool transparent, double bgA, double ko, bool neon,
+            BitmapSource btnImg, bool cover, double imgOp, double iz, double ix, double iy,
+            string labelPos = "below", double labelX = 50, double labelY = 50, bool statPanel = false)
+        {
+            var bgPx = bgOp > 0 && bgW > 0 && bgH > 0 ? SamplePixels(pageBg) : null;
+            var imgPx = imgOp > 0 ? SamplePixels(btnImg) : null;
+            double u0 = 0.15, u1 = 0.85, v0 = 0.64, v1 = 0.92;
+            if (statPanel) { v0 = 0.15; v1 = 0.85; }
+            else if (cover || labelPos != "below")
+            {
+                if (labelPos == "top") { v0 = 0.06; v1 = 0.34; }
+                else if (labelPos == "middle") { v0 = 0.34; v1 = 0.66; }
+                else if (labelPos == "free")
+                {
+                    double lx = Math.Clamp(labelX / 100.0, 0, 1), ly = Math.Clamp(labelY / 100.0, 0, 1);
+                    u0 = Math.Max(0, lx - 0.25); u1 = Math.Min(1, lx + 0.25);
+                    v0 = Math.Max(0, ly - 0.14); v1 = Math.Min(1, ly + 0.14);
+                }
+            }
+            else { v0 = 0.58; v1 = 0.90; }
+
+            double bgFitW = 1, bgFitH = 1, bgOffX = 0, bgOffY = 0;
+            if (bgPx != null && pageBg != null)
+            {
+                double sc = Math.Max(bgW / pageBg.PixelWidth, bgH / pageBg.PixelHeight);
+                bgFitW = pageBg.PixelWidth * sc; bgFitH = pageBg.PixelHeight * sc;
+                bgOffX = (bgW - bgFitW) / 2; bgOffY = (bgH - bgFitH) / 2;
+            }
+
+            double sum = 0, sum2 = 0, sr = 0, sg = 0, sb = 0;
+            int cnt = 0;
+            for (int yi = 0; yi < 3; yi++)
+            {
+                double v = v0 + (v1 - v0) * (yi + 0.5) / 3.0;
+                for (int xi = 0; xi < 5; xi++)
+                {
+                    double u = u0 + (u1 - u0) * (xi + 0.5) / 5.0;
+                    double r = 20, g = 20, b = 20;   // #141414
+                    if (bgPx != null)
+                    {
+                        double bu = (bgRelX + u - bgOffX) / bgFitW;
+                        double bv = (bgRelY + v - bgOffY) / bgFitH;
+                        if (bu >= 0 && bu <= 1 && bv >= 0 && bv <= 1)
+                        {
+                            var s = SampleAt(bgPx.Value, bu, bv);
+                            Blend(ref r, ref g, ref b, s.r, s.g, s.b, s.a * bgOp);
+                        }
+                    }
+                    if (!transparent)
+                        Blend(ref r, ref g, ref b, btnColor.R, btnColor.G, btnColor.B, (btnColor.A / 255.0) * bgA * ko);
+                    if (neon)
+                        Blend(ref r, ref g, ref b, 8, 8, 10, (184 / 255.0) * ko);
+                    if (imgPx != null && (cover || labelPos != "below"))
+                    {
+                        double sw = btnImg.PixelWidth, sh = btnImg.PixelHeight;
+                        if (sw > 0 && sh > 0)
+                        {
+                            if (cover)
+                            {
+                                double z = Math.Max(1, iz), rw = Math.Max(1, sw / sh), rh = Math.Max(1, sh / sw);
+                                double wf = 1 / (rw * z), hf = 1 / (rh * z);
+                                double cx = Math.Clamp(0.5 - ix / (rw * z), wf / 2, 1 - wf / 2);
+                                double cy = Math.Clamp(0.5 - iy / (rh * z), hf / 2, 1 - hf / 2);
+                                var s = SampleAt(imgPx.Value, cx - wf / 2 + u * wf, cy - hf / 2 + v * hf);
+                                Blend(ref r, ref g, ref b, s.r, s.g, s.b, s.a * imgOp);
+                            }
+                            else
+                            {
+                                double box = 0.66;
+                                double bx = (u - 0.5) / box - ix, by = (v - 0.5) / box - iy;
+                                double lx = bx / iz + 0.5, ly = by / iz + 0.5;
+                                double k = Math.Min(1.0 / sw, 1.0 / sh);
+                                double dw = sw * k, dh = sh * k;
+                                double iu = (lx - (1 - dw) / 2) / dw, iv = (ly - (1 - dh) / 2) / dh;
+                                if (iu >= 0 && iu <= 1 && iv >= 0 && iv <= 1)
+                                {
+                                    var s = SampleAt(imgPx.Value, iu, iv);
+                                    Blend(ref r, ref g, ref b, s.r, s.g, s.b, s.a * imgOp);
+                                }
+                            }
+                        }
+                    }
+                    double y = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+                    sum += y; sum2 += y * y; sr += r; sg += g; sb += b;
+                    cnt++;
+                }
+            }
+            if (cnt == 0) return (20, 20, 20, 0.08, 0);
+            double m = sum / cnt;
+            return (sr / cnt, sg / cnt, sb / cnt, m, Math.Sqrt(Math.Max(0, sum2 / cnt - m * m)));
+        }
+
         /// 그림 파일 한 장 (긴 변 256으로 읽어 둔 것). GIF면 첫 장면
         internal static BitmapSource StillOf(string f)
         {

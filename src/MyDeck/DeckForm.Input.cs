@@ -203,7 +203,7 @@ namespace MyDeck
         // ---------- 이미지 끌어다 놓기 ----------
         static string ImageFile(WF.DragEventArgs e) =>
             e.Data?.GetData(WF.DataFormats.FileDrop) is string[] files && files.Length > 0 && Icons.IsImageFile(files[0]) ? files[0] : null;
-        int DropPos(WF.DragEventArgs e) => SlotAt(Dip(PointToClient(new System.Drawing.Point(e.X, e.Y)))) is Slot s && s.Pos >= 0 ? s.Pos : -1;
+        int DropPos(WF.DragEventArgs e) => SlotAt(Dip(PointToClient(new System.Drawing.Point(e.X, e.Y)))) is KeyItem k && k.Pos >= 0 ? k.Pos : -1;
         protected override void OnDragEnter(WF.DragEventArgs e) { base.OnDragEnter(e); OnDragOver(e); }
         protected override void OnDragOver(WF.DragEventArgs e)
         {
@@ -239,6 +239,7 @@ namespace MyDeck
             else return;
             Layout(force: true);
             BuildBar();
+            ResetPace();
             _flipX.Set(d * Math.Max(40, _area.Width * 0.4));
             _flipX.To(0, 200, Ease.CubicOut);
             Invalidate2();
@@ -280,6 +281,7 @@ namespace MyDeck
 
         void SwBegin(int cur, int total, bool sub)
         {
+            ResetPace();
             foreach (var k in _slots.OfType<KeyItem>()) k.CancelPress();
             _capKey = null;
             _swCur = cur; _swSub = sub;
@@ -775,9 +777,10 @@ namespace MyDeck
                 if (t == "timer" && how == "press" && secs == 0 && Timers.Pick(a) && Timers.IsIdle(id)) { TimerPick.Show(this, Labels.TimerName(b), Timers.Default(id, a), v => Press(k, "press", v)); return; }
             }
             var folder = InFolder ? _folders[^1] : "";
-            k.Busy = true; Invalidate2();
-            var res = await Task.Run(() => Runner.Press(id, how, folder, DeviceId, "PC", secs));
-            k.Busy = false;
+            k.Busy = true; k.BusyAt = Now; RedrawLater(320); RedrawLater(3020);
+            (bool ok, string message) res;
+            try { res = await Task.Run(() => Runner.Press(id, how, folder, DeviceId, "PC", secs)); }
+            finally { k.Busy = false; }
             k.Flash(res.ok);
             Invalidate2();
             if (!res.ok) Toast(res.message, true);
@@ -785,6 +788,8 @@ namespace MyDeck
             if (t == "profile") Rebuild();
         }
 
+        /// 계속 그리지 않고 그때 한 번만 다시 그림 (화면 시계를 켜지 않음)
+        void RedrawLater(int ms) => _ = Task.Delay(ms).ContinueWith(_ => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(Invalidate2)); } catch { } });
         int _quietBusy;
         internal void PressQuiet(KeyItem k)
         {
@@ -833,6 +838,8 @@ namespace MyDeck
         {
             try
             {
+                var cur = Container(_cfg);
+                if (DeckWindow.KeysOf(cur)[pos.ToString()] is not JsonObject) { Toast("기능이 없는 빈 칸에는 이미지를 넣을 수 없습니다", true); return; }
                 var url = Icons.Import(file);
                 Store.I.Mutate(cfg =>
                 {
@@ -844,13 +851,7 @@ namespace MyDeck
                         k["image"] = url;
                         if (k["imageOpacity"] == null) k["imageOpacity"] = op;
                         if (k["imageFit"] == null) k["imageFit"] = fit;
-                        return;
                     }
-                    m[pos.ToString()] = new JsonObject
-                    {
-                        ["id"] = Defaults.NewId(), ["label"] = Path.GetFileNameWithoutExtension(file), ["icon"] = "", ["image"] = url, ["imageOpacity"] = op, ["imageFit"] = fit,
-                        ["color"] = Defaults.KeyColor, ["hideLabel"] = true, ["action"] = new JsonObject { ["type"] = "none" },
-                    };
                 });
             }
             catch (Exception e) { Toast(e.Message, true); }
@@ -897,7 +898,6 @@ namespace MyDeck
                     ["id"] = Defaults.NewId(), ["label"] = "폴더", ["icon"] = "folder", ["image"] = "", ["color"] = Defaults.KeyColor,
                     ["action"] = new JsonObject { ["type"] = "folder" }, ["keys"] = new JsonObject(),
                 }));
-                Add("이미지로 키 만들기…", () => { var f = PickImage(); if (f != null) ImageTo(pos, f); });
             }
             ShowStrip(m);
         }

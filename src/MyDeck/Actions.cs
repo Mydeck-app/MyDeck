@@ -71,7 +71,7 @@ namespace MyDeck
                     var mic = tg == "mic";
                     if (mic) return Mic("toggle");
                     var m = Audio.SetMute(mic, !Audio.GetMute(mic));
-                    return mic ? (m ? "마이크 꺼짐" : "마이크 켜짐") : (m ? "음소거" : "음소거 해제");
+                    return mic ? (m ? "마이크 꺼짐" : "마이크 켜짐") : (m ? $"{Audio.OutputKind()} 음소거" : $"{Audio.OutputKind()} 음소거 해제");
                 case "delay":
                     var ms = Math.Clamp(a.Int("ms", 500), 0, 60000);
                     Thread.Sleep(ms);
@@ -124,14 +124,15 @@ namespace MyDeck
         static string Volume(string mode, int amount)
         {
             amount = Math.Clamp(amount <= 0 ? 10 : amount, 1, 100);
+            var kind = Audio.OutputKind();
             switch (mode)
             {
-                case "up": return $"볼륨 {Audio.SetVolume(Audio.GetVolume() + amount)}%";
-                case "down": return $"볼륨 {Audio.SetVolume(Audio.GetVolume() - amount)}%";
-                case "set": return $"볼륨 {Audio.SetVolume(amount)}%";
-                case "muteOn": Audio.SetMute(false, true); return "음소거";
-                case "muteOff": Audio.SetMute(false, false); return "음소거 해제";
-                default: return Audio.SetMute(false, !Audio.GetMute(false)) ? "음소거" : "음소거 해제";
+                case "up": return $"{kind} 볼륨 {Audio.SetVolume(Audio.GetVolume() + amount)}%";
+                case "down": return $"{kind} 볼륨 {Audio.SetVolume(Audio.GetVolume() - amount)}%";
+                case "set": return $"{kind} 볼륨 {Audio.SetVolume(amount)}%";
+                case "muteOn": Audio.SetMute(false, true); return $"{kind} 음소거";
+                case "muteOff": Audio.SetMute(false, false); return $"{kind} 음소거 해제";
+                default: return Audio.SetMute(false, !Audio.GetMute(false)) ? $"{kind} 음소거" : $"{kind} 음소거 해제";
             }
         }
 

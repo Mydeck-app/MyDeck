@@ -92,6 +92,19 @@ namespace MyDeck
                 }
                 catch { }
             };
+            // 닫으면 웹 화면(브라우저 프로세스)까지 바로 끔: 남아 있으면 그래픽카드를 같이 써서 버튼판 장면 수가 떨어짐
+            Closed += (s, e) => { try { _wv?.Dispose(); } catch { } _wv = null; _ready = false; };
+            // 내려 두면 웹 화면을 멈춤 (움직이는 그림·효과를 안 그림), 다시 열면 이어서
+            StateChanged += async (s, e) =>
+            {
+                if (!_ready || _wv?.CoreWebView2 == null) return;
+                try
+                {
+                    if (WindowState == WindowState.Minimized) { _wv.Visibility = Visibility.Hidden; await _wv.CoreWebView2.TrySuspendAsync(); }
+                    else if (_wv.CoreWebView2.IsSuspended || _wv.Visibility != Visibility.Visible) { _wv.CoreWebView2.Resume(); _wv.Visibility = Visibility.Visible; }
+                }
+                catch (Exception ex) { Log.Write("편집 창 멈춤/이어서 실패: " + ex.Message); }
+            };
             SourceInitialized += (s, e) =>
             {
                 // 어두운 제목 표시줄

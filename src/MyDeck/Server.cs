@@ -159,6 +159,7 @@ namespace MyDeck
             var addr = rq.RemoteEndPoint.Address;
             if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
             var r = new Req { Ctx = ctx, Path = rq.Url.AbsolutePath, Method = rq.HttpMethod, Ip = addr.ToString(), Local = IPAddress.IsLoopback(addr) };
+            if (!r.Local && r.Path.StartsWith("/api/")) Store.I.TouchToken(r.Token, r.Ip);
 
             // 같은 공유기, 또는 Tailscale로 들어와 이 PC의 Tailscale 주소로 받은 요청만
             var local = rq.LocalEndPoint?.Address;
@@ -228,6 +229,10 @@ namespace MyDeck
                     if (!r.Local) ((JsonObject)cfg["settings"]).Remove("pin");
                     Send(ctx, 200, new JsonObject { ["config"] = cfg, ["local"] = r.Local, ["state"] = State.Current.DeepClone() });
                     return;
+                case "/api/push/key":   // 폰 알림 구독용 공개 열쇠
+                    if (!r.Authed) { Send(ctx, 401, new JsonObject { ["error"] = "pin" }); return; }
+                    Send(ctx, 200, new JsonObject { ["key"] = Push.PublicKey });
+                    return;
                 case "/api/info":
                     if (!r.Authed) { Send(ctx, 401, new JsonObject { ["error"] = "pin" }); return; }
                     var info = new JsonObject
@@ -243,7 +248,13 @@ namespace MyDeck
                     if (r.Local) info["funnel"] = MyDeck.Funnel.Info();
                     else if (MyDeck.Funnel.State == "ready") info["funnelUrl"] = MyDeck.Funnel.Url;
                     if (GetTops != null) info["tops"] = GetTops();
+                    // CPU 온도: 읽는 중이면 값, 아니면 켜기 필요 (PC에서 '켜기' → UAC)
+                    info["cpuTemp"] = CpuTempHelper.Read();
                     Send(ctx, 200, info);
+                    return;
+                case "/api/devices":   // 로그인한 기기 목록 (설정 › 연결)
+                    if (!r.Authed) { Send(ctx, 401, new JsonObject { ["error"] = "pin" }); return; }
+                    Send(ctx, 200, new JsonObject { ["devices"] = Store.I.Devices(r.Token) });
                     return;
                 case "/api/update":   // 자동 업데이트 상태: 지금 버전·저장소·새 버전
                     if (!r.Authed) { Send(ctx, 401, new JsonObject { ["error"] = "pin" }); return; }
@@ -340,6 +351,19 @@ namespace MyDeck
                     var res = Runner.Press(body.Str("key"), body.Str("how", "press"), body.Str("folder"), body.Str("device"), r.Local ? "PC" : r.Ip, body.Int("secs", 0));
                     Send(ctx, 200, new JsonObject { ["ok"] = res.ok, ["message"] = res.message });
                     return;
+                case "/api/push/sub":   // 폰 알림 받기 {endpoint, keys:{p256dh, auth}}
+                    try { Push.Subscribe(body, r.Ip); Store.I.SetTokenPush(r.Token, true); Send(ctx, 200, new JsonObject { ["ok"] = true }); }
+                    catch (Exception e) { Send(ctx, 400, new JsonObject { ["error"] = e.Message }); }
+                    return;
+                case "/api/push/unsub":
+                    Push.Unsubscribe(body.Str("endpoint"));
+                    Store.I.SetTokenPush(r.Token, false);
+                    Send(ctx, 200, new JsonObject { ["ok"] = true });
+                    return;
+                case "/api/push/test":   // 설정 '알림' 시험 보내기
+                    Push.Send("MyDeck", "알림 연결됨", "test");
+                    Send(ctx, 200, new JsonObject { ["ok"] = true, ["count"] = Push.Count });
+                    return;
                 case "/api/undo":   // Ctrl+Z / Ctrl+Y: 설정 한 단계 되돌리기·다시하기 {redo}
                     {
                         var (uok, uver) = Store.I.Step(!body.Bool("redo"));
@@ -353,7 +377,7 @@ namespace MyDeck
                     cfg = (JsonObject)cfg.DeepClone();
                     (cfg["settings"] as JsonObject)?.Remove("pin");   // PIN은 newPin으로만
                     var newPin = body.Str("newPin");
-                    if (newPin != "" && !Regex.IsMatch(newPin, @"^\d{6,8}$")) { Send(ctx, 400, new JsonObject { ["error"] = "PIN: 숫자 6~8자리" }); return; }
+                    if (newPin != "" && !Regex.IsMatch(newPin, @"^\d{6}$")) { Send(ctx, 400, new JsonObject { ["error"] = "PIN: 숫자 6자리" }); return; }
                     var (ok, ver, err) = Store.I.Save(cfg, body.Int("baseVersion", -1), newPin == "" ? null : newPin);
                     if (ok) Send(ctx, 200, new JsonObject { ["ok"] = true, ["version"] = ver });
                     else if (err == "conflict") Send(ctx, 409, new JsonObject { ["error"] = "다른 기기에서 먼저 변경됨", ["version"] = ver });
@@ -436,15 +460,21 @@ namespace MyDeck
                     catch (Exception ex) { Send(ctx, 200, new JsonObject { ["ok"] = false, ["message"] = ex.Message }); }
                     finally { State.Poke(); }
                     return;
-                case "/api/update":   // {action: check | install} (PC에서만)
-                    if (!r.Local) { Send(ctx, 403, new JsonObject { ["error"] = "PC에서만 가능" }); return; }
-                    if (body.Str("action") == "install") { _ = Updater.Install(); Send(ctx, 200, Updater.Info()); return; }
+                case "/api/update":   // {action: check | install} (PC, 또는 PIN으로 로그인한 기기: 밖에서 쓰기 포함)
+                    if (!r.Authed) { Send(ctx, 401, new JsonObject { ["error"] = "pin" }); return; }
+                    if (body.Str("action") == "install") { Log.Write($"업데이트 설치 요청 ({(r.Local ? "PC" : r.Funnel ? "밖에서" : "집 와이파이")} {r.Ip})"); _ = Updater.Install(); Send(ctx, 200, Updater.Info()); return; }
                     Updater.Check().GetAwaiter().GetResult();
                     Send(ctx, 200, Updater.Info());
+                    return;
+                case "/api/devices":   // 기기 하나 로그아웃 {id}
+                    Send(ctx, 200, new JsonObject { ["ok"] = Store.I.RemoveToken(body.Str("id")) });
                     return;
                 case "/api/logout-all":
                     Store.I.ClearTokens();
                     Send(ctx, 200, new JsonObject { ["ok"] = true });
+                    return;
+                case "/api/site-icon":   // 사이트 주소 버튼: 그 사이트 아이콘을 받아 버튼 그림으로 {url} → {url}
+                    Send(ctx, 200, new JsonObject { ["url"] = SiteIcon.Get(body.Str("url")).GetAwaiter().GetResult() });
                     return;
                 case "/api/app-key":   // 버튼 만들기: 프로그램 아이콘을 버튼 이미지로 저장 {path} → {url, name}
                     {
@@ -469,6 +499,11 @@ namespace MyDeck
                     else if (body.Str("action") == "open") MyDeck.Funnel.OpenLink();   // 로그인·허용 링크를 PC 브라우저로
                     else MyDeck.Funnel.On = body.Bool("on");
                     Send(ctx, 200, MyDeck.Funnel.Info());
+                    return;
+                case "/api/cputemp":   // CPU 온도 켜기: 관리자 권한으로 PawnIO 설치·도우미 등록 (PC 화면에 UAC 창)
+                    if (!r.Local) { Send(ctx, 403, new JsonObject { ["error"] = "PC에서만 가능" }); return; }
+                    Log.Write("CPU 온도 켜기 요청");
+                    Send(ctx, 200, new JsonObject { ["ok"] = CpuTempHelper.StartSetup() });
                     return;
                 case "/api/autostart":
                     if (!r.Local || SetAutostart == null) { Send(ctx, 403, new JsonObject { ["error"] = "PC에서만 가능" }); return; }
@@ -636,7 +671,7 @@ namespace MyDeck
 
         static readonly Dictionary<string, string> Mime = new()
         {
-            [".html"] = "text/html; charset=utf-8", [".js"] = "text/javascript; charset=utf-8", [".css"] = "text/css; charset=utf-8",
+            [".html"] = "text/html; charset=utf-8", [".js"] = "text/javascript; charset=utf-8", [".css"] = "text/css; charset=utf-8", [".md"] = "text/plain; charset=utf-8",
             [".json"] = "application/json; charset=utf-8", [".webmanifest"] = "application/manifest+json", [".png"] = "image/png",
             [".jpg"] = "image/jpeg", [".gif"] = "image/gif", [".webp"] = "image/webp", [".svg"] = "image/svg+xml", [".ico"] = "image/x-icon",
         };

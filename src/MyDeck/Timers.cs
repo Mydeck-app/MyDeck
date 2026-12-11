@@ -16,8 +16,8 @@ namespace MyDeck
         }
         static readonly ConcurrentDictionary<string, T> All = new();
         const double DoneKeep = 3600;   // 확인 안 해도 1시간 지나면 정리
-        const int RingCount = 6;        // 끝났을 때 소리 횟수
-        const double RingGap = 4;       // 소리 사이 초
+        const double RingFor = 300;     // 확인할 때까지 알람 반복 (최대 5분)
+        const double RingGap = 2.4;     // 알람 한 번(삐삐삐삐) 사이 초
 
         // 키마다 마지막으로 고른 시간 (다음에 창을 열면 기본값)
         static readonly string LastFile = Path.Combine(Paths.Data, "timers.json");
@@ -112,7 +112,7 @@ namespace MyDeck
                 {
                     double ago = (now - t.DoneAt).TotalSeconds;
                     if (ago > DoneKeep) { All.TryRemove(id, out _); continue; }
-                    if (t.Rings < RingCount && now >= t.NextRing) { t.Rings++; t.NextRing = now.AddSeconds(RingGap); Ring(t); }
+                    if (ago < RingFor && now >= t.NextRing) { t.Rings++; t.NextRing = now.AddSeconds(RingGap); Ring(t); }
                 }
                 var e = new JsonObject { ["left"] = (int)Math.Ceiling(t.Left), ["total"] = (int)t.Total, ["run"] = t.Run, ["done"] = done };
                 if (done)
@@ -132,6 +132,7 @@ namespace MyDeck
             var name = t.Label != "" ? t.Label : "타이머";
             try { System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => App.Notify($"{name} 끝 · {Fmt(t.Total)}"))); }
             catch (Exception e) { Log.Write("타이머 알림 실패: " + e.Message); }
+            try { Push.Send($"{name} 끝", Fmt(t.Total), "timer"); } catch (Exception e) { Log.Write("타이머 폰 알림 실패: " + e.Message); }
         }
 
         static void Ring(T t)
@@ -140,9 +141,39 @@ namespace MyDeck
             {
                 var f = t.Act.Str("sound");
                 if (f != "") Sound.Play(new JsonObject { ["file"] = f, ["volume"] = 100 });
-                else System.Media.SystemSounds.Exclamation.Play();
+                else { _alarm ??= new System.Media.SoundPlayer(new System.IO.MemoryStream(AlarmWav())); _alarm.Play(); }
             }
             catch (Exception e) { Log.Write("타이머 소리 실패: " + e.Message); }
+        }
+
+        /// 알람 소리 (파일 없이 직접 만듦): 삐삐삐삐 네 번, 끝이 부드럽게
+        static System.Media.SoundPlayer _alarm;
+        static byte[] AlarmWav()
+        {
+            const int rate = 22050;
+            double beep = 0.085, gap = 0.065;
+            int n = (int)(rate * (4 * (beep + gap) + 0.1));
+            var pcm = new short[n];
+            for (int b = 0; b < 4; b++)
+            {
+                int s0 = (int)(rate * b * (beep + gap)), len = (int)(rate * beep);
+                for (int i = 0; i < len; i++)
+                {
+                    double tt = (double)i / rate;
+                    double env = Math.Min(1, Math.Min(i, len - i) / (rate * 0.006));   // 딸깍 소리 없게
+                    double v = Math.Sin(2 * Math.PI * 2093 * tt) * 0.75 + Math.Sin(2 * Math.PI * 4186 * tt) * 0.18;
+                    pcm[s0 + i] = (short)(v * env * 0.55 * short.MaxValue);
+                }
+            }
+            using var ms = new System.IO.MemoryStream();
+            using var w = new System.IO.BinaryWriter(ms);
+            int data = n * 2;
+            w.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + data); w.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+            w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
+            w.Write(System.Text.Encoding.ASCII.GetBytes("data")); w.Write(data);
+            foreach (var s in pcm) w.Write(s);
+            w.Flush();
+            return ms.ToArray();
         }
     }
 }

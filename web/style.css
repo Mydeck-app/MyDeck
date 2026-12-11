@@ -7,7 +7,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+html, body { margin: 0; height: var(--apph, 100%); overflow: hidden; background: var(--bg); color: var(--text);
   font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
 body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
@@ -78,7 +78,8 @@ svg.i { display: block; fill: none; stroke: currentColor; stroke-linecap: round;
 .key::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
 @media (hover: hover) { .key[data-pos]:not(.off):hover::after { background: rgba(255,255,255,.06); } }
 .key.down::after { background: rgba(0,0,0,.3) !important; }
-.key.busy { opacity: .7; }
+.key.busy { animation: kbusy 3s linear both; }
+@keyframes kbusy { 0%, 10% { opacity: var(--ko, 1); } 11%, 97% { opacity: calc(var(--ko, 1) * .7); } 100% { opacity: var(--ko, 1); } }
 .key.off { opacity: calc(var(--ko, 1) * .32); }
 .key .run { position: absolute; top: 8%; right: 8%; width: 7px; height: 7px; border-radius: 50%; background: #3fbf6a; }
 .key .ring { position: absolute; inset: 0; border-radius: inherit; border: 2px solid transparent; pointer-events: none; opacity: 0; }
@@ -106,6 +107,7 @@ svg.i { display: block; fill: none; stroke: currentColor; stroke-linecap: round;
 .ed .key.over { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
 .ed .key.dragging { opacity: .4; }
 .ed .key.slot { border: 1px dashed transparent; }
+.ed .grid.bgimg .key.slot { background: rgba(27,27,27,.45); border-color: rgba(255,255,255,.14); }
 .ed .key.slot:hover { border-color: var(--line2); }
 .crumbs { display: flex; align-items: center; gap: 4px; font-size: 13px; min-height: 24px; }
 .crumbs .sp { flex: 1; }
@@ -508,7 +510,8 @@ details.adv summary .dim { font-weight: 400; font-size: 11.5px; }
 /* 전체 투명도: 바탕만 흐려지고 아이콘·글씨는 그대로 */
 .key.ko { background: none; box-shadow: var(--bso, none); opacity: 1; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .key.ko.off { opacity: .32; }
-.key.ko.busy { opacity: .7; }
+.key.ko.busy { animation: kbusyk 3s linear both; }
+@keyframes kbusyk { 0%, 10% { opacity: 1; } 11%, 97% { opacity: .7; } 100% { opacity: 1; } }
 .key .kbg { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: var(--ko, 1); box-shadow: var(--bsi, none);
   background: var(--fxbg, linear-gradient(transparent, transparent)), var(--cbg, var(--c, var(--key))); }
 .key.clear .kbg { background: var(--fxbg, linear-gradient(transparent, transparent)), transparent; }
@@ -644,16 +647,11 @@ body.libdragging .ed .key.slot::after { opacity: .9; transform: none; color: var
 .tool:active { transform: scale(.9); }
 
 /* ===== 새 효과 ===== */
-/* 반짝임: 빛줄기가 4.5초마다 한 번 훑고 지나감 */
-.key.fx-shine:not(.pinned)::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
-  background: linear-gradient(115deg, transparent 35%, rgba(255,255,255,.28) 48%, rgba(255,255,255,.05) 55%, transparent 62%) no-repeat;
-  background-size: 260% 100%; animation: kshine 4.5s ease-in-out infinite; }
-@keyframes kshine { 0%, 55% { background-position: 130% 0; } 85%, 100% { background-position: -40% 0; } }
 /* 네온: 아이콘도 빛남 */
 .key.fx-neon .ico > svg { filter: drop-shadow(0 0 3px currentColor); }
 /* 누를 때: 입체·부드러움·금속은 눌려 들어감 */
-.key.fx-soft.down, .key.fx-metal.down, .key.fx-shine.down { translate: 0 1px; }
-.key.fx-soft.down::after, .key.fx-metal.down::after { background: linear-gradient(180deg, rgba(0,0,0,.26), rgba(0,0,0,.06)) !important; }
+.key.fx-soft.down, .key.fx-metal.down, .key.fx-glassin.down, .key.fx-lens.down, .key.fx-ice.down, .key.fx-gel.down, .key.fx-acrylic.down, .key.fx-gem.down { translate: 0 1px; }
+.key.fx-soft.down::after, .key.fx-metal.down::after, .key.fx-glassin.down::after, .key.fx-lens.down::after, .key.fx-ice.down::after, .key.fx-gel.down::after, .key.fx-acrylic.down::after, .key.fx-gem.down::after { background: linear-gradient(180deg, rgba(0,0,0,.26), rgba(0,0,0,.06)) !important; }
 /* 효과 고르기 칸이 아홉 개라 두 줄 */
 .fxs { gap: 6px; }
 
@@ -663,8 +661,6 @@ body.libdragging .ed .key.slot::after { opacity: .9; transform: none; color: var
   background-image: var(--bgimg); background-size: cover; background-position: inherit; background-repeat: inherit; opacity: var(--bgo, 1); }
 .cfsec .opgrid { grid-template-columns: repeat(3, 1fr); gap: 2px 12px; padding: 0 8px 4px; }
 .opcap { padding: 8px 8px 0; font-size: 13.5px; color: #cfcfcf; }
-/* 리퀴드 글래스: 크롬 계열은 뒤 배경을 SVG 변위 지도로 굴절 (--lgf = 흐림 + 굴절 + 채도) */
-.lgsvg .key.fx-liquid.blur:not(.ko), .lgsvg .key.fx-liquid.ko.blur .kbg { backdrop-filter: var(--lgf); -webkit-backdrop-filter: var(--lgf); }
 .key.fx-liquid.down { scale: .96; filter: brightness(1.12); }
 
 /* 미리보기: 끌 수 있는 글자·그림에 점선 상자 (그림은 원본 비율, 잘린 부분까지) */
@@ -750,3 +746,215 @@ body.libdragging .ed .key.slot::after { opacity: .9; transform: none; color: var
 .ta-box span { color: var(--dim); font-variant-numeric: tabular-nums; }
 .ta-box button { margin-top: 10px; width: 100%; padding: 12px 0; border-radius: 8px; background: var(--accent); color: #151515; font-weight: 700; font-size: 15px; }
 @keyframes ta-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(245,115,33,.0); } 50% { box-shadow: 0 0 0 6px rgba(245,115,33,.45); } }
+/* 바뀐 점 */
+.notes { padding: 4px 20px 24px; }
+.notes h4 { margin: 18px 0 6px; font-size: 14px; color: var(--text); }
+.notes ul { margin: 0; padding-left: 18px; }
+.notes li { margin: 3px 0; font-size: 13px; color: var(--dim, #aaa); line-height: 1.45; }
+/* 시트 위 막대 (뒤로 · 제목): 스크롤해도 늘 위에 */
+.sbar { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px;
+  padding: 10px 12px; background: var(--bg2); border-bottom: 1px solid var(--line2); }
+.sbar b { font-size: 15px; }
+.sback { display: inline-flex; align-items: center; gap: 2px; justify-self: start; color: #6aa8ff; font-size: 15px; padding: 4px 6px; border-radius: 6px; }
+.sback svg { width: 18px; height: 18px; }
+
+/* ---------- 새 설정 화면 (PC·아이패드: 왼쪽 메뉴 + 오른쪽 페이지 / 폰: 목록 → 들어가기) ---------- */
+.cf[hidden] { display: none; }
+.cfcard { background: rgba(255,255,255,.045); border-radius: 10px; padding: 0 14px; }
+.cfcard > .cf { margin: 0 -14px; padding: 5px 14px; min-height: 46px; border-radius: 0; }
+.cfcard > .cf + .cf, .cfcard > .opcap { border-top: 1px solid var(--line); }
+.cfcard .btn { background: var(--bg4); }
+.cfcard .opcap { margin: 0 -14px; padding: 10px 14px 0; }
+.cfcard .opgrid { padding-bottom: 10px; }
+.cfsec { margin-bottom: 16px; }
+.cfsec + .cfsec { border-top: 0; }
+.cfsec h4 { margin: 0 4px 6px; min-height: 24px; color: var(--dim); font-weight: 600; }
+.cfbody { padding: 0; }
+.cfbody .plist { margin-bottom: 14px; }
+.cfxs { margin-top: 4px; padding: 0; background: none; justify-content: flex-end; }
+.cfme { display: flex; align-items: center; gap: 11px; padding: 6px 6px 14px; }
+.cfme .big { width: 42px; height: 42px; border-radius: 11px; background: linear-gradient(135deg, #5b6cff, #8f4dff); display: grid; place-items: center; flex: none; color: #fff; }
+.cfme .big svg { width: 22px; height: 22px; }
+.cfme b { display: block; font-size: 15px; } .cfme small { color: var(--dim); font-size: 12px; }
+.cffind { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg3); border-bottom: 1px solid var(--line2); color: var(--dim); margin-bottom: 10px; }
+.cffind svg { width: 15px; height: 15px; flex: none; }
+.cffind input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font-size: 13.5px; }
+.cfhits { display: none; }
+.cfgbox.finding .cfhits { display: block; }
+.cfgbox.finding .cfmain > :not(.cfhits), .cfgbox.finding .cfroot > :not(.cfhits) { display: none; }
+.cfhit { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 42px; padding: 0 12px; border-radius: 8px; text-align: left; font-size: 14px; }
+.cfhit:hover { background: var(--bg3); }
+.cfhit small { color: var(--dim); font-size: 12px; }
+.cfnone { padding: 14px 12px; }
+/* 넓은 화면: 가운데 큰 창 */
+.overlay.cfgsheet .sheet { max-width: none; overflow: hidden; }
+@media (min-width: 700px) { .overlay.cfgsheet .sheet { width: min(940px, 94vw); height: min(660px, 88vh); max-height: none; } }
+.cfgbox.wide { display: grid; grid-template-columns: 240px minmax(0, 1fr); height: 100%; max-height: none; overflow: hidden; }
+.cfnav { padding: 14px 10px; overflow-y: auto; }
+.cfmenu { display: flex; flex-direction: column; gap: 2px; }
+.cfmenu .mi { position: relative; display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border-radius: 6px; font-size: 14px; color: #ddd; text-align: left; transition: background .12s; }
+.cfmenu .mi svg { width: 18px; height: 18px; color: var(--dim); }
+.cfmenu .mi:hover { background: var(--bg3); }
+.cfmenu .mi.on { background: var(--bg4); }
+.cfmenu .mi.on svg { color: var(--accent); }
+.cfmenu .mi.on::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--accent); animation: mion .2s ease-out; }
+@keyframes mion { from { transform: scaleY(0); } }
+.cfmain { overflow-y: auto; min-height: 0; padding: 14px 30px 24px 14px; }
+.cfpt { font-size: 24px; font-weight: 600; margin: 6px 0 16px; }
+.cfgbox .cfx { position: absolute; top: 10px; right: 10px; z-index: 2; }
+/* 좁은 화면: 첫 화면 = 묶음 목록, 누르면 그 페이지 (위 '‹ 설정'으로 나옴) */
+.cfgbox:not(.wide) { padding: 6px 14px 18px; }
+.overlay.cfgsheet .cfgbox:not(.wide) { max-height: 86vh; overflow-y: auto; }
+.cfgbox.phone { padding: 0; max-height: none; overflow: visible; }
+.cfgbox .lt { font-size: 28px; font-weight: 700; margin: 8px 4px 12px; }
+.cfroot .cfcard { margin-bottom: 18px; }
+.cfroot .cfme { padding: 12px 0; }
+.cfcard.list { padding: 0; overflow: hidden; }
+.cfcard.list .it { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 46px; padding: 0 12px; font-size: 15px; text-align: left; }
+.cfcard.list .it:active { background: var(--bg4); }
+.cfcard.list .it + .it::before { content: ''; position: absolute; top: 0; right: 0; left: 52px; height: 1px; background: var(--line); }
+.cfcard.list .ic { width: 29px; height: 29px; border-radius: 7px; display: grid; place-items: center; color: #fff; flex: none; }
+.cfcard.list .ic svg { width: 17px; height: 17px; }
+.cfcard.list .v { margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--dim); font-size: 14px; }
+.cfcard.list .v svg { width: 14px; height: 14px; opacity: .6; }
+.cfnavbar { height: 40px; display: flex; align-items: center; margin: 0 -4px; }
+.cfback { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px; color: #6aa8ff; font-size: 15px; }
+.cfback svg { width: 20px; height: 20px; }
+.cfroot.from-l { animation: cfin-l .22s ease-out; }
+/* 폰: 설정 탭 화면 + 아래 탭 */
+.setpage { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px 24px; }
+.tabbar { flex-shrink: 0; display: flex; height: 54px; border-top: 1px solid var(--line); background: rgba(24,24,26,.96); }
+.tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 10.5px; color: var(--dim); transition: color .15s; }
+.tabbar button svg { width: 23px; height: 23px; transition: transform .2s cubic-bezier(.3, 1.5, .6, 1); }
+.tabbar button.on { color: var(--accent); }
+.tabbar button.on svg { transform: translateY(-1px) scale(1.06); }
+.tabbar button:active svg { transform: scale(.9); }
+/* 넓은 편집 화면 위 줄: 버튼판 ▾ · 프로필 ▾ … 설정 */
+.etop { gap: 8px; }
+.dd { display: flex; align-items: center; gap: 8px; height: 32px; max-width: 240px; padding: 0 10px; border-radius: 6px; background: var(--bg3); border: 1px solid var(--line2); font-size: 13px; }
+.dd:hover { background: var(--bg4); }
+.dd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd svg { width: 15px; height: 15px; color: var(--dim); flex: none; }
+.dd svg:last-child { width: 12px; height: 12px; }
+.etop .btn { display: inline-flex; align-items: center; gap: 6px; }
+.etop .btn svg { width: 15px; height: 15px; }
+.ed.wlib { grid-template-columns: minmax(0, 1fr) 300px; }
+.ed.wlib .lib .list { overflow-y: auto; min-height: 0; flex: 1; }
+/* 폰 편집: 빈 칸에 + 가 늘 보임 (누르면 동작 고르기) */
+.ed-narrow .ed .key.slot::after { opacity: .45; transform: none; }
+.cfcard .cfl { flex: 0 0 auto; min-width: 100px; max-width: 48%; }
+
+.cfrows > .cf { margin: 0 -14px; padding: 5px 14px; min-height: 46px; border-radius: 0; }
+.cfrows > .cf + .cf { border-top: 1px solid var(--line); }
+.cfrows .cfl { flex: 1 1 auto; max-width: none; }
+.cfrows .cfc { flex: 0 1 auto; }
+/* 편집 미리 보기: 버튼판만 */
+.etop .btn.on { color: var(--accent); border-color: var(--accent); }
+body.preview .ed { grid-template-columns: minmax(0, 1fr); }
+body.preview .ed .insp, body.preview .ed .lib, body.preview .ed .crumbs { display: none; }
+body.preview .ed .key.slot { border-color: transparent !important; background: transparent; }
+body.preview .ed .key.slot::after { display: none; }
+body.preview .ed .grid { pointer-events: none; }
+body.preview .ed .key.selk { box-shadow: none; }
+
+/* 폰 아래 탭: 늘 맨 아래 (보기 화면은 막대 순서를 바꾸니까 순서도 맨 끝), 홈 막대 자리는 탭 안에서 비움 */
+body.tabbed #app { padding-bottom: 0; }
+#app > .tabbar { order: 9; height: calc(54px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); }
+/* 폰 보기 화면: 정사각형 버튼을 가운데에 */
+@media (max-width: 699px) { body:not(.edit) #app > .deck { justify-content: center; align-items: center; } }
+
+/* 아이패드 편집 화면: 설정 칸이 버튼을 가리지 않게 화면 전체가 같이 스크롤 (오른쪽 동작 목록은 붙어 있음) */
+body.touch:not(.ed-narrow) .ed { overflow-y: auto; grid-template-rows: max-content max-content; align-content: start; }
+body.touch:not(.ed-narrow) .ed .canvas { overflow: visible; min-height: max-content; }
+body.touch:not(.ed-narrow) .ed .insp { max-height: none; overflow: visible; }
+body.touch:not(.ed-narrow) .ed .lib { position: sticky; top: 0; align-self: start; height: 100%; max-height: calc(100dvh - 60px); }
+
+/* 편집 페이지 줄: 왼쪽 칸 수, 가운데 페이지, 오른쪽 스위치 */
+.pagebar { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; }
+.pbmid { display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pbside { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--dim); }
+.pbside.r { justify-content: flex-end; flex-wrap: wrap; }
+.pbside .x { color: var(--dim); }
+.pbstep { display: inline-flex; align-items: center; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; }
+.pbstep button { width: 26px; height: 26px; color: var(--text); font-size: 15px; }
+.pbstep button:active:not(:disabled) { background: var(--bg4); }
+.pbstep button:disabled { opacity: .3; }
+.pbstep b { min-width: 20px; text-align: center; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.pbtg { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.ed-narrow .pagebar { grid-template-columns: 1fr 1fr; }
+.ed-narrow .pbmid { grid-column: 1 / -1; order: -1; }
+/* 버튼판 목록 */
+.devmenu { min-width: 230px; padding: 4px; }
+.dmrow { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+.dmrow.on { background: var(--bg4); }
+.dmrow .dmname { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: 34px; padding: 0 8px; text-align: left; }
+.dmrow .dmname svg { width: 15px; height: 15px; color: var(--dim); flex: none; }
+.dmrow .dmname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dmrow .tool { width: 30px; height: 30px; }
+.dmrow .tool svg { width: 14px; height: 14px; }
+.dmrow .dmin { flex: 1; min-width: 0; height: 30px; margin: 2px 4px; }
+
+/* 옮기기 중 간단 설정 창 */
+.qpop { position: fixed; z-index: 95; width: 230px; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: var(--bg3); border: 1px solid var(--line2); box-shadow: 0 12px 36px rgba(0,0,0,.55); animation: qpop .18s cubic-bezier(.3, 1.4, .6, 1); }
+@keyframes qpop { from { opacity: 0; transform: scale(.85); } }
+.qpop .qrow { display: flex; align-items: center; gap: 8px; }
+.qpop .qrow .btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.qpop .qrow .btn svg { width: 15px; height: 15px; }
+.qpop .tool { color: var(--err); }
+.grid .key.qsel { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); scale: 1 !important; }
+
+/* 29: 누르면 살짝 작아졌다가 떼면 다시 (버튼·메뉴·목록 줄) */
+.btn, .mi, .cfcard.list .it, .cfhit, .dd, .pg, .dmname, .tabbar button, .ctx button, .qpop .tool { transition: transform .18s cubic-bezier(.3, 1.6, .6, 1), background .15s; }
+.btn:active:not(:disabled), .mi:active, .cfcard.list .it:active, .cfhit:active, .dd:active, .pg:active, .dmname:active, .ctx button:active { transform: scale(.95); transition-duration: .06s; }
+.tabbar button:active { transform: scale(.92); transition-duration: .06s; }
+/* 토글: 손잡이가 눌릴 때 살짝 늘어남 */
+.tgl:active i::after { width: 21px; }
+.tgl input:checked + i::after { transition: transform .22s cubic-bezier(.3, 1.5, .6, 1), width .15s, background .2s; }
+.tgl:active input:checked + i::after { transform: translateX(11px); }
+/* 휠로 끝 장에서 더 넘기면 살짝 밀렸다 돌아옴 */
+.grid.bump { animation: gbump .45s cubic-bezier(.2, 1.5, .4, 1); }
+@keyframes gbump { 30% { translate: var(--bump) 0; } }
+/* 창 열고 닫기: 아래에서 올라오며 커짐 */
+.overlay { animation: ovin .18s ease-out; }
+@keyframes ovin { from { background: rgba(0,0,0,0); } }
+.overlay .sheet { animation: shin .32s cubic-bezier(.2, 1.25, .4, 1); }
+@keyframes shin { from { opacity: 0; transform: translateY(24px) scale(.97); } }
+/* 화면 전환 (폰 아래 탭) */
+#app.tabin > .setpage, #app.tabin > .deck, #app.tabin .ed { animation: tabin .22s ease-out; }
+@keyframes tabin { from { opacity: 0; transform: translateY(6px); } }
+
+/* 5: 글자 자동 색이 얼룩덜룩한 배경 위일 때만 얇은 테두리 (배경은 그대로) */
+.key[style*="--tol"] .lbl, .key[style*="--tol"] .stats { text-shadow: -.8px 0 var(--tol), .8px 0 var(--tol), 0 -.8px var(--tol), 0 .8px var(--tol); }
+
+/* ---- 37: 새 버튼 효과 ---- */
+/* 리퀴드: 버튼 모습은 시안 셰이더(app.js lqKey)가 canvas.klq 에 그림. 바탕·덧칠·흐림은 안 씀 */
+.key.fx-liquid { isolation: isolate; }
+.key.fx-liquid, .key.fx-liquid.cover:not(.ko) { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.key .klq { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; z-index: -1; }
+.key.fx-liquid .kbg, .key.fx-liquid .kup, .key.fx-liquid .kspec { display: none; }
+/* 그림은 평평한 가운데만 원래 그림으로 (움짤도 그대로 움직임), 가장자리는 셰이더가 휘어서 이어 받음 */
+.key.fx-liquid.lqimg .ico { -webkit-mask: var(--lqh) center / 100% 100% no-repeat; mask: var(--lqh) center / 100% 100% no-repeat; }
+/* 빛 반사 테두리: 기본은 왼쪽 위, 마우스·누른 자리를 따라감 */
+.key .kspec { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; padding: 1.6px;
+  background: radial-gradient(circle at var(--mx, 25%) var(--my, 8%), rgba(255,255,255,.55), rgba(255,255,255,.12) 45%, rgba(255,255,255,.03) 80%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+/* 리빌: 평소엔 옅은 테두리, 마우스가 오면 그 자리 테두리가 빛나고 안쪽도 은은히 */
+.key.fx-reveal .kspec { padding: 1.5px; background: rgba(255,255,255,.10); }
+.key.fx-reveal.lit .kspec { background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.9), rgba(255,255,255,.25) 35%, rgba(255,255,255,.06) 65%); }
+.key.fx-reveal.lit::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.10), rgba(255,255,255,0) 60%); }
+/* 토널: 누르면 모서리가 스프링처럼 둥글어짐 + 물결 */
+.key.fx-tonal { transition: border-radius .4s cubic-bezier(.2, 1.6, .4, 1); }
+.key.fx-tonal.down, .key.fx-tonal:active { border-radius: calc(var(--tile, 90px) * .32); transition-duration: .18s; }
+.key .rip { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: rgba(255,255,255,.28); pointer-events: none; animation: rip .6s ease-out forwards; }
+@keyframes rip { to { transform: scale(40); opacity: 0; } }
+/* 앰비언트: 그림 색 빛이 밖으로 번짐 (색이 바뀌면 부드럽게) */
+.key.amb { box-shadow: 0 0 calc(var(--ambs, 20) * .6px) 1px color-mix(in srgb, var(--amb) 60%, transparent), 0 0 calc(var(--ambs, 20) * 1.6px) 4px color-mix(in srgb, var(--amb) 28%, transparent), var(--bsi, 0 0 0 transparent) !important;
+  transition: box-shadow .3s linear; }
+
+/* 13: 보기 화면의 빈 칸은 배경 그림을 가리지 않음 (PC 버튼판처럼). 편집·옮기기 때는 위 규칙대로 칸이 보임 */
+.grid.bgimg .key.slot { background: transparent; }
+/* 배경 고정 넘기기: 넘기는 동안 배경은 이 고정 판에, 버튼판들은 배경 없이 움직임 */
+.swbg { position: absolute; pointer-events: none; border-radius: 10px; overflow: hidden; }
+.swbg::before { content: ''; position: absolute; inset: 0; background: var(--bgimg, none) center / cover no-repeat; opacity: var(--bgo, 1); }
+.grid.swfix::before { display: none; }

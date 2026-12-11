@@ -59,10 +59,8 @@ namespace MyDeck
             _done.RemoveAll(d => d.at <= now);
             foreach (var d in due) try { d.run(); } catch (Exception e) { Log.Write("버튼판 오류: " + e); }
         }
-        bool AnimActive(double now) => now < _animUntil || _dwellKind != null || ToastOpacity(now) > 0 || (_shineVisible && ShinePhase(now));
+        bool AnimActive(double now) => now < _animUntil || _dwellKind != null || ToastOpacity(now) > 0;
         bool HasAnim(double now) => AnimActive(now) || _done.Count > 0;
-        bool _shineVisible;
-        static bool ShinePhase(double now) { double t = now / 1000 % 4.5; return t >= 2.3 && t <= 3.9; }
 
         // ---------- 흐린 배경 (배경 그림·크기·흐림 정도별로 한 번) ----------
         readonly Dictionary<(WMI.BitmapSource, int, int, int), (WMI.BitmapSource bs, ID2D1Bitmap1 bmp)> _blurCache = new();
@@ -74,7 +72,10 @@ namespace MyDeck
             int h = (int)Math.Max(8, Math.Round(RefW * _area.Height / _area.Width / 8) * 8);
             var ck = (bg, RefW, h, blur);
             if (_blurCache.TryGetValue(ck, out var hit)) return hit;
-            if (!_blurPending.Add(ck)) return null;
+            // 창 크기가 바뀌어 새로 만드는 동안: 같은 그림·같은 흐림의 다른 크기를 늘려 씀 (없으면 null → 버튼이 순간 투명해 보였음)
+            (WMI.BitmapSource bs, ID2D1Bitmap1 bmp)? near = null;
+            foreach (var kv in _blurCache) if (ReferenceEquals(kv.Key.Item1, bg) && kv.Key.Item4 == blur) { near = kv.Value; break; }
+            if (!_blurPending.Add(ck)) return near;
             DeckWindow.BgWork(() =>
             {
                 var bmp = DeckWindow.MakeBlur(bg, new System.Windows.Size(RefW, h), blur);
@@ -82,12 +83,13 @@ namespace MyDeck
                 {
                     _blurPending.Remove(ck);
                     if (bmp == null || IsDisposed) return;
-                    if (_blurCache.Count > 24) _blurCache.Clear();
+                    if (_blurCache.Count > 24)   // 오래된 크기만 버림 (다 비우면 한꺼번에 다시 만드느라 버튼이 투명해짐)
+                        foreach (var old in _blurCache.Keys.Where(x => x.Item3 != ck.Item3).ToList()) _blurCache.Remove(old);
                     _blurCache[ck] = (bmp, Gpu.Bmp(_ctx, bmp));
                     Invalidate2();
                 }));
             });
-            return null;
+            return near;
         }
         internal bool BlurBusy => _blurPending.Count > 0;
 
@@ -136,7 +138,8 @@ namespace MyDeck
             var list = new List<(Slot s, Vector2 p, BgRef bg)>();
             float flipX = (float)_flipX.Get(now), swX = _swTr != null ? (float)_swTr.Get(now) : 0;
             var bgMain = new BgRef { Src = _bgSrc, Rect = _area, Opacity = (float)Op("bg") };
-            bool bgMoves = !BgFixed;
+            // 배경 하나로이거나 옆 장들도 같은 배경이면 배경은 제자리, 버튼만 넘어감 (같은 파일은 같은 그림 개체로 불러옴)
+            bool bgMoves = !BgFixed && _swPreviews.Any(v => !ReferenceEquals(v.Bg, _bgSrc));
             var mainBg = bgMain;
             if (_swiping || _swSettling) { if (bgMoves) mainBg.Rect = Off(_area, swX); }
             foreach (var s in _slots)
@@ -152,8 +155,7 @@ namespace MyDeck
                 pre.Add((v, b, dx));
                 foreach (var s in v.Slots) list.Add((s, CellPos(s.Index) + new Vector2(dx, 0), b));
             }
-            _shineVisible = false;
-            foreach (var (s, p, bg) in list) if (s is KeyItem k) { k.Prepare(_ctx, p, bg, now); _shineVisible |= k.Shine; }
+            foreach (var (s, p, bg) in list) if (s is KeyItem k) { k.Prepare(_ctx, p, bg, now); }
             var ghost = _carry?.Ghost;
             if (ghost != null) ghost.Prepare(_ctx, GhostPos(), bgMain, now);
 
@@ -187,28 +189,57 @@ namespace MyDeck
             var r = _ctx.EndDraw();
             if (r.Failure) { Log.Write("그리기 실패 " + r); return; }
             double tp = Now;
-            _swap.Present(1, PresentFlags.None);
+            // 장면 시점은 화면 시계(DwmFlush)·창 타이머가 정함. 여기서 또 화면 갱신(1)을 기다리면 한 장에 두 번 기다려
+            // 초당 장면 수가 반으로 묶임 (예: 60 → 30). 플립 방식이라 0이어도 찢어지지 않음
+            _swap.Present(0, PresentFlags.None);
             Paced(tp);
+            NoteFps(tp, Now - tp);
+        }
+
+        // 움직이는 동안(움짤 포함) 초당 장면 수를 가끔 기록 (버벅임 원인 찾기용, 1분에 한 번까지). 앞/뒤 = MyDeck 창이 맨 앞인지
+        int _fpsN; double _fpsFrom, _fpsSlow, _fpsLogAt;
+        void NoteFps(double t, double took)
+        {
+            if (!_clockOn && !(_animOn == true && _nextGifAt != double.MaxValue)) { _fpsN = 0; _fpsFrom = 0; _fpsSlow = 0; return; }
+            if (_fpsFrom == 0) { _fpsFrom = t; _fpsN = 0; _fpsSlow = 0; return; }
+            _fpsN++; _fpsSlow = Math.Max(_fpsSlow, took);
+            double span = t - _fpsFrom;
+            if (span < 1000) return;
+            if (t - _fpsLogAt > 60000)
+            {
+                _fpsLogAt = t;
+                GetWindowThreadProcessId(GetForegroundWindow(), out uint fgPid);
+                Log.Write($"버튼판 장면 {_fpsN * 1000 / span:0}/초 ({(_clockOn ? "움직임" : "움짤")}, {(fgPid == (uint)Environment.ProcessId ? "앞" : "뒤")}, 가장 긴 보여주기 {_fpsSlow:0}ms, 묶임 {_minGap:0}ms)");
+            }
+            _fpsFrom = t; _fpsN = 0; _fpsSlow = 0;
         }
 
         // ---------- 장면 간격 ----------
         // 그래픽 드라이버가 '뒤에 있는 프로그램'의 장면 수를 묶어 두면(예: 초당 20장) 보여주기(Present)가
-        // 다음 차례까지 CPU를 돌리며 기다림. 버튼판은 포커스를 안 가져가서 늘 '뒤'로 취급됨 →
-        // 묶인 간격을 재 두고 그만큼 기다렸다 그리면 기다림이 없어짐 (가끔 간격을 줄여 풀렸는지 확인)
+        // 다음 차례까지 CPU를 돌리며 기다림. 단, GIF 사이의 빈 시간은 묶임 간격으로 세지 않음.
+        // 한 번 느린 건(창 옮김·다른 프로그램 순간 부하) 묶임으로 치지 않음 → 세 번 잇따라 느릴 때만
         double _lastPresent, _minGap, _gapProbeAt;
+        int _slowRun;
+        internal void ResetPace() { _minGap = 0; _slowRun = 0; }
         void Paced(double t0)
         {
             double t1 = Now, took = t1 - t0;
-            if (took > 20)   // 화면 맞추기 대기(한 장면 ≤16ms)는 묶임으로 치지 않음
+            if (took > 26)
             {
-                double period = t1 - _lastPresent;
-                if (_lastPresent > 0 && period < 250 && period > _minGap) { _minGap = period; _gapProbeAt = t1; }
+                if (++_slowRun >= 3) { _minGap = Math.Clamp(took, 26, 67); _gapProbeAt = t1; }
             }
-            // 묶임이 풀렸는지 자주 확인: 1초마다 절반으로, 한동안 안 그렸으면 처음부터 다시 잼 (묶여 있으면 한두 장면 만에 다시 알아챔)
-            else if (_minGap > 0 && t1 - _gapProbeAt > 1000) { _minGap = t1 - _gapProbeAt > 3000 || _minGap * 0.5 < 10 ? 0 : _minGap * 0.5; _gapProbeAt = t1; }
+            else
+            {
+                _slowRun = 0;
+                if (_minGap > 0 && t1 - _gapProbeAt > 600)
+                {
+                    _minGap = t1 - _gapProbeAt > 1500 || _minGap * 0.5 < 12 ? 0 : _minGap * 0.5;
+                    _gapProbeAt = t1;
+                }
+            }
             _lastPresent = t1;
         }
-        bool TooSoon(double now) => _minGap > 0 && now - _lastPresent < _minGap - 6;   // 틱이 15ms 단위라 조금 일찍 (기다림은 몇 ms뿐)
+        bool TooSoon(double now) => _minGap > 0 && now - _lastPresent < _minGap - 4;
 
         static RectF Off(RectF r, float dx) => new(r.X + dx, r.Y, r.Width, r.Height);
 

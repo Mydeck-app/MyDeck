@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using System.Windows.Threading;
 using Vortice.Direct2D1;
@@ -127,6 +128,14 @@ namespace MyDeck
 
         // ---------- 만들어 둔 모양 ----------
         bool _off, _transparent, _cover, _liquid, _neon, _frost, _runDot;
+        // 37번 새 효과: 리빌·토널·앰비언트 (리퀴드는 _liquid), 빛 따라가기·누른 자리
+        bool _reveal, _tonal, _amb;
+        float _imgOp = 1;
+        ImgC _mainImg;                 // 버튼 속 그림 (가장자리 굴절·앰비언트 빛 색)
+        ID2D1RadialGradientBrush _spec, _spec2, _glowFill;
+        Color4 _ambBase;
+        Vector2? _lightAt;             // 빛 자리 (0~1, 마우스·누른 곳)
+        double _pressAt = -1e9; Vector2 _pressPt;
         public bool Shine;
         double _rad = 8, _blur, _ko, _bgA, _blurOp;
         Color4 _bgCol, _fillCol;
@@ -156,7 +165,7 @@ namespace MyDeck
             public RectF Dest; public RectF? SrcRel; public Matrix3x2 Xf = Matrix3x2.Identity;
         }
         sealed class IconC : Content { public ID2D1Geometry Geo; public Color4 Color; public float Size; public Matrix3x2 Xf; }
-        sealed class TextC : Content { public IDWriteTextLayout Layout; public Vector2 At; public Color4 Color; public Matrix3x2 Xf = Matrix3x2.Identity; }
+        sealed class TextC : Content { public IDWriteTextLayout Layout; public Vector2 At; public Color4 Color; public Color4? Shadow; public Matrix3x2 Xf = Matrix3x2.Identity; }
 
         public override void Dispose()
         {
@@ -167,6 +176,8 @@ namespace MyDeck
             _shadowBmp?.Dispose(); _shadowBmp = null; _shadowSig = null;
             _lgBmp?.Dispose(); _lgBmp = null;
             _fxBorder?.Dispose(); _fxAff?.Dispose(); _fxDisp?.Dispose(); _fxBorder = null; _fxAff = null; _fxDisp = null;
+            _lqSh?.Dispose(); _lqSh = null; _lqShSig = null; _lqShReady = false;
+            _lqImg?.Dispose(); _lqImg = null; _lqImgSig = null; _fiAff?.Dispose(); _fiMask?.Dispose(); _fiDisp?.Dispose(); _fiCrop?.Dispose(); _fiBorder?.Dispose(); _fiAff = null; _fiMask = null; _fiDisp = null; _fiCrop = null; _fiBorder = null;
             StopTimers();
         }
 
@@ -194,9 +205,29 @@ namespace MyDeck
             return br;
         }
         static Color4 WithA(Color4 c, double a) => new(c.R, c.G, c.B, (float)a);
+        /// 빛 자리를 따라 옮길 둥근 그라데이션 붓 (가운데는 Draw에서 정함)
+        ID2D1RadialGradientBrush SpecBrush(ID2D1DeviceContext ctx, float s, float r, params (Color4 c, float at)[] stops) =>
+            Keep(ctx.CreateRadialGradientBrush(new RadialGradientBrushProperties(new Vector2(s * .25f, s * .08f), Vector2.Zero, r * s, r * s), Stops(ctx, stops)));
+        /// 움직이는 그림의 지금 장면
+        static WMI.BitmapSource CurFrame(ImgC i)
+        {
+            if (i == null) return null;
+            if (i.Anim is not { } a || a.frames.Count == 0) return i.Still;
+            if (a.total.Ticks <= 0) return a.frames[0];
+            var t = Icons.GifTime(a.frames).Ticks % a.total.Ticks;
+            long acc = 0; int fi = 0;
+            while (fi < a.delays.Count - 1 && t >= acc + a.delays[fi].Ticks) { acc += a.delays[fi].Ticks; fi++; }
+            return a.frames[fi];
+        }
+        static readonly Vector2[] OutlineOffs = { new(-0.8f, 0), new(0.8f, 0), new(0, -0.8f), new(0, 0.8f) };
+        static (Vector2, Vector2) Ang(double deg)
+        {
+            double r = deg * Math.PI / 180, dx = Math.Sin(r), dy = -Math.Cos(r), half = (Math.Abs(dx) + Math.Abs(dy)) / 2;
+            return (new((float)(.5 - dx * half), (float)(.5 - dy * half)), new((float)(.5 + dx * half), (float)(.5 + dy * half)));
+        }
 
         /// 모양을 지금 크기로 다시 만듦 (예전 Refresh + ApplyDecor)
-        void Build(ID2D1DeviceContext ctx)
+        void Build(ID2D1DeviceContext ctx, Vector2 p, DeckForm.BgRef bgRef)
         {
             foreach (var r in _res) r?.Dispose();
             _res.Clear();
@@ -214,8 +245,12 @@ namespace MyDeck
             _runDot = State.Current["run"]?[b.Str("id")] != null;
 
             // ---- 꾸미기 ----
-            string fx = b.Str("fx");
-            _liquid = fx == "liquid"; _neon = fx == "neon"; _frost = fx == "frost"; Shine = fx == "shine";
+            string fx = b.Str("fx"); if (fx == "shine") fx = "soft";   // 반짝임은 없앰 → 부드러움으로
+            _liquid = fx == "liquid";
+            // 리퀴드 유리 모양 (편집 화면 효과 칸의 두께·휘는 세기·테두리 빛, 기본은 시안에서 맞춘 값)
+            _lqBev = (float)Math.Clamp(b.Num("lqBev", LiquidGpu.Bev * 100), 8, 40) / 100f; _lqStr = (float)Math.Clamp(b.Num("lqStr", LiquidGpu.Str * 100), 0, 200) / 100f; _lqLit = (float)Math.Clamp(b.Num("lqLit", LiquidGpu.Lit * 100), 0, 100) / 100f; _neon = fx == "neon"; _frost = fx is "frost" or "fluent"; Shine = fx == "shine";
+            _reveal = fx == "reveal"; _tonal = fx == "tonal"; _amb = fx == "ambient";
+            _mainImg = null; _spec = _spec2 = _glowFill = null;
             int sh = Math.Clamp(b.Int("shadow", 0), 0, 100), bw = Math.Clamp(b.Int("border", 0), 0, 8);
             _blur = Math.Clamp(b.Int("blur", 0), 0, 40);
             var rv = b["radius"];
@@ -237,10 +272,7 @@ namespace MyDeck
             }
             else if (fx == "liquid")
             {
-                _fxLayer.Bg = Rad(ctx, s, new(0.3f, -0.08f), new(0.3f, -0.08f), 1.2f, 0.75f, ko, (W(.26), 0), (W(.05), .5f), (W(0), .62f));
-                _fxTop.Bg = Lin(ctx, s, top, bottom, ko, (K(0), .6f), (K(.12), 1));
-                SetLine(ctx, _fxTop, 1.5f, 1.5f, 1.5f, 1.5f, Lin(ctx, s, tl, br, ko, (W(.8), 0), (W(.2), .28f), (W(.06), .6f), (W(.42), 1)));
-                _inner.Bg = Rad(ctx, s, new(.5f, .5f), new(.5f, .5f), .72f, .72f, ko, (W(0), .62f), (W(.14), 1));
+                // 흰 번짐 같은 덧칠은 없음: 굴절(Prepare)과 테두리 빛(DrawFx37)만 (시안과 같게)
             }
             else if (fx == "frost")
             {
@@ -260,12 +292,84 @@ namespace MyDeck
             }
             else if (fx == "metal")
             {
-                _fxLayer.Bg = Lin(ctx, s, top, bottom, ko, (W(.42), 0), (W(.08), .3f), (K(.12), .48f), (W(.14), .68f), (K(.24), 1));
-                SetLine(ctx, _fxTop, 1, 1, 1, 1, Lin(ctx, s, top, bottom, ko, (W(.7), 0), (K(.35), .06f), (K(.35), .94f), (K(.45), 1)));
+                _fxLayer.Bg = Lin(ctx, s, top, bottom, ko, (W(.38), 0), (W(.10), .28f), (K(.10), .47f), (K(.16), .55f), (W(.10), .75f), (K(.22), 1));
+                SetLine(ctx, _fxTop, 1, 1, 1, 1, Lin(ctx, s, top, bottom, ko, (W(.75), 0), (K(.4), .06f), (K(.4), .94f), (K(.5), 1)));
+                SetLine(ctx, _inner, 2, 2, 2, 2, Sol(ctx, W(.12), ko));
+            }
+            // 새 효과 6가지 (웹 app.js decorVars 와 같은 값). 모두 멈춰 있는 붓이라 프레임에 부담 없음
+            else if (fx == "glassin")   // 유리 속
+            {
+                var (a0, a1) = Ang(165);
+                _fxLayer.Bg = Lin(ctx, s, top, bottom, ko, (K(.30), 0), (K(0), .12f), (K(0), .85f), (K(.28), 1));
+                _fxTop.Bg = Lin(ctx, s, a0, a1, ko, (W(.42), 0), (W(.14), .30f), (W(0), .31f));
+                SetLine(ctx, _fxTop, 1, 1, 1, 1, Sol(ctx, W(.38), ko));
+                _inner.Bg = Rad(ctx, s, new(.5f, 1.08f), new(.5f, 1.08f), .7f, .3f, ko, (W(.22), 0), (W(0), .7f));
+                SetLine(ctx, _inner, 4, 4, 4, 4, Sol(ctx, W(.07), ko));
+            }
+            else if (fx == "lens")   // 두꺼운 렌즈
+            {
+                _fxLayer.Bg = Rad(ctx, s, new(.5f, .5f), new(.5f, .5f), .75f, .75f, ko, (K(0), .55f), (K(.42), 1));
+                _fxTop.Bg = Rad(ctx, s, new(.5f, .26f), new(.5f, .26f), .42f, .26f, ko, (W(.5), 0), (W(.06), .96f), (W(0), 1));
+                SetLine(ctx, _fxTop, 1.5f, 1.5f, 1.5f, 1.5f, Sol(ctx, W(.45), ko));
+                _inner.Bg = Rad(ctx, s, new(.5f, .5f), new(.5f, .5f), .72f, .72f, ko, (W(0), .7f), (W(.12), 1));
+                SetLine(ctx, _inner, 6, 6, 6, 6, Sol(ctx, W(.06), ko));
+            }
+            else if (fx == "ice")   // 얼음 속
+            {
+                var ice = new Color4(225 / 255f, 240 / 255f, 1, 1);
+                var (a0, a1) = Ang(150);
+                _fxLayer.Bg = Rad(ctx, s, new(.5f, .5f), new(.5f, .5f), .6f, .6f, ko, (WithA(ice, 0), .55f), (WithA(ice, .30), .9f));
+                _fxTop.Bg = Lin(ctx, s, a0, a1, ko, (W(.28), 0), (W(0), .35f));
+                SetLine(ctx, _fxTop, 1, 1, 1, 1, Sol(ctx, new Color4(230 / 255f, 245 / 255f, 1, .55f), ko));
+                SetLine(ctx, _inner, 0, 2, 0, 0, Sol(ctx, W(.5), ko));
+            }
+            else if (fx == "gel")   // 젤 (물방울)
+            {
+                _fxLayer.Bg = Rad(ctx, s, new(.5f, 1.05f), new(.5f, 1.05f), .8f, .45f, ko, (W(.35), 0), (W(0), .7f));
+                _fxTop.Bg = Rad(ctx, s, new(.5f, .25f), new(.5f, .25f), .43f, .26f, ko, (W(.62), 0), (W(.10), .95f), (W(0), 1));
+                SetLine(ctx, _fxTop, 1, 1, 1, 1, Sol(ctx, W(.25), ko));
+                SetLine(ctx, _inner, 0, 0, 0, 3, Sol(ctx, K(.22), ko));
+            }
+            else if (fx == "acrylic")   // 아크릴 판
+            {
+                var (a0, a1) = Ang(125);
+                _fxTop.Bg = Lin(ctx, s, a0, a1, ko, (W(0), .40f), (W(.18), .41f), (W(.05), .55f), (W(0), .56f));
+                SetLine(ctx, _fxTop, 1, 1, 1, 1, Sol(ctx, W(.3), ko));
+                SetLine(ctx, _inner, 3, 3, 0, 0, Sol(ctx, W(.12), ko));
+                SetLine(ctx, _fxLayer, 0, 0, 3, 3, Sol(ctx, K(.18), ko));
+            }
+            else if (fx == "gem")   // 보석
+            {
+                var (a0, a1) = Ang(160);
+                _fxLayer.Bg = Rad(ctx, s, new(.84f, .82f), new(.84f, .82f), .12f, .12f, ko, (W(.45), 0), (W(0), .7f));
+                _fxTop.Bg = Rad(ctx, s, new(.18f, .16f), new(.18f, .16f), .18f, .18f, ko, (W(.75), 0), (W(0), .7f));
+                SetLine(ctx, _fxTop, 1.5f, 1.5f, 1.5f, 1.5f, Sol(ctx, W(.5), ko));
+                _inner.Bg = Lin(ctx, s, a0, a1, ko, (W(.2), 0), (W(0), .4f));
+                SetLine(ctx, _inner, 3, 3, 3, 3, Sol(ctx, K(.25), ko));
             }
             else if (fx == "neon")
             {
                 _fxLayer.Bg = Sol(ctx, new Color4(8 / 255f, 8 / 255f, 10 / 255f, 184 / 255f), ko);
+            }
+            else if (fx == "fluent")   // 아크릴 (Fluent): 많이 흐린 뒤 + 옅은 어둠 층 + 알갱이(_frost) + 윗변 빛
+            {
+                _fxLayer.Bg = Sol(ctx, new Color4(20 / 255f, 20 / 255f, 26 / 255f, .18f), ko);
+                _fxTop.Bg = Lin(ctx, s, top, bottom, ko, (W(.07), 0), (W(0), .5f));
+                SetLine(ctx, _fxTop, 1, 1, 1, 1, Lin(ctx, s, top, bottom, ko, (W(.30), 0), (W(.08), .12f), (W(.08), 1)));
+            }
+            else if (fx == "mica")   // 미카: 흐림 없이 배경화면 평균색으로 살짝 물든 불투명 판
+            {
+                var baseC = _transparent ? Gpu.C("#202020") : Gpu.C(bg);
+                var t = Icons.AvgColor(bgRef.Src);
+                if (t is { } tv) baseC = new Color4(baseC.R + ((float)tv.r - baseC.R) * .35f, baseC.G + ((float)tv.g - baseC.G) * .35f, baseC.B + ((float)tv.b - baseC.B) * .35f, 1);
+                _transparent = false; _bgA = 1; _bgCol = baseC;
+                SetLine(ctx, _fxTop, 1, 1, 1, 1, Lin(ctx, s, top, bottom, ko, (W(.10), 0), (W(.06), .1f), (W(.06), 1)));
+            }
+            else if (fx == "reveal")   // 리빌: 평소 옅은 테두리, 마우스 자리 테두리가 빛남 (Draw에서)
+            {
+                SetLine(ctx, _fxTop, 1.5f, 1.5f, 1.5f, 1.5f, Sol(ctx, W(.10), ko));
+                _spec = SpecBrush(ctx, s, .6f, (W(.9), 0), (W(.25), .35f), (W(.06), .65f), (W(0), 1));
+                _glowFill = SpecBrush(ctx, s, .6f, (W(.10), 0), (W(0), 1));
             }
             else if (fx == "shine")
             {
@@ -292,22 +396,46 @@ namespace MyDeck
                 _shadowSpec = (WithA(gc, (neon ? 0.9 : 0.8) * ko), 0, ((neon ? 10 : 8) + sh * 0.3) / 3);
                 _inner.Bg = Rad(ctx, s, new(.5f, .5f), new(.5f, .5f), .62f, .62f, 1, (WithA(gc, 0), neon ? 0.45f : 0.55f), (WithA(gc, neon ? .55 : .3), 1));
                 ((ID2D1Brush)_inner.Bg).Opacity = (float)ko;
-                if (!neon) SetLine(ctx, _fxTop, 0, 1, 0, 0, Sol(ctx, W(.25), ko));
+                if (!neon) { SetLine(ctx, _fxTop, 0, 1, 0, 0, Sol(ctx, W(.3), ko)); if (et <= 0) SetLine(ctx, _edge, 1, 1, 1, 1, Sol(ctx, WithA(gc, .8), ko)); }
             }
+            else if (_amb) { _shadowSpec = (new Color4(1, 1, 1, (float)(0.85 * ko)), 0, (10 + sh * 0.5) / 3); _ambBase = _transparent ? new Color4(.35f, .42f, 1, 1) : Gpu.C(bg); }
             else if (sh > 0) _shadowSpec = (K(sh / 100.0 * 0.7 * ko), sh * 0.08, sh * 0.3 / 3);
 
             // ---- 내용 ----
-            var auto = Light(bg) && !_transparent ? Gpu.C("#151515") : Gpu.C("#f0f0f0");
+            double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
+            double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
+            var file = image != "" ? Paths.IconFile(image) : null;
+            if (file != null && file.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) file = null;
+            float imgOp = (float)_w.Op("image"), textOp = (float)_w.Op("text");
+            _imgOp = imgOp;
+            var labelPos = b.Str("labelPos", "below");
+            _cover = b.Str("imageFit") == "cover" && image != "";
+            var imgC = file != null ? Img(file) : null;
+            var btnBmp = imgC?.Anim?.frames[0] ?? imgC?.Still;
+            _mainImg = imgC;
+            if (_tonal && Icons.AvgColor(btnBmp) is { } tc)   // 토널: 그림 대표색의 깊은 톤으로 칠한 판 (웹 tonalHex와 같은 계산)
+            {
+                _transparent = false; _bgA = 1;
+                _bgCol = Gpu.C(Icons.Tonal(tc.r, tc.g, tc.b));
+            }
+            double lxPct = b["labelX"]?.GetValue<double>() ?? 50, lyPct = b["labelY"]?.GetValue<double>() ?? 50;
+            bool statPanel = Labels.IsStatPanel(A);
+            var bd = Icons.Backdrop(
+                bgRef.Src, p.X - bgRef.Rect.X, p.Y - bgRef.Rect.Y, bgRef.Rect.Width, bgRef.Rect.Height, bgRef.Opacity,
+                bg, _transparent, _bgA, _ko, _neon,
+                btnBmp, _cover, imgOp, iz, ix, iy, labelPos, lxPct, lyPct, statPanel);
+            var (autoHex, outlineHex) = Icons.AutoText(bd);
+            var auto = Gpu.C(autoHex);
             var iconCol = b.Str("iconColor") != "" ? Gpu.C(b.Str("iconColor")) : auto;
             var g = _w.Cfg["settings"] as JsonObject ?? new JsonObject();
             var textCol = b.Str("labelColor") != "" ? Gpu.C(b.Str("labelColor")) : g.Str("fontColor") != "" ? Gpu.C(g.Str("fontColor")) : auto;
+            // 글씨 뒤는 안 건드림. 글자 색이 '자동'이고 뒤가 얼룩덜룩할 때만 글씨에 딱 붙는 얇은 테두리
+            bool autoText = b.Str("labelColor") == "" && g.Str("fontColor") == "";
+            Color4? textShadow = autoText && outlineHex != null ? WithA(Gpu.C(outlineHex), 0.7) : null;
             double labelScale = ((b["action"] as JsonObject)?.Str("type") == "pageIndicator" ? Math.Clamp(b.Int("labelSize", 100), 50, 180) / 100.0 : 1)
                 * Math.Clamp(g.Int("fontSize", 100), 60, 160) / 100.0;
-            float imgOp = (float)_w.Op("image"), textOp = (float)_w.Op("text");
-            var labelPos = b.Str("labelPos", "below");
-            _cover = b.Str("imageFit") == "cover" && image != "";
-            bool showLabel = _w.Cfg["settings"].Bool("showLabels", true) && !b.Bool("hideLabel") && label != "" && s >= 40;
-            Opacity = off ? 0.32f : 1;
+            bool showLabel = _w.Cfg["settings"].Bool("showLabels", true) && !b.Bool("hideLabel") && label != "" && s >= 28;   // 아주 작은 버튼만 글씨 숨김 (40 → 28: 작게 줄인 버튼판에서 글씨가 사라지던 것)
+            _autoBgSig = (_transparent || _bgA * _ko < 0.99) && bgRef.Src != null ? $"{(int)Math.Round(p.X / 24)}|{(int)Math.Round(p.Y / 24)}|{bgRef.Src.GetHashCode()}|{bgRef.Opacity:0.00}" : "";
             if (IsSlider)
             {
                 _fillH = Math.Max(0, CurVol) / 100.0 * s;
@@ -367,18 +495,12 @@ namespace MyDeck
                 var l = Gpu.DW.CreateTextLayout(monName, f, s - 8, 100);
                 l.TextAlignment = TextAlignment.Center;
                 Trim(l, f);
-                _content.Add(new TextC { Layout = l, At = new Vector2(4, (float)(s * 0.045)), Color = textCol, Opacity = 0.6f * textOp });
+                _content.Add(new TextC { Layout = l, At = new Vector2(4, (float)(s * 0.045)), Color = textCol, Shadow = textShadow, Opacity = 0.6f * textOp });
             }
 
-            double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
-            double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
-            var file = image != "" ? Paths.IconFile(image) : null;
-            if (file != null && file.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) file = null;
-
-            if (_cover && file != null)
+            if (_cover && imgC != null)
             {
-                var c = Img(file);
-                if (c != null)
+                var c = imgC;
                 {
                     c.Opacity = imgOp; c.Dest = new RectF(0, 0, s, s);
                     var src = c.Anim?.frames[0] ?? c.Still;
@@ -398,10 +520,9 @@ namespace MyDeck
             Content ic = null; double icH = 0;
             if (!_cover)
             {
-                if (file != null)
+                if (imgC != null)
                 {
-                    var c = Img(file);
-                    if (c != null)
+                    var c = imgC;
                     {
                         double box = stacked ? s * 0.46 : s * 0.66;
                         var src = c.Anim?.frames[0] ?? c.Still;
@@ -428,7 +549,7 @@ namespace MyDeck
                 var l = Gpu.DW.CreateTextLayout(text, f, (float)maxW, (float)(s * 0.5 + size * 2));
                 l.TextAlignment = TextAlignment.Center;
                 if (size <= 8) { l.WordWrapping = WordWrapping.Character; l.MaxHeight = (float)(s * 0.5); }
-                return new TextC { Layout = l, Color = textCol, Opacity = textOp };
+                return new TextC { Layout = l, Color = textCol, Shadow = textShadow, Opacity = textOp };
             }
 
             float ox = 0;
@@ -544,10 +665,19 @@ namespace MyDeck
 
         // ---------- 그리기 준비 (그리기 시작 전에: 그림자·굴절 그림) ----------
         ID2D1Bitmap1 _lgBmp; RectF _lgAt = RectF.Empty; WMI.BitmapSource _lgSrc; int _lgRp = -1; bool _lgReady;
+        // 리퀴드: 버튼 속 그림도 같은 지도로 휘게 한 그림 (움직이는 그림은 장면이 바뀔 때마다)
+        ID2D1Bitmap1 _lqImg; string _lqImgSig; bool _lqImgReady;
+        // 리퀴드 셰이더(LiquidGpu)로 그린 버튼 전체 (배경 굴절 + 그림 + 테두리 빛 + 그림자). 되면 아래 예전 방식은 안 씀
+        LiquidGpu.Target _lqSh; string _lqShSig; bool _lqShReady; float _lqPadDip, _lqDip, _lqBev = LiquidGpu.Bev, _lqStr = LiquidGpu.Str, _lqLit = LiquidGpu.Lit;
+        Vortice.Direct2D1.Effects.AffineTransform2D _fiAff; Vortice.Direct2D1.Effects.AlphaMask _fiMask; Vortice.Direct2D1.Effects.DisplacementMap _fiDisp;
+        // 둥글기별 가림 그림: keep = 휜 그림이 남는 정도(바깥 끝은 주변 배경으로), light = 테두리 빛
+        static readonly Dictionary<(IntPtr, int), (ID2D1Bitmap1 keep, ID2D1Bitmap1 light)> _lqMasks = new();
+        Vortice.Direct2D1.Effects.Crop _fiCrop; Vortice.Direct2D1.Effects.Border _fiBorder;
+        string _autoBgSig = "";
         Vortice.Direct2D1.Effects.Border _fxBorder; Vortice.Direct2D1.Effects.AffineTransform2D _fxAff; Vortice.Direct2D1.Effects.DisplacementMap _fxDisp;
-        const int LgN = 512;
+        const int LgN = 256;
         /// 이 버튼이 쓰는 흐림 정도 (없으면 0) — 옆 장 배경을 미리 흐려 둘 때
-        public int BlurNeed => _liquid ? Math.Max(1, (int)_blur) : _blur > 0 ? (int)_blur : 0;
+        public int BlurNeed => _liquid && !LiquidGpu.Ready ? Math.Max(1, (int)_blur) : _liquid ? 0 : _blur > 0 ? (int)_blur : 0;   // 셰이더 리퀴드는 흐린 배경이 필요 없음
 
         /// 굴절 모양(버튼 안 픽셀마다 '어디를 보여 줄지')을 그림으로: 빨강=가로, 초록=세로. 둥글기별로 한 번
         static readonly Dictionary<int, (ID2D1Bitmap1 bmp, float scale, float bias)> _lgMaps = new();
@@ -607,10 +737,135 @@ namespace MyDeck
             ctx.SetDpi(oldDpi.Width, oldDpi.Height);
         }
 
+        static (ID2D1Bitmap1 keep, ID2D1Bitmap1 light) LqMasks(ID2D1DeviceContext ctx, int rp)
+        {
+            IntPtr dev; using (var dv = ctx.Device) dev = dv.NativePointer;   // 그래픽 장치가 바뀌면 다시 만듦
+            if (_lqMasks.TryGetValue((dev, rp), out var hit)) return hit;
+            const int n = LgN;
+            double r = Math.Min(.5, rp / 100.0) * n, h = n / 2.0, w = n * DeckWindow.LgBezel, rimW = n * 0.0107;
+            var keep = new byte[n * n * 4];
+            var light = new byte[n * n * 4];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    double px = x + .5 - h, py = y + .5 - h, qx = Math.Abs(px) - (h - r), qy = Math.Abs(py) - (h - r);
+                    double ox = Math.Max(qx, 0), oy = Math.Max(qy, 0), ol = Math.Sqrt(ox * ox + oy * oy);
+                    double sd = ol + Math.Min(Math.Max(qx, qy), 0) - r;   // 밖이 +, 안이 −
+                    double nx, ny;
+                    if (ol > 0) { nx = ox / ol; ny = oy / ol; } else if (qx > qy) { nx = 1; ny = 0; } else { nx = 0; ny = 1; }
+                    nx *= Math.Sign(px); ny *= Math.Sign(py);
+                    double k = 1 - Math.Clamp(-sd / w, 0, 1);
+                    // 휘어 가져온 자리가 버튼 밖에 가까울수록 주변 배경이 보임
+                    double at = sd + n * DeckWindow.LgMax * Math.Pow(k, 2.2);
+                    double a = 1 - Smooth(-.2 * w, .6 * w, at);
+                    // 테두리 빛: 왼쪽 위가 가장 밝고 오른쪽 아래는 옅게
+                    double f = nx * -.552 + ny * -.834;
+                    double rim = Smooth(-rimW, 0, sd) * (Math.Pow(Math.Max(f, 0), 2) + .3 * Math.Pow(Math.Max(-f, 0), 2) + .12);
+                    double lt = Math.Clamp(rim * 1.2 + Math.Pow(k, 3) * Math.Pow(Math.Abs(f), 3) * .18, 0, 1);
+                    int i = (y * n + x) * 4;
+                    keep[i] = keep[i + 1] = keep[i + 2] = keep[i + 3] = (byte)(a * 255);
+                    light[i] = light[i + 1] = light[i + 2] = light[i + 3] = (byte)(lt * 255);
+                }
+            return _lqMasks[(dev, rp)] = (Gpu.Raw(ctx, n, n, keep), Gpu.Raw(ctx, n, n, light));
+        }
+        static double Smooth(double a, double b, double v) { double t = Math.Clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+
+        /// 버튼 속 그림을 굴절 지도로 휘게 해 _lqImg(LgN×LgN)에 그림. 바깥 끝은 주변 배경으로 부드럽게 넘어감
+        void RenderLiquidImg(ID2D1DeviceContext ctx, ID2D1Bitmap1 bmp, ImgC i, int rp)
+        {
+            const int n = LgN;
+            float s = (float)Size;
+            var (map, scale, _) = LgMap(ctx, rp);
+            var props = new BitmapProperties1(new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.Target);
+            _lqImg ??= ctx.CreateBitmap(new Vortice.Mathematics.SizeI(n, n), IntPtr.Zero, 0, props);
+            if (_fiDisp == null)
+            {
+                _fiAff = new Vortice.Direct2D1.Effects.AffineTransform2D(ctx) { InterPolationMode = AffineTransform2DInterpolationMode.HighQualityCubic, BorderMode = BorderMode.Hard };
+                _fiCrop = new Vortice.Direct2D1.Effects.Crop(ctx);
+                _fiBorder = new Vortice.Direct2D1.Effects.Border(ctx) { EdgeModeX = BorderEdgeMode.Clamp, EdgeModeY = BorderEdgeMode.Clamp };
+                _fiDisp = new Vortice.Direct2D1.Effects.DisplacementMap(ctx) { XChannelSelect = ChannelSelector.R, YChannelSelect = ChannelSelector.G };
+                _fiMask = new Vortice.Direct2D1.Effects.AlphaMask(ctx);
+                _fiCrop.SetInput(0, _fiAff.Output, true);
+                _fiBorder.SetInput(0, _fiCrop.Output, true);
+                _fiMask.SetInput(0, _fiDisp.Output, true);
+            }
+            var ps = bmp.PixelSize;
+            var sr = i.SrcRel is { } r ? new RectF(r.X * ps.Width, r.Y * ps.Height, r.Width * ps.Width, r.Height * ps.Height) : new RectF(0, 0, ps.Width, ps.Height);
+            _fiAff.SetInput(0, bmp, true);
+            _fiAff.TransformMatrix = Matrix3x2.CreateTranslation(-sr.X, -sr.Y) * Matrix3x2.CreateScale(i.Dest.Width / sr.Width, i.Dest.Height / sr.Height)
+                * Matrix3x2.CreateTranslation(i.Dest.X, i.Dest.Y) * i.Xf * Matrix3x2.CreateScale(n / s);
+            // 그림이 버튼을 다 덮으면 끝 색을 바깥으로 늘려 휜 자리에 빈틈이 없게. 작게 줄인 그림은 그대로
+            var toMap = i.Xf * Matrix3x2.CreateScale(n / s);
+            var c0 = Vector2.Transform(new Vector2(i.Dest.X, i.Dest.Y), toMap);
+            var c1 = Vector2.Transform(new Vector2(i.Dest.X + i.Dest.Width, i.Dest.Y + i.Dest.Height), toMap);
+            var lo = Vector2.Min(c0, c1); var hi = Vector2.Max(c0, c1);
+            bool full = lo.X <= 1 && lo.Y <= 1 && hi.X >= n - 1 && hi.Y >= n - 1;
+            _fiCrop.Rectangle = full ? new Vector4(0, 0, n, n) : new Vector4(lo.X, lo.Y, hi.X, hi.Y);
+            _fiDisp.SetInput(0, full ? _fiBorder.Output : _fiCrop.Output, true);
+            _fiMask.SetInput(1, LqMasks(ctx, rp).keep, true);
+            _fiDisp.SetInput(1, map, true);
+            _fiDisp.Scale = scale;
+            var old = ctx.Target;
+            var oldDpi = ctx.Dpi;
+            ctx.Target = _lqImg;
+            ctx.SetDpi(96, 96);
+            ctx.BeginDraw();
+            ctx.Transform = Matrix3x2.Identity;
+            ctx.Clear(new Color4(0, 0, 0, 0));
+            ctx.DrawImage(_fiMask.Output, Vector2.Zero, new Vortice.RawRectF(0, 0, n, n), Vortice.Direct2D1.InterpolationMode.Linear, CompositeMode.SourceCopy);
+            ctx.EndDraw();
+            ctx.Target = old;
+            old?.Dispose();
+            ctx.SetDpi(oldDpi.Width, oldDpi.Height);
+        }
+
+        void PrepareLiquidShader(ID2D1DeviceContext ctx, Vector2 p, DeckForm.BgRef bg)
+        {
+            float s = (float)Size, sc = ctx.Dpi.Width / 96f;
+            float keyPx = s * sc, padPx = MathF.Ceiling(s * LiquidGpu.Pad * sc);
+            int n = (int)MathF.Ceiling(keyPx + padPx * 2);
+            if (n < 8 || n > 2048) return;
+            var frame = _cover ? CurFrame(_mainImg) : null;
+            var src = bg.Src;
+            var j = new LiquidGpu.Job
+            {
+                N = n, KeyPx = keyPx, PadPx = padPx, RadPx = (float)_rad * sc,
+                PxToDeck = Matrix3x2.CreateTranslation(-padPx, -padPx) * Matrix3x2.CreateScale(1 / sc) * Matrix3x2.CreateTranslation(p),
+                Base = new Vector3(20 / 255f, 20 / 255f, 20 / 255f),
+                Img = frame, ImgOpacity = _mainImg?.Opacity ?? 1,
+                Bev = _lqBev, Str = _lqStr, Lit = _lqLit,
+            };
+            if (src != null && bg.Opacity > 0)
+            {
+                var (bw, bh) = LiquidGpu.SizeOf(src);
+                if (bw > 0)
+                {
+                    float k = Math.Max(bg.Rect.Width / bw, bg.Rect.Height / bh), dw = bw * k, dh = bh * k;
+                    j.Bg = src; j.BgOpacity = bg.Opacity; j.BgClip = bg.Rect;
+                    j.BgDst = new RectF(bg.Rect.X + (bg.Rect.Width - dw) / 2, bg.Rect.Y + (bg.Rect.Height - dh) / 2, dw, dh);
+                }
+            }
+            if (frame != null)
+            {
+                var i = _mainImg;
+                Matrix3x2.Invert(i.Xf, out var ixf);
+                var sr = i.SrcRel ?? new RectF(0, 0, 1, 1);
+                j.PxToImgUv = Matrix3x2.CreateTranslation(-padPx, -padPx) * Matrix3x2.CreateScale(1 / sc) * ixf
+                    * Matrix3x2.CreateTranslation(-i.Dest.X, -i.Dest.Y) * Matrix3x2.CreateScale(1 / i.Dest.Width, 1 / i.Dest.Height)
+                    * Matrix3x2.CreateScale(sr.Width, sr.Height) * Matrix3x2.CreateTranslation(sr.X, sr.Y);
+            }
+            var sig = $"{n}|{_lqBev}|{_lqStr}|{_lqLit}|{_rad:0.00}|{sc}|{RuntimeHelpers.GetHashCode(frame)}|{(frame != null ? $"{_mainImg.Dest}{_mainImg.SrcRel}{_mainImg.Xf}{j.ImgOpacity:0.00}" : "")}|{(j.Bg != null ? RuntimeHelpers.GetHashCode(src) : 0)}|{bg.Rect}|{bg.Opacity:0.00}|{p.X:0.0},{p.Y:0.0}";
+            if (sig != _lqShSig || _lqSh?.Bmp == null) { LiquidGpu.Render(ctx, ref _lqSh, j); _lqShSig = sig; }
+            _lqPadDip = padPx / sc; _lqDip = n / sc;
+            _lqShReady = true;
+        }
+
         public void Prepare(ID2D1DeviceContext ctx, Vector2 p, DeckForm.BgRef bg, double now)
         {
             if (Size <= 0) return;
-            if (Math.Abs(_builtSize - Size) > 0.01) Build(ctx);
+            bool needAuto = (_transparent || _bgA * _ko < 0.99) && bg.Src != null && !_w.IsFlipping;
+            var abSig = needAuto ? $"{(int)Math.Round(p.X / 24)}|{(int)Math.Round(p.Y / 24)}|{bg.Src.GetHashCode()}|{bg.Opacity:0.00}" : _autoBgSig;
+            if (Math.Abs(_builtSize - Size) > 0.01 || abSig != _autoBgSig) Build(ctx, p, bg);
             // 그림자: 한 번 그려 둔 그림
             if (_shadowSpec is { } sp)
             {
@@ -623,6 +878,23 @@ namespace MyDeck
                     try { _shadowBmp = MakeShadow(ctx, (float)Size, (float)_rad, sp.color, (float)sp.depth, (float)sp.sigma, sc, out _shadowPad); }
                     catch (Exception e) { Log.Write("그림자 실패: " + e.Message); }
                 }
+            }
+            // 리퀴드: 시안 셰이더로 버튼 전체를 그림 (바뀐 게 있을 때만 다시)
+            _lqShReady = false;
+            if (_liquid && LiquidGpu.Ready)
+            {
+                try { PrepareLiquidShader(ctx, p, bg); }
+                catch (Exception e) { Log.Write("리퀴드 셰이더 실패: " + e.Message); _lqShSig = null; _lqShReady = false; }
+                if (_lqShReady) return;
+            }
+            // 굴절된 버튼 속 그림 (그림·크기·둥글기·장면이 바뀔 때만 다시)
+            _lqImgReady = false;
+            if (_liquid && _cover && _mainImg != null && Gpu.Bmp(ctx, CurFrame(_mainImg)) is { } ib)
+            {
+                int irp = (int)Math.Round(Math.Clamp(_rad / Size * 100, 0, 50));
+                var sig = $"{ib.NativePointer}|{Size:0.0}|{irp}|{_mainImg.Dest}|{_mainImg.SrcRel}|{_mainImg.Xf}";
+                try { if (sig != _lqImgSig) { RenderLiquidImg(ctx, ib, _mainImg, irp); _lqImgSig = sig; } _lqImgReady = true; }
+                catch (Exception e) { Log.Write("그림 굴절 실패: " + e.Message); _lqImgSig = null; }
             }
             // 굴절: 흐린 배경의 이 자리를 512로 한 번 그려 두고 늘려 씀
             _lgReady = false;
@@ -681,6 +953,7 @@ namespace MyDeck
 
         // ---------- 그리기 ----------
         public bool Busy;
+        public double BusyAt;
         public float CarryHide = 1;   // 들고 다니는 동안 원래 자리 숨김
         readonly AnimVal _ring = new(0);
         Color4 _ringCol;
@@ -693,29 +966,63 @@ namespace MyDeck
             float s = (float)Size, rad = (float)_rad;
             var xf = Xf(p, now);
             var xb = xf * w.Base;   // 창 좌표 → 출력판 좌표
-            float op = (_off ? 0.32f : Busy ? 0.75f : 1) * Opacity * extraOpacity * CarryHide;
+            // 실행 중 흐림: 0.3초 넘게 걸릴 때만, 3초까지만 (오래 걸리는 동작 때문에 버튼이 반투명으로 남지 않게)
+            bool dimBusy = Busy && now - BusyAt > 300 && now - BusyAt < 3000;
+            float op = (_off ? 0.32f : dimBusy ? 0.75f : 1) * Opacity * extraOpacity * CarryHide;
             if (op <= 0.001f) return;
             var rect = new RectF(0, 0, s, s);
             var rr = new RoundedRectangle(rect, rad, rad);
 
+            bool lqs = _lqShReady && _lqSh?.Bmp != null;
+            if (lqs)   // 리퀴드 셰이더 그림 (그림자 포함이라 키 밑 그림자는 안 그림)
+            {
+                ctx.Transform = xb;
+                ctx.DrawBitmap(_lqSh.Bmp, new RectF(-_lqPadDip, -_lqPadDip, _lqDip, _lqDip), op, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
+            }
             // 그림자 (키 밑)
-            if (_shadowBmp != null)
+            else if (_shadowBmp != null && _amb)
+            {
+                // 앰비언트: 흰 그림자 모양을 지금 장면의 그림 색으로 칠함 (움직이는 그림이면 빛도 따라 바뀜)
+                var c = _ambBase;
+                if (Icons.AvgColor(CurFrame(_mainImg)) is { } av) c = new Color4((float)av.r, (float)av.g, (float)av.b, 1);
+                var gl = Icons.Glow(c.R, c.G, c.B);
+                c = new Color4((float)gl.r, (float)gl.g, (float)gl.b, 1);
+                ctx.Transform = Matrix3x2.CreateTranslation(-_shadowPad, -_shadowPad) * xb;
+                var am = ctx.AntialiasMode; ctx.AntialiasMode = AntialiasMode.Aliased;
+                var sb = w.Solid(c); sb.Opacity = op;
+                ctx.FillOpacityMask(_shadowBmp, sb, new RectF(0, 0, s + _shadowPad * 2, s + _shadowPad * 2), null);
+                ctx.AntialiasMode = am;
+            }
+            else if (_shadowBmp != null)
             {
                 ctx.Transform = Matrix3x2.CreateTranslation(-_shadowPad, -_shadowPad) * xb;
                 ctx.DrawBitmap(_shadowBmp, new RectF(0, 0, s + _shadowPad * 2, s + _shadowPad * 2), op, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
             }
+            // 토널: 누르면 모서리가 잠깐 더 둥글어짐 (스프링처럼 넘쳤다 돌아옴)
+            ID2D1Geometry morph = null;
+            double pe = (now - _pressAt) / 420;
+            if (_tonal && pe >= 0 && pe < 1)
+            {
+                float mr = (float)(rad + (s * 0.32 - rad) * Math.Sin(Math.PI * Math.Min(1, pe * 1.15)) * (1 - pe * 0.4));
+                mr = Math.Clamp(mr, 0, s / 2);
+                morph = Gpu.D2F.CreateRoundedRectangleGeometry(new RoundedRectangle(new RectF(0, 0, s, s), mr, mr));
+                rr = new RoundedRectangle(rect, mr, mr);
+            }
             ctx.Transform = xb;
             ctx.PushLayer(new LayerParameters1
             {
-                ContentBounds = new Vortice.RawRectF(-1, -1, s + 1, s + 1), GeometricMask = _clip, MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                ContentBounds = new Vortice.RawRectF(-1, -1, s + 1, s + 1), GeometricMask = morph ?? _clip, MaskAntialiasMode = AntialiasMode.PerPrimitive,
                 MaskTransform = Matrix3x2.Identity, Opacity = op, LayerOptions = LayerOptions1.None,
             }, null);
 
             // 흐린 배경 / 굴절
-            if ((_blur > 0 || _liquid) && bg.Src != null)
+            if (lqs) { }
+            else if ((_blur > 0 || _liquid) && bg.Src != null)
             {
                 if (_liquid && _lgReady && _lgBmp != null)
-                    ctx.DrawBitmap(_lgBmp, rect, (float)_blurOp, HQ, null, null);
+                    ctx.DrawBitmap(_lgBmp, rect, (float)_blurOp, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
+                else if (_liquid)   // 흐린 배경을 처음 만드는 아주 잠깐: 투명하게 비치지 않게 버튼 색을 진하게
+                    ctx.FillRectangle(rect, w.Solid(new Color4(_bgCol.R, _bgCol.G, _bgCol.B, (float)(Math.Max(_bgCol.A, 0.7f) * _ko))));
                 else if (!_liquid)
                 {
                     var bl = w.BlurOf(bg.Src, (int)_blur);
@@ -733,15 +1040,22 @@ namespace MyDeck
                     }
                 }
             }
-            if (!_transparent) { var b = w.Solid(_bgCol); b.Opacity = (float)_ko; ctx.FillRectangle(rect, b); }
+            // 리퀴드 그림 버튼은 색을 덧칠하지 않음 (가장자리에 주변 배경이 그대로 휘어 보이게)
+            if (lqs) { }
+            else
+            {
+                if (!_transparent && !(_liquid && _cover && bg.Src != null)) { var b = w.Solid(_bgCol); b.Opacity = (float)_ko; ctx.FillRectangle(rect, b); }
+                if (_liquid && !_cover) ctx.FillRectangle(rect, w.Solid(Gpu.W(.05 * _ko)));
+            }
             if (_frost) DrawNoise(w, ctx, s);
             bool up = _cover;
-            if (!up || _neon) DrawBox(ctx, _fxLayer, rr, now);
-            if (!up) { DrawBox(ctx, _fxTop, rr, now); DrawBox(ctx, _inner, rr, now); }
+            if (!lqs && (!up || _neon)) DrawBox(ctx, _fxLayer, rr, now);
+            if (!lqs && !up) { DrawBox(ctx, _fxTop, rr, now); DrawBox(ctx, _inner, rr, now); }
             if (_fillH > 0) ctx.FillRectangle(new RectF(0, (float)(s - _fillH), s, (float)_fillH), w.Solid(_fillCol));
             foreach (var c in _content) DrawContent(w, ctx, c, xb, now);
             ctx.Transform = xb;
-            if (up) { if (!_neon) DrawBox(ctx, _fxLayer, rr, now); DrawBox(ctx, _fxTop, rr, now); DrawBox(ctx, _inner, rr, now); }
+            if (!lqs && up) { if (!_neon) DrawBox(ctx, _fxLayer, rr, now); DrawBox(ctx, _fxTop, rr, now); DrawBox(ctx, _inner, rr, now); }
+            if (!lqs) DrawFx37(w, ctx, s, rr, xb, now);
             if (_runDot) ctx.FillEllipse(new Ellipse(new Vector2(s - s * 0.08f - 3.5f, s * 0.08f + 3.5f), 3.5f, 3.5f), w.Solid(Gpu.C("#3fbf6a")));
             DrawBox(ctx, _edge, rr, now);
             if (_shade is { } sh) ctx.FillRectangle(rect, w.Solid(sh));
@@ -752,7 +1066,65 @@ namespace MyDeck
                 ctx.DrawRoundedRectangle(new RoundedRectangle(new RectF(1, 1, s - 2, s - 2), Math.Max(0, rad - 1), Math.Max(0, rad - 1)), rb, 2);
             }
             ctx.PopLayer();
+            morph?.Dispose();
             ctx.Transform = w.Base;
+        }
+
+        /// 37번 효과의 움직이는 부분: 리퀴드 가장자리 굴절·빛 반사, 리빌 빛, 토널 물결
+        void DrawFx37(DeckForm w, ID2D1DeviceContext ctx, float s, RoundedRectangle rr, Matrix3x2 xb, double now)
+        {
+            var la = _lightAt ?? new Vector2(.25f, .08f);
+            if (_liquid)
+            {
+                // 버튼 속 그림의 굴절은 Prepare(RenderLiquidImg)에서, 흐린 배경의 굴절은 RenderLiquid에서
+                // 여기는 테두리 빛: 그림 색을 띠고(움직이는 그림이면 같이 바뀜) 더해서 밝게
+                ctx.Transform = xb;
+                var tint = new Color4(.92f, .92f, .92f, 1);
+                if (_cover && _mainImg != null && Icons.AvgColor(CurFrame(_mainImg)) is { } av)
+                    tint = new Color4((float)Math.Min(1, av.r * .825 + .53), (float)Math.Min(1, av.g * .825 + .53), (float)Math.Min(1, av.b * .825 + .53), 1);
+                int rp = (int)Math.Round(Math.Clamp(_rad / Size * 100, 0, 50));
+                var light = LqMasks(ctx, rp).light;
+                var am = ctx.AntialiasMode; var pb = ctx.PrimitiveBlend;
+                ctx.AntialiasMode = AntialiasMode.Aliased; ctx.PrimitiveBlend = PrimitiveBlend.Add;
+                var lb = w.Solid(tint); lb.Opacity = (float)_ko;
+                ctx.FillOpacityMask(light, lb, new RectF(0, 0, s, s), null);
+                ctx.PrimitiveBlend = pb; ctx.AntialiasMode = am;
+            }
+            else if (_reveal && _lightAt is { } at)
+            {
+                ctx.Transform = xb;
+                if (_glowFill != null) { _glowFill.Center = at * s; ctx.FillRoundedRectangle(rr, _glowFill); }
+                if (_spec != null) { _spec.Center = at * s; ctx.DrawRoundedRectangle(Inset(rr, .75f), _spec, 1.5f); }
+            }
+            if (_tonal)
+            {
+                double e = (now - _pressAt) / 600;
+                if (e >= 0 && e < 1)
+                {
+                    ctx.Transform = xb;
+                    var rb = w.Solid(Gpu.W(.25 * (1 - e)));
+                    ctx.FillEllipse(new Ellipse(_pressPt * s, (float)(s * 1.3 * e), (float)(s * 1.3 * e)), rb);
+                }
+            }
+        }
+        static RoundedRectangle Inset(RoundedRectangle r, float d) =>
+            new(new RectF(r.Rect.Left + d, r.Rect.Top + d, r.Rect.Right - r.Rect.Left - d * 2, r.Rect.Bottom - r.Rect.Top - d * 2), Math.Max(0, r.RadiusX - d), Math.Max(0, r.RadiusY - d));
+
+        /// 마우스 자리 (리퀴드·리빌 빛). 해당 효과가 아니면 아무것도 안 함
+        void SetLight(Vector2? local)
+        {
+            if (!_reveal) return;
+            Vector2? v = local is { } l && Size > 0 ? new Vector2(Math.Clamp(l.X / (float)Size, 0, 1), Math.Clamp(l.Y / (float)Size, 0, 1)) : null;
+            if (v == _lightAt) return;
+            _lightAt = v; _w.Invalidate2();
+        }
+        /// 누름 표시 (토널 물결·모서리)
+        void NotePress(Vector2 local)
+        {
+            if (!_tonal || Size <= 0) return;
+            _pressAt = DeckForm.Now; _pressPt = new Vector2((float)(local.X / Size), (float)(local.Y / Size));
+            DeckForm.AnimUntil(_pressAt + 620);
+            _w.Invalidate2();
         }
 
         void DrawBox(ID2D1DeviceContext ctx, Box b, RoundedRectangle rr, double now)
@@ -817,10 +1189,17 @@ namespace MyDeck
                     }
                     var bmp = Gpu.Bmp(ctx, src);
                     if (bmp == null) return;
+                    if (_lqShReady && _lqSh?.Bmp != null && ReferenceEquals(i, _mainImg) && _cover) break;   // 리퀴드 셰이더 그림에 이미 들어 있음
+                    if (_lqImgReady && _lqImg != null && ReferenceEquals(i, _mainImg))   // 리퀴드: 가장자리가 휜 그림 (가운데는 그대로)
+                    {
+                        ctx.Transform = xf;
+                        ctx.DrawBitmap(_lqImg, new RectF(0, 0, (float)Size, (float)Size), i.Opacity, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
+                        break;
+                    }
                     ctx.Transform = i.Xf * xf;
                     var ps = bmp.PixelSize;
                     RectF? sr = i.SrcRel is { } r ? new RectF(r.X * ps.Width, r.Y * ps.Height, r.Width * ps.Width, r.Height * ps.Height) : null;
-                    ctx.DrawBitmap(bmp, i.Dest, i.Opacity, HQ, sr, null);
+                    ctx.DrawBitmap(bmp, i.Dest, i.Opacity, w.IsFlipping ? Vortice.Direct2D1.InterpolationMode.Linear : HQ, sr, null);
                     break;
                 }
                 case IconC ic:
@@ -833,6 +1212,12 @@ namespace MyDeck
                 case TextC t:
                 {
                     ctx.Transform = t.Xf * xf;
+                    if (t.Shadow is { } sc)
+                    {
+                        // 얇은 테두리: 네 방향으로 살짝 밀어 그림 (글자 크기 그대로, 비용 작음)
+                        var sb = w.Solid(sc); sb.Opacity = t.Opacity;
+                        foreach (var o in OutlineOffs) ctx.DrawTextLayout(t.At + o, t.Layout, sb, DrawTextOptions.None);
+                    }
                     var b = w.Solid(t.Color); b.Opacity = t.Opacity;
                     ctx.DrawTextLayout(t.At, t.Layout, b, DrawTextOptions.None);
                     break;

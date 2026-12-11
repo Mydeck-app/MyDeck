@@ -131,21 +131,15 @@ namespace MyDeck
         // 리퀴드 글래스 (웹 app.js 의 lgDisp 와 같은 계산)
         // 둥근 네모 가장자리(크기의 22%)를 볼록한 곡면 h(t) = (1-(1-t)^4)^(1/4) 로 보고, 수직으로 들어온 빛이
         // 그 기울기에서 꺾이는 정도를 스넬의 법칙(유리 1.5)으로 구해 픽셀마다 '안쪽 어디를 보여 줄지'(0~1, 최대 크기의 12%)를 정함
-        internal const double LgBezel = 0.22, LgMax = 0.12;
+        // 리퀴드 굴절 (docs\리퀴드 시안.html, 웹 lqMap과 같은 식): 가장자리 29%가 볼록한 유리, 가장자리로 갈수록 바깥쪽을 끌어옴
+        // 휘는 양 = 크기 × 0.29 × 0.33 × k^2.2 (k: 가장자리 1, 가운데 0) — 사용자가 시안에서 맞춘 값: 두께 29, 세기 33, 테두리 빛 100
+        internal const double LgBezel = 0.29, LgMax = 0.29 * 0.33;
         static readonly Dictionary<(int, int), float[]> _lgDisp = new();
         internal static float[] LgDisp(int n, int radPct)
         {
             if (_lgDisp.TryGetValue((n, radPct), out var hit)) return hit;
             if (_lgDisp.Count > 16) _lgDisp.Clear();
             double r = Math.Min(.5, radPct / 100.0) * n, h = n / 2.0, bez = n * LgBezel;
-            static double H(double t) { t = Math.Clamp(t, 0, 1); return Math.Pow(1 - Math.Pow(1 - t, 4), 0.25); }
-            static double Prof(double t)
-            {
-                const double e = 1e-3;
-                double slope = (H(t + e) - H(t - e)) / (2 * e) * 0.6, th = Math.Atan(slope);
-                return Math.Tan(th - Math.Asin(Math.Sin(th) / 1.5));
-            }
-            double top = Prof(0.0015);
             var o = new float[n * n * 2];
             for (int y = 0; y < n; y++)
                 for (int x = 0; x < n; x++)
@@ -156,9 +150,9 @@ namespace MyDeck
                     if (d <= 0 || d >= bez) continue;
                     double nx, ny;
                     if (ol > 0) { nx = ox / ol; ny = oy / ol; } else if (qx > qy) { nx = 1; ny = 0; } else { nx = 0; ny = 1; }
-                    double m = Prof(d / bez) / top;
-                    o[(y * n + x) * 2] = (float)(-nx * Math.Sign(px) * m);
-                    o[(y * n + x) * 2 + 1] = (float)(-ny * Math.Sign(py) * m);
+                    double m = Math.Pow(1 - d / bez, 2.2);   // 0~1: 가장자리일수록 크게
+                    o[(y * n + x) * 2] = (float)(nx * Math.Sign(px) * m);   // 바깥쪽을 끌어옴 (버튼 주변 배경이 가장자리에 휘어 비침)
+                    o[(y * n + x) * 2 + 1] = (float)(ny * Math.Sign(py) * m);
                 }
             _lgDisp[(n, radPct)] = o;
             return o;
@@ -1833,8 +1827,9 @@ namespace MyDeck
         {
             try
             {
+                var cur = Container(_cfg);
+                if (KeysOf(cur)[pos.ToString()] is not JsonObject) { Toast("기능이 없는 빈 칸에는 이미지를 넣을 수 없습니다", true); return; }
                 var url = Icons.Import(file);
-                // 처음 넣는 이미지는 불투명도 40%. 서랍과 연결된 버튼이면 같이 바뀜
                 Store.I.Mutate(cfg =>
                 {
                     var m = KeysOf(Container(cfg));
@@ -1845,14 +1840,7 @@ namespace MyDeck
                         k["image"] = url;
                         if (k["imageOpacity"] == null) k["imageOpacity"] = op;
                         if (k["imageFit"] == null) k["imageFit"] = fit;
-                        return;   // 놓인 버튼의 이미지는 그 버튼만
-
                     }
-                    m[pos.ToString()] = new JsonObject
-                    {
-                        ["id"] = Defaults.NewId(), ["label"] = Path.GetFileNameWithoutExtension(file), ["icon"] = "", ["image"] = url, ["imageOpacity"] = op, ["imageFit"] = fit,
-                        ["color"] = Defaults.KeyColor, ["hideLabel"] = true, ["action"] = new JsonObject { ["type"] = "none" },
-                    };
                 });
             }
             catch (Exception e) { Toast(e.Message, true); }
@@ -1899,7 +1887,6 @@ namespace MyDeck
                     ["id"] = Defaults.NewId(), ["label"] = "폴더", ["icon"] = "folder", ["image"] = "", ["color"] = Defaults.KeyColor,
                     ["action"] = new JsonObject { ["type"] = "folder" }, ["keys"] = new JsonObject(),
                 }));
-                Add("이미지로 키 만들기…", () => { var f = PickImage(); if (f != null) ImageTo(pos, f); });
             }
             ShowStrip(m);
         }
@@ -2294,13 +2281,10 @@ namespace MyDeck
                 _w = w; _pos = pos;
                 Background = hidden ? Brushes.Transparent : Empty;
                 CornerRadius = new CornerRadius(8);
-                ToolTip = hidden ? null : "오른쪽 클릭: 새 키·폴더·붙여넣기 · 이미지 파일을 끌어다 놓기";
-                AllowDrop = true;
+                ToolTip = hidden ? null : "오른쪽 클릭: 새 키·폴더·붙여넣기";
                 MouseLeftButtonDown += (s, e) => { e.Handled = true; if (_w.Arranging) _w.ExitArrangePublic(); };
                 MouseLeftButtonUp += (s, e) => e.Handled = true;
                 MouseRightButtonUp += (s, e) => { e.Handled = true; _w.ShowMenu(_pos, null); };
-                DragOver += (s, e) => { e.Effects = ImageFile(e) != null ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-                Drop += (s, e) => { var f = ImageFile(e); if (f != null) _w.ImageTo(_pos, f); e.Handled = true; };
             }
 
             public void SetSize(double size) => CornerRadius = new CornerRadius(Math.Clamp(size * 0.1, 4, 12));
@@ -2600,7 +2584,8 @@ namespace MyDeck
             /// 버튼 꾸미기: 전체 투명도, 둥글기, 두 색, 유리·입체·빛남·흐린 반투명, 그림자, 테두리
             void ApplyDecor(JsonObject b, bool transparent, Color bg, int bgA)
             {
-                string fx = b.Str("fx");
+                string fx = b.Str("fx"); if (fx == "shine") fx = "soft";   // 반짝임은 없앰 → 부드러움으로
+                fx = fx switch { "glassin" or "lens" or "ice" or "gem" => "glass", "gel" or "acrylic" => "soft", _ => fx };   // 새 효과는 그래픽카드 창에서만, 예비 창은 비슷한 것으로
                 _liquid = fx == "liquid";
                 if (!_liquid && _lgBmp != null) { _lgBmp = null; _blurUsed = null; }   // 굴절 그림을 쓰던 층은 새로 깔게
                 int sh = Math.Clamp(b.Int("shadow", 0), 0, 100), bw = Math.Clamp(b.Int("border", 0), 0, 8);
@@ -2856,17 +2841,39 @@ namespace MyDeck
                 int bgA = Math.Clamp(b.Int("bgOpacity", 100), 0, 100);
                 Background = Brushes.Transparent;   // 누를 수 있게만. 색은 _bgLayer가
                 ApplyDecor(b, transparent, bg.Color, bgA);
-                var auto = Light(bg.Color) && !transparent ? Hex("#151515") : Hex("#f0f0f0");
+                var bgi = _w._bgImage;
+                var bsrc = bgi?.Source as System.Windows.Media.Imaging.BitmapSource;
+                double bgo = _w.Op("bg");
+                double bgRelX = 0, bgRelY = 0, bgW = 0, bgH = 0;
+                if (bsrc != null && bgi != null && _w._area.ActualWidth > 0 && _w._area.ActualHeight > 0 && IsLoaded)
+                {
+                    try
+                    {
+                        var pt = TranslatePoint(new Point(0, 0), _w._area);
+                        bgRelX = pt.X; bgRelY = pt.Y; bgW = _w._area.ActualWidth; bgH = _w._area.ActualHeight;
+                    }
+                    catch { }
+                }
+                double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
+                double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
+                bool cover = b.Str("imageFit") == "cover" && image != "";
+                double imgOpacity = _w.Op("image");   // 그림 불투명도는 버튼판 설정 하나로
+                double textOpacity = _w.Op("text");
+                var labelPos = b.Str("labelPos", "below");
+                var imgFile = image != "" ? Paths.IconFile(image) : null;
+                var btnBmp = imgFile != null && !imgFile.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ? Icons.StillOf(imgFile) : null;
+                var bdw = Icons.Backdrop(
+                    bsrc, bgRelX, bgRelY, bgW, bgH, bgo,
+                    bg.Color, transparent, bgA / 100.0, _w.Op("key"), b.Str("fx") == "neon",
+                    btnBmp, cover, imgOpacity, iz, ix, iy, labelPos,
+                    b["labelX"]?.GetValue<double>() ?? 50, b["labelY"]?.GetValue<double>() ?? 50, Labels.IsStatPanel(A));
+                var auto = Hex(Icons.AutoText(bdw).fg);
                 var iconBrush = HexOr(b.Str("iconColor"), auto);
                 var g = _w._cfg["settings"] as JsonObject ?? new JsonObject();   // 전체 설정 '모든 버튼 글자'
                 var textBrush = HexOr(b.Str("labelColor"), HexOr(g.Str("fontColor"), auto));
                 double iconScale = 1;   // 아이콘 크기는 창(버튼) 크기로만
                 double labelScale = ((b["action"] as JsonObject)?.Str("type") == "pageIndicator" ? Math.Clamp(b.Int("labelSize", 100), 50, 180) / 100.0 : 1)
                     * Math.Clamp(g.Int("fontSize", 100), 60, 160) / 100.0;   // 글자 크기·굵기는 전체 설정만 (페이지 번호만 크게)
-                double imgOpacity = _w.Op("image");   // 그림 불투명도는 버튼판 설정 하나로
-                double textOpacity = _w.Op("text");
-                var labelPos = b.Str("labelPos", "below");
-                bool cover = b.Str("imageFit") == "cover" && image != "";
                 bool showLabel = _w._cfg["settings"].Bool("showLabels", true) && !b.Bool("hideLabel") && label != "" && _size >= 40;
                 Opacity = off ? 0.32 : 1;
                 Cursor = off ? Cursors.Arrow : IsSlider ? Cursors.SizeNS : Cursors.Hand;
@@ -2908,8 +2915,6 @@ namespace MyDeck
                 }
 
                 // 이미지 크기·위치 (설정 칸의 이미지 크기 50~300%, 좌우·위아래 -50~50%)
-                double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
-                double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
                 void Place(FrameworkElement el)
                 {
                     if (iz == 1 && ix == 0 && iy == 0) return;
@@ -3033,10 +3038,17 @@ namespace MyDeck
             if (type == "pageIndicator") return label == "" ? "{page}" : label;
             if (type == "slider")
             {
-                var t = Tok(a.Str("target"));
+                var tg = a.Str("target");
+                var t = Tok(tg);
                 if (t == null) return label;
-                var head = label != "" ? label : a.Str("target") == "mvTile" ? "{mvname}" : "";
+                var head = label != "" ? label : tg == "mvTile" ? "{mvname}" : tg == "mic" ? "마이크 볼륨" : (tg == "" || tg == "output") ? "{outkind} 볼륨" : "";
                 return (head != "" ? head + " " : "") + t + "%";
+            }
+            if (type == "screen")
+            {
+                var what = a.Str("what", "refresh");
+                if (what == "refresh") return (label != "" ? label + " " : "") + "{hz}";
+                if (what == "resolution") return (label != "" ? label + " " : "") + "{res}";
             }
             if (type == "mv" && MvSlotCmds.Contains(a.Str("cmd")) && label == "") return "{mvname}";
             if (type == "rgb" && a.Str("mode") == "now") return label != "" ? label + " {rgbnow}" : "{rgbnow}";
@@ -3107,7 +3119,7 @@ namespace MyDeck
             return -1;
         }
         /// 여러 줄로 보여 주는 PC 상태 버튼인지 (전체 · CPU · GPU · RAM)
-        public static bool IsStatPanel(JsonNode a) => a.Str("type") == "stat" && a.Str("show", "all") is "all" or "cpuAll" or "gpuAll" or "ramAll";
+        public static bool IsStatPanel(JsonNode a) => a.Str("type") == "stat" && a.Str("show", "all") is "all" or "cpuAll" or "gpuAll" or "ramAll" or "drives";
         static string Clock(int mhz) => mhz < 0 ? "-" : mhz >= 1000 ? $"{mhz / 1000.0:0.00}GHz" : $"{mhz}MHz";
         static string Deg(string k) => Stat.Int(k, -1) < 0 ? "-" : Stat.Int(k, -1) + "°";
         public static List<(string name, string value)> StatRows(string show) => show switch
@@ -3116,16 +3128,27 @@ namespace MyDeck
             "gpuAll" => new() { ("GPU", Stat.Int("gpu", -1) < 0 ? "-" : Pct("gpu") + "%"), ("온도", Deg("gpuTemp")), ("클럭", Clock(Stat.Int("gpuClock", -1))) },
             "ramAll" => new() { ("RAM", Stat.Int("ram", -1) < 0 ? "-" : Pct("ram") + "%"), ("사용", Stat.Int("ram", -1) < 0 ? "-" : $"{Stat.Num("ramUsed", 0):0.#}/{Stat.Num("ramTotal", 0):0}G"),
                 ("속도", Stat.Int("ramMts", -1) < 0 ? "-" : Stat.Int("ramMts", -1) + "MT") },
+            "drives" => DriveRows(),
             _ => StatRows(),
         };
         /// CPU·GPU·RAM 버튼 맨 위 작은 제품 이름 (없으면 "")
-        public static string StatTitle(string show) => show switch { "cpuAll" => Stat.Str("cpuName"), "gpuAll" => Stat.Str("gpuName"), "ramAll" => Stat.Str("ramName"), _ => "" };
+        public static string StatTitle(string show) => show switch { "cpuAll" => Stat.Str("cpuName"), "gpuAll" => Stat.Str("gpuName"), "ramAll" => Stat.Str("ramName"), "drives" => "남은 / 전체", _ => "" };
+        /// 드라이브마다 한 줄: "C:  412G / 1.8T"
+        static string Gb(double g) => g >= 1000 ? $"{g / 1024:0.#}T" : $"{g:0}G";
+        static List<(string name, string value)> DriveRows()
+        {
+            var l = new List<(string, string)>();
+            if (Stat?["drives"] is JsonArray arr)
+                foreach (var d in arr) l.Add((d.Str("n"), $"{Gb(d.Num("free", 0))} / {Gb(d.Num("total", 0))}"));
+            if (l.Count == 0) l.Add(("-", "-"));
+            return l;
+        }
         /// PC 상태 '전체' 버튼의 줄들
         public static List<(string name, string value)> StatRows() => new()
         {
             ("출력", DevShort(State.Current.Str("output")) is var o && o != "" ? o : "-"),
             ("입력", DevShort(State.Current.Str("input")) is var i && i != "" ? i : "-"),
-            ("CPU", Pct("cpu") + "%"),
+            ("CPU", Pct("cpu") + "%" + (Stat.Int("cpuTemp", -1) > 0 ? $" {Pct("cpuTemp")}°" : "")),
             ("GPU", Stat.Int("gpu", -1) < 0 ? "-" : Pct("gpu") + "%" + (Stat.Int("gpuTemp", -1) >= 0 ? $" {Pct("gpuTemp")}°" : "")),
             ("RAM", Stat.Int("ram", -1) < 0 ? "-" : Pct("ram") + "%"),
         };
@@ -3143,7 +3166,11 @@ namespace MyDeck
             int site = a.Str("type") == "slider" && tg == "site" ? sliderValue : Site.Vol(a.Str("site", "all"));
             int tile = a.Str("type") == "slider" && tg == "mvTile" ? sliderValue : Mv.VolOf(a.Int("slot", 0));
             int mic = a.Str("type") == "slider" && tg == "mic" ? sliderValue : State.Current.Int("micVol", -1);
+            var scr = State.Current["screen"]?[mon == "all" || mon == "" ? "_default" : mon] ?? State.Current["screen"]?["_default"];
+            int hz = scr.Int("hz", -1), sw = scr.Int("w", -1), sh = scr.Int("h", -1);
             return label.Replace("{volume}", N(vol)).Replace("{micvolume}", N(mic)).Replace("{brightness}", N(bri))
+                .Replace("{outkind}", State.Current.Str("outKind", "스피커"))
+                .Replace("{hz}", hz > 0 ? $"{hz}Hz" : "-").Replace("{res}", sw > 0 && sh > 0 ? $"{sw}×{sh}" : "-")
                 .Replace("{contrast}", N(con)).Replace("{sitevolume}", N(site)).Replace("{tilevolume}", N(tile)).Replace("{page}", page ?? "")
                 .Replace("{rgbnow}", State.Current.Str("rgbNow") is var rn && rn != "" ? rn : "-")
                 .Replace("{timer}", a.Str("type") == "timer" && label.Contains("{timer}") ? TimerText(key) : "-")

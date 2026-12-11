@@ -138,8 +138,9 @@ namespace MyDeck
                 case "refresh":
                     return Each(a, (gdi, dm) =>
                     {
-                        int hz = a.Int("hz", 60), hz2 = a.Int("hz2", 0);
-                        int want = hz2 > 0 && dm.dmDisplayFrequency == hz ? hz2 : hz;
+                        var steps = RefreshSteps(a, gdi, dm);
+                        int i = steps.FindIndex(h => Math.Abs(h - dm.dmDisplayFrequency) <= 1);
+                        int want = steps[(i + 1) % steps.Count];   // 지금 값 다음 단계 (목록에 없으면 첫 단계)
                         dm.dmDisplayFrequency = want; dm.dmFields = DM_DISPLAYFREQUENCY;
                         return (dm, $"주사율 {want}Hz");
                     });
@@ -173,6 +174,50 @@ namespace MyDeck
                 case "dark": return DarkMode(a.Str("mode", "toggle"));
             }
             throw new Exception("모르는 화면 동작");
+        }
+
+        /// 주사율 단계: cycle("최대, 144, 60") 순서대로 돌아감. 최대는 그 모니터의 지금 해상도 기준.
+        /// cycle이 없던 예전 버튼: hz2가 있으면 최대 → hz → hz2, 없으면 hz 하나
+        static List<int> RefreshSteps(JsonNode a, string gdi, DEVMODE cur)
+        {
+            int max = MaxHz(gdi, cur);
+            var cyc = a.Str("cycle", "").Trim();
+            IEnumerable<string> toks = cyc != ""
+                ? cyc.Split(new[] { ',', ' ', '/', '→', '>' }, StringSplitOptions.RemoveEmptyEntries)
+                : a.Int("hz2", 0) > 0 ? new[] { "max", a.Int("hz", 144).ToString(), a.Int("hz2", 0).ToString() }
+                : new[] { a.Int("hz", 60).ToString() };
+            var list = new List<int>();
+            foreach (var t in toks)
+            {
+                int v = t.Trim().ToLowerInvariant() is "max" or "최대" ? max : int.TryParse(t.Trim().TrimEnd('h', 'H', 'z', 'Z'), out var n) ? n : 0;
+                if (v <= 0 || (max > 0 && v > max + 1)) continue;
+                if (!list.Any(x => Math.Abs(x - v) <= 1)) list.Add(v);
+            }
+            if (list.Count == 0) list.Add(max > 0 ? max : 60);
+            return list;
+        }
+        static int MaxHz(string gdi, DEVMODE cur)
+        {
+            int max = 0;
+            var dm = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
+            for (int i = 0; EnumDisplaySettingsW(gdi, i, ref dm); i++)
+                if (dm.dmPelsWidth == cur.dmPelsWidth && dm.dmPelsHeight == cur.dmPelsHeight && dm.dmDisplayFrequency > max) max = dm.dmDisplayFrequency;
+            return max > 0 ? max : cur.dmDisplayFrequency;
+        }
+
+        /// 모니터별 현재 해상도·주사율 ("_default" = 주 모니터)
+        public static JsonObject ScreenSnapshot()
+        {
+            var o = new JsonObject();
+            foreach (var s in Display.Screens())
+            {
+                var dm = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
+                if (!EnumDisplaySettingsW(s.gdi, -1, ref dm)) continue;
+                var entry = new JsonObject { ["w"] = dm.dmPelsWidth, ["h"] = dm.dmPelsHeight, ["hz"] = dm.dmDisplayFrequency };
+                o[s.key] = entry;
+                if (!o.ContainsKey("_default")) o["_default"] = entry.DeepClone();
+            }
+            return o;
         }
 
         static (int, int) Res(string s)

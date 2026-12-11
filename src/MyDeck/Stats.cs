@@ -37,11 +37,37 @@ namespace MyDeck
                 if (CpuName() is { Length: > 0 } cn) o["cpuName"] = cn;
                 if (_gpuName != "") o["gpuName"] = _gpuName;
                 if (_ramName != "") o["ramName"] = _ramName;
+                o["drives"] = Drives();
                 var (down, up) = Net();
                 o["down"] = (double)down; o["up"] = (double)up;   // double: 큰 값도 Int()로 읽히게
                 _last = o;
                 return (JsonObject)o.DeepClone();
             }
+        }
+
+        // ---------- 드라이브 남은 용량·전체 용량 (탐색기처럼 1024 단위 GB, 30초마다) ----------
+        static JsonArray _drives; static DateTime _drivesAt;
+        static JsonArray Drives()
+        {
+            if (_drives == null || (DateTime.Now - _drivesAt).TotalSeconds > 30)
+            {
+                var arr = new JsonArray();
+                try
+                {
+                    foreach (var d in System.IO.DriveInfo.GetDrives())
+                    {
+                        try
+                        {
+                            if (d.DriveType != System.IO.DriveType.Fixed || !d.IsReady) continue;
+                            arr.Add(new JsonObject { ["n"] = d.Name.TrimEnd('\\'), ["free"] = Math.Round(d.AvailableFreeSpace / 1073741824.0, 1), ["total"] = Math.Round(d.TotalSize / 1073741824.0, 1) });
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+                _drives = arr; _drivesAt = DateTime.Now;
+            }
+            return (JsonArray)_drives.DeepClone();
         }
 
         // ---------- CPU (지난번과 비교한 사용 시간) ----------
@@ -174,6 +200,10 @@ namespace MyDeck
         static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromMilliseconds(800) };
         static int CpuTemp()
         {
+            // PawnIO 도우미가 적은 값이 있으면 그걸로, 없으면 도우미를 켜 보고 그동안은 LibreHardwareMonitor
+            int pt = CpuTempHelper.Read();
+            if (pt > 0) return pt;
+            CpuTempHelper.EnsureRunning();
             if ((DateTime.Now - _lhmAt).TotalSeconds >= 2 && System.Threading.Interlocked.Exchange(ref _lhmBusy, 1) == 0)
             {
                 _lhmAt = DateTime.Now;

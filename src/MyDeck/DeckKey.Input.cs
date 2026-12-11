@@ -84,6 +84,7 @@ namespace MyDeck
         {
             if (Preview) return;
             _w.ArrHover(this, false);
+            SetLight(null);
             if (Captured) return;
             _down = false; _repeat.Stop(); _holdTimer.Stop(); _arrTimer.Stop();
             SetShade(null);
@@ -103,6 +104,7 @@ namespace MyDeck
             }
             _down = true; _moved = false; _repeated = false; _held = false;
             SetShade(Gpu.K(70 / 255.0));
+            NotePress(local); SetLight(local);
             if (IsSlider) { Captured = true; _startY = local.Y; _startX = local.X; _startVol = Math.Max(0, CurVol); }
             else if (HasHold) _holdTimer.Start();
             else if (Repeats) { _repeat.Interval = TimeSpan.FromMilliseconds(400); _repeat.Start(); }
@@ -112,6 +114,7 @@ namespace MyDeck
         public void MouseMove(Vector2 local)
         {
             if (Preview) return;
+            SetLight(local);
             if (_down && _arrTimer.IsEnabled && (Math.Abs(local.X - _startX) > 8 || Math.Abs(local.Y - _startY) > 8)) _arrTimer.Stop();
             if (!_down || !IsSlider || !Captured) return;
             double dy = _startY - local.Y, dx = local.X - _startX;

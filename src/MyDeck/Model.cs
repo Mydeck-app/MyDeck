@@ -55,26 +55,6 @@ namespace MyDeck
 
         public static bool IsFolderKey(JsonNode k) => k?["action"].Str("type") == "folder";
 
-        // ---------------- 내 버튼 서랍 (cfg.drawer) ----------------
-        // 칸에 놓인 버튼의 src = 서랍 버튼 id. 어느 쪽을 고쳐도 같은 서랍 버튼에서 나온 버튼이 모두 같이 바뀜 (폴더 안쪽 keys는 따로)
-        static readonly string[] LinkSkip = { "id", "src", "keys" };
-        static void LinkCopy(JsonObject from, JsonObject to)
-        {
-            foreach (var f in to.Select(x => x.Key).Where(f => !LinkSkip.Contains(f)).ToList()) to.Remove(f);
-            foreach (var kv in from) if (!LinkSkip.Contains(kv.Key)) to[kv.Key] = kv.Value?.DeepClone();
-        }
-        /// 놓인 버튼 k를 고친 뒤: 서랍 버튼과 다른 놓인 버튼에 반영
-        public static void SyncLinked(JsonObject cfg, JsonObject k)
-        {
-            var src = k.Str("src");
-            if (src == "") return;
-            var d = cfg["drawer"] is JsonArray arr ? arr.OfType<JsonObject>().FirstOrDefault(x => x.Str("id") == src) : null;
-            if (d == null) return;
-            LinkCopy(k, d);
-            foreach (var (other, _) in AllKeys(cfg).ToList())
-                if (other != k && other.Str("src") == src) LinkCopy(d, other);
-        }
-
         /// 예전엔 그림을 넣으면 그 버튼에 불투명도 40%가 따로 박혀서, 버튼판 '그림 불투명도'를 100으로 해도 흐렸음.
         /// 한 번만: 자동으로 들어간 40% 를 100% 로 (흐리기는 버튼판 설정 하나로)
         static bool ImgOpacity100(JsonObject cfg)
@@ -145,6 +125,47 @@ namespace MyDeck
             // 이름 속 {volume}% 같은 표시는 이제 자동이라 지움 (다른 {…}가 같이 있으면 그대로 둠)
             foreach (var k in AllKeys(cfg).Select(x => x.key).Concat(DrawerAll(cfg)))
                 if (StripAuto(k)) changed = true;
+            // PIN은 6자리 고정 (예전 7~8자리·잘못된 값은 새 6자리로)
+            if (cfg["settings"] is not JsonObject stObj) { cfg["settings"] = stObj = new JsonObject(); changed = true; }
+            var curPin = stObj.Str("pin");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(curPin, @"^\d{6}$"))
+            {
+                stObj["pin"] = System.Security.Cryptography.RandomNumberGenerator.GetInt32(0, 1000000).ToString("D6");
+                changed = true;
+            }
+            // 기능 없는 빈 이미지 버튼 정리 (action=none, logic 없음, 숨겨진 라벨 또는 빈 라벨)
+            bool HasAnyAction(JsonObject k) => k["action"].Str("type", "none") != "none"
+                || k["logic"]?["double"].Str("type", "none") != "none"
+                || k["logic"]?["hold"].Str("type", "none") != "none";
+            foreach (var p in profs.OfType<JsonObject>())
+            {
+                void CleanEmpty(JsonNode container)
+                {
+                    if (container?["keys"] is not JsonObject km) return;
+                    foreach (var kv in km.ToList())
+                    {
+                        if (kv.Value is not JsonObject ko) continue;
+                        if (!HasAnyAction(ko) && ko.Str("image") != "" && (ko.Bool("hideLabel") || ko.Str("label") == ""))
+                        {
+                            km.Remove(kv.Key);
+                            changed = true;
+                        }
+                        else if (IsFolderKey(ko)) CleanEmpty(ko);
+                    }
+                }
+                foreach (var pg in p.Objs("pages")) CleanEmpty(pg);
+                if (p["pinned"] is JsonObject pinMap)
+                {
+                    foreach (var kv in pinMap.ToList())
+                    {
+                        if (kv.Value is JsonObject ko && !HasAnyAction(ko) && ko.Str("image") != "" && (ko.Bool("hideLabel") || ko.Str("label") == ""))
+                        {
+                            pinMap.Remove(kv.Key);
+                            changed = true;
+                        }
+                    }
+                }
+            }
             cfg["schema"] = 2;
             return changed;
         }
@@ -200,12 +221,6 @@ namespace MyDeck
         };
 
         public static JsonObject NewPage() => new JsonObject { ["id"] = "pg" + Defaults.NewId(), ["keys"] = new JsonObject(), ["background"] = "" };
-
-        public static JsonObject NavKey(string to) => new JsonObject
-        {
-            ["id"] = Defaults.NewId(), ["label"] = to == "next" ? "다음" : "이전", ["icon"] = to == "next" ? "arrow-right" : "arrow-left",
-            ["image"] = "", ["color"] = "#1f1f1f", ["action"] = new JsonObject { ["type"] = "nav", ["to"] = to },
-        };
 
         // ---------------- 예전 구조(버튼 공유 + 기기별 칸 번호)에서 옮기기 ----------------
         static readonly string[] DropFields = { "pos", "posTab", "posPhone" };

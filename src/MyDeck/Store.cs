@@ -340,6 +340,61 @@ namespace MyDeck
             return t;
         }
 
+        // ---------- 로그인한 기기 목록 (설정 › 연결) ----------
+        DateTime _tokSavedAt;
+        static string TokId(string t) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(t)))[..10].ToLowerInvariant();
+        void SaveTokens() { _tokSavedAt = DateTime.Now; File.WriteAllText(Paths.Tokens, JsonSerializer.Serialize(_tokens, J.Pretty)); }
+        /// 요청이 올 때마다 마지막 접속 시각 (파일은 5분에 한 번만 씀)
+        public void TouchToken(string t, string ip)
+        {
+            if (string.IsNullOrEmpty(t)) return;
+            lock (_lock)
+            {
+                if (!_tokens.TryGetValue(t, out var o)) return;
+                long now = DateTimeOffset.Now.ToUnixTimeSeconds();
+                if (now - (o["seen"]?.GetValue<long>() ?? 0) < 20) return;
+                o["seen"] = now; o["ip"] = ip;
+                if ((DateTime.Now - _tokSavedAt).TotalMinutes >= 5) try { SaveTokens(); } catch { }
+            }
+        }
+        public void SetTokenPush(string t, bool on)
+        {
+            if (string.IsNullOrEmpty(t)) return;
+            lock (_lock) { if (_tokens.TryGetValue(t, out var o)) { o["push"] = on; try { SaveTokens(); } catch { } } }
+        }
+        /// [{id, name, seen, push, me}] 최근에 쓴 순서
+        public JsonArray Devices(string myToken)
+        {
+            lock (_lock)
+            {
+                var list = _tokens.Select(kv => new JsonObject
+                {
+                    ["id"] = TokId(kv.Key), ["name"] = UaName(kv.Value["ua"]?.ToString()),
+                    ["seen"] = kv.Value["seen"]?.GetValue<long>() ?? kv.Value["created"]?.GetValue<long>() ?? 0,
+                    ["push"] = kv.Value["push"]?.GetValue<bool>() ?? false, ["me"] = kv.Key == myToken,
+                }).OrderByDescending(o => o["seen"].GetValue<long>()).ToArray();
+                return new JsonArray(list);
+            }
+        }
+        public bool RemoveToken(string id)
+        {
+            lock (_lock)
+            {
+                var k = _tokens.Keys.FirstOrDefault(t => TokId(t) == id);
+                if (k == null) return false;
+                _tokens.Remove(k); SaveTokens(); return true;
+            }
+        }
+        /// 브라우저 정보에서 알아보기 쉬운 이름
+        static string UaName(string ua)
+        {
+            ua ??= "";
+            string dev = ua.Contains("iPhone") ? "아이폰" : ua.Contains("iPad") || (ua.Contains("Macintosh") && ua.Contains("Mobile")) ? "아이패드"
+                : ua.Contains("Android") ? (ua.Contains("Mobile") ? "안드로이드 폰" : "안드로이드 태블릿") : ua.Contains("Windows") ? "윈도우 PC" : ua.Contains("Mac OS") ? "아이패드/맥" : "기기";
+            string br = ua.Contains("SamsungBrowser") ? "삼성 인터넷" : ua.Contains("Edg/") ? "엣지" : ua.Contains("CriOS") || ua.Contains("Chrome/") ? "크롬" : ua.Contains("Firefox") || ua.Contains("FxiOS") ? "파이어폭스" : ua.Contains("Safari") ? "사파리" : "";
+            return br == "" ? dev : $"{dev} · {br}";
+        }
+
         public void ClearTokens()
         {
             lock (_lock)

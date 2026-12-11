@@ -16,6 +16,9 @@ namespace MyDeck
         static void Main(string[] args)
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            // CPU 온도 도우미 (관리자 권한으로 따로 실행됨, 창 없음)
+            if (args.Contains("--cpu-temp")) { Environment.Exit(CpuTempHelper.RunHelper()); return; }
+            if (args.Contains("--cpu-temp-setup")) { Environment.Exit(CpuTempHelper.Setup()); return; }
             using var mutex = new Mutex(true, "MyDeck.SingleInstance", out bool first);
             using var showEvt = new EventWaitHandle(false, EventResetMode.AutoReset, "MyDeck.Show");
             if (!first) { showEvt.Set(); return; }   // 이미 켜져 있으면 그 창을 보여주고 끝
@@ -41,12 +44,36 @@ namespace MyDeck
 
         public App(bool startHidden, EventWaitHandle showEvt) { _me = this; _startHidden = startHidden; _showEvt = showEvt; }
 
+        // 윈도우 11 절전 제한(EcoQoS): 앞에 있는 창이 없으면 프로세스를 느린 코어·낮은 타이머 정밀도로 돌림
+        // → 버튼판은 늘 보이는 창이라 끔 (실행 속도 제한 + 타이머 정밀도 무시 둘 다)
+        struct PowerThrottling { public uint Version, ControlMask, StateMask; }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr h, int cls, ref PowerThrottling info, int size);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        static void NoThrottle()
+        {
+            try
+            {
+                var st = new PowerThrottling { Version = 1, ControlMask = 0x1 | 0x4, StateMask = 0 };
+                if (!SetProcessInformation(GetCurrentProcess(), 4, ref st, System.Runtime.InteropServices.Marshal.SizeOf<PowerThrottling>()))
+                    Log.Write("절전 제한 끄기 실패 " + System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+            }
+            catch (Exception ex) { Log.Write("절전 제한 끄기 실패: " + ex.Message); }
+        }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            NoThrottle();
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             DispatcherUnhandledException += (s, a) => { Log.Write("UI 오류: " + a.Exception); a.Handled = true; };
-            AppDomain.CurrentDomain.UnhandledException += (s, a) => Log.Write("오류: " + a.ExceptionObject);
+            AppDomain.CurrentDomain.UnhandledException += (s, a) => Log.Write((a.IsTerminating ? "오류로 꺼짐: " : "오류: ") + a.ExceptionObject);
+            // 버튼판(WinForms) 안에서 난 오류: 기본은 오류 창 → 기록만 하고 계속
+            WF.Application.SetUnhandledExceptionMode(WF.UnhandledExceptionMode.CatchException);
+            WF.Application.ThreadException += (s, a) => Log.Write("버튼판 오류: " + a.Exception);
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, a) => { Log.Write("뒤 작업 오류: " + a.Exception?.GetBaseException()); a.SetObserved(); };
+            SessionEnding += (s, a) => Log.Write("윈도우 " + (a.ReasonSessionEnding == ReasonSessionEnding.Shutdown ? "종료" : "로그오프") + "로 꺼짐");
+            // 오류로 죽거나 멈추면 윈도우가 다시 켜 줌 (1분 넘게 켜져 있던 경우만. 직접 끄거나 업데이트로 끈 건 해당 없음)
+            try { RegisterApplicationRestart("--tray", 0); } catch { }
 
             bool firstRun = !File.Exists(Paths.Config);
             new Store();
@@ -278,8 +305,12 @@ namespace MyDeck
             catch (System.ComponentModel.Win32Exception) { /* 사용자가 UAC 취소 */ }
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int RegisterApplicationRestart(string args, int flags);
+
         void Quit()
         {
+            Log.Write("끔 (트레이 '끝내기' 또는 업데이트)");
             Funnel.Stop();
             _deck.AllowClose = true;
             _tray.Visible = false;

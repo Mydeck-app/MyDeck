@@ -32,7 +32,7 @@ namespace MyDeck
         {
             if (slots.Count == 0) return;
             if (key == null || !key.EndsWith("|" + _slotVer)) { foreach (var s in slots) s.Dispose(); return; }
-            foreach (var s in slots) if (s is KeyItem k) { k.CancelPress(); k.Preview = false; }
+            foreach (var s in slots) if (s is KeyItem k) { k.CancelPress(); k.Preview = false; k.CarryHide = 1; k.Opacity = 1; k.Busy = false; }
             if (_slotCache.Remove(key, out var old)) { foreach (var s in old) if (!slots.Contains(s)) s.Dispose(); _slotOrder.Remove(key); }
             _slotCache[key] = slots.ToList();
             _slotOrder.Add(key);
@@ -47,7 +47,7 @@ namespace MyDeck
         {
             if (key == null || !_slotCache.Remove(key, out var l)) return null;
             _slotOrder.Remove(key);
-            foreach (var s in l) if (s is KeyItem k) k.RefreshState();
+            foreach (var s in l) if (s is KeyItem k) { k.CarryHide = 1; k.Opacity = 1; k.Busy = false; k.RefreshState(); }
             return l;
         }
 

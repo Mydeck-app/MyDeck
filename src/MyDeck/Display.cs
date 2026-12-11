@@ -24,22 +24,37 @@ namespace MyDeck
 
         public static byte Code(string what) => what == "contrast" ? Contrast : Brightness;
 
-        /// 연결된 모니터 (DDC를 지원하는 것만). 30초 캐시
+        // 모니터 인식: '꽂혀 있음'(윈도우 모니터 목록)으로 정하고, DDC 응답은 한 번만 확인해 기억함.
+        // 예전엔 30초마다 DDC로 물어봐서 모니터가 잠깐 바쁘거나 절전이면 목록에서 빠져 버튼이 반투명해졌음
+        static readonly Dictionary<string, string> Known = new();        // DDC로 한 번이라도 답한 모니터 키 → 이름
+        static readonly Dictionary<string, DateTime> LastSeen = new();   // 윈도우 목록에서 마지막으로 본 때
+        static readonly Dictionary<string, DateTime> Tried = new();      // 답 없던 모니터를 다시 물어본 때 (30초마다만)
+
+        /// 연결된 모니터 (DDC를 지원하는 것만). 5초 캐시. 목록에서 잠깐 빠져도 20초(모니터가 하나도 안 보이면 2분)는 그대로 둠
         public static List<Mon> List()
         {
             lock (L)
             {
-                if (_list != null && DateTime.Now - _listAt < TimeSpan.FromSeconds(30)) return _list;
-                var res = new List<Mon>();
+                var now = DateTime.Now;
+                if (_list != null && now - _listAt < TimeSpan.FromSeconds(5)) return _list;
+                var order = new List<string>();
                 Each((key, name, h) =>
                 {
+                    order.Add(key); LastSeen[key] = now;
+                    if (Known.ContainsKey(key)) { Known[key] = name; return; }
+                    if (Tried.TryGetValue(key, out var t) && now - t < TimeSpan.FromSeconds(30)) return;
+                    Tried[key] = now;
                     if (GetVCPFeatureAndVCPFeatureReply(h, Brightness, IntPtr.Zero, out var cur, out var max) && max > 0)
                     {
-                        res.Add(new Mon(key, name));
+                        Known[key] = name;
                         Cache[key + "|" + Brightness] = (int)Math.Round(cur * 100.0 / max);
                     }
                 });
-                _list = res; _listAt = DateTime.Now;
+                var grace = TimeSpan.FromSeconds(order.Count == 0 ? 120 : 20);
+                var res = order.Where(Known.ContainsKey).Select(k => new Mon(k, Known[k])).ToList();
+                foreach (var kv in Known)
+                    if (!order.Contains(kv.Key) && LastSeen.TryGetValue(kv.Key, out var seen) && now - seen < grace) res.Add(new Mon(kv.Key, kv.Value));
+                _list = res; _listAt = now;
                 return res;
             }
         }

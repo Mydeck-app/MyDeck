@@ -145,7 +145,8 @@ namespace MyDeck
             base.OnFormClosed(e);
             if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
             _mouseHook = IntPtr.Zero;
-            _timer.Stop(); _coverTimer.Stop();
+            _timer.Stop(); _coverTimer.Stop(); HiRes(false);
+            _clockQuit = true; _clockOn = false; _clockWake.Set();
         }
 
         bool _firstShown;
@@ -225,16 +226,68 @@ namespace MyDeck
         double _nextGifAt = double.MaxValue;
         internal void Invalidate2() { _dirty = true; if (!_timer.Enabled) _timer.Start(); }
         internal void NoteGif(double at) { if (at < _nextGifAt) _nextGifAt = at; }
+        internal bool IsFlipping => _swiping || _swSettling || _flipX.Moving(Now);
 
-        void Tick()
+        // ---------- 화면 맞춤 시계 ----------
+        // 창 타이머(WM_TIMER)는 윈도우 시계 단위(15.6ms)에 묶여서 다른 프로그램 상태에 따라 초당 64장/32장을 오감
+        // → 움직이는 동안에는 화면이 바뀔 때마다(DwmFlush) 한 번씩 그리게 함
+        [DllImport("dwmapi.dll")] static extern int DwmFlush();
+        System.Threading.Thread _clock;
+        readonly System.Threading.AutoResetEvent _clockWake = new(false);
+        volatile bool _clockOn, _clockQuit;
+        int _clockPosted;
+        void ClockOn(bool on)
+        {
+            if (on == _clockOn) return;
+            _clockOn = on;
+            if (!on) return;
+            if (_clock == null)
+            {
+                _clock = new System.Threading.Thread(ClockLoop) { IsBackground = true, Name = "deck-clock" };
+                _clock.Start();
+            }
+            _clockWake.Set();
+        }
+        void ClockLoop()
+        {
+            while (!_clockQuit)
+            {
+                if (!_clockOn) { _clockWake.WaitOne(500); continue; }
+                if (DwmFlush() != 0) System.Threading.Thread.Sleep(5);
+                if (!_clockOn || _clockQuit) continue;
+                if (System.Threading.Interlocked.Exchange(ref _clockPosted, 1) != 0) continue;   // 앞 차례를 아직 못 그림 → 쌓지 않음
+                try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(ClockTick)); else _clockPosted = 0; }
+                catch { _clockPosted = 0; }
+            }
+        }
+        void ClockTick() { _clockPosted = 0; Tick(true); }
+
+        // ---------- 정밀 타이머 ----------
+        // 설정창을 닫으면 MyDeck이 '뒤에 있는 프로그램'이 되어 윈도우가 타이머를 15.6ms 단위로 묶고 절전으로 느리게 돌림
+        // (설정창이 열려 있으면 프로세스가 앞에 있어서 괜찮았음) → 움직이는 동안만 1ms 타이머 + 시작할 때 절전 제한 끔(App.NoThrottle)
+        [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
+        [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
+        bool _hiRes;
+        void HiRes(bool on)
+        {
+            if (on == _hiRes) return;
+            _hiRes = on;
+            if (on) timeBeginPeriod(1); else timeEndPeriod(1);
+        }
+
+        void Tick() => Tick(false);
+        void Tick(bool fromClock)
         {
             double now = Now;
             RunDone(now);
             bool anim = AnimActive(now);
+            ClockOn(anim && Visible);
+            HiRes(Visible && (anim || _animOn == true && _nextGifAt != double.MaxValue));
+            if (anim && _clockOn && !fromClock) return;   // 움직이는 동안은 화면 시계가 그림
             bool gif = _animOn == true && now >= _nextGifAt;
             if (!_dirty && !anim && !gif)
             {
-                if (!_animOn.GetValueOrDefault() || _nextGifAt == double.MaxValue) { if (!HasAnim(now)) _timer.Stop(); }
+                if (!_animOn.GetValueOrDefault() || _nextGifAt == double.MaxValue) { if (!HasAnim(now)) { _timer.Stop(); HiRes(false); } }
                 return;
             }
             if (TooSoon(now)) return;   // 드라이버가 묶어 둔 간격이 아직 안 지남 → 다음 틱에
@@ -354,16 +407,20 @@ namespace MyDeck
                 if (k == null) { _folders.RemoveRange(i, _folders.Count - i); break; }
                 c = k;
             }
-            ApplyVsd();
-            BuildItems();
-            _bgSrc = BgSource(BgNow());
+            // 느릴 때 어느 단계인지 로그에 같이 (예: 칸 120 · 배경 200)
+            var laps = new System.Text.StringBuilder(); long lt = t0;
+            void Lap(string n) { long now = System.Diagnostics.Stopwatch.GetTimestamp(), ms = (now - lt) * 1000 / System.Diagnostics.Stopwatch.Frequency; if (ms >= 15) laps.Append($" {n} {ms}"); lt = now; }
+            Lap("설정");
+            ApplyVsd(); Lap("창");
+            BuildItems(); Lap("칸");
+            _bgSrc = BgSource(BgNow()); Lap("배경");
             PrewarmSoon();
-            Layout(force: true);
-            BuildBar();
-            FitHeight();
-            RegisterHotkey();
+            Layout(force: true); Lap("배치");
+            BuildBar(); Lap("막대");
+            FitHeight(); Lap("높이");
+            RegisterHotkey(); Lap("단축키");
             Invalidate2();
-            Slow("버튼판 다시 만들기", t0);
+            Slow("버튼판 다시 만들기" + (laps.Length > 0 ? " (" + laps.ToString().Trim() + ")" : ""), t0);
         }
 
         void ApplyVsd()
@@ -438,7 +495,7 @@ namespace MyDeck
         // ---------- 배치 ----------
         readonly List<Slot> _slots = new();
         string _layoutSig;
-        double _size, _gap, _step;
+        double _size, _step;
         RectF _area;        // 버튼판 자리 (배경)
         float _gridX, _gridY;  // 첫 칸 왼쪽 위 (_area 기준)
 
@@ -460,7 +517,7 @@ namespace MyDeck
             float W = Wd, H = Hd;
             _area = new RectF(Border, Border + BarH + AreaTop, Math.Max(1, W - Border * 2), Math.Max(1, H - Border * 2 - BarH - AreaTop));
             var (size, gap) = Metrics(_area.Width, _area.Height);
-            _size = size; _gap = gap; _step = size + gap;
+            _size = size; _step = size + gap;
             int cols = Cols, rows = Rows;
             double gridW = cols * size + (cols + 1) * gap;
             _gridX = (float)Math.Round((_area.Width - gridW) / 2 + gap);

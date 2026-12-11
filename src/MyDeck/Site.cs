@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace MyDeck
 {
-    /// 사이트별 볼륨 (치지직·숲·유튜브). 크롬 확장 "내 스트림덱 사이트 볼륨"이 웹소켓으로 연결.
+    /// 사이트별 볼륨 (치지직·숲·유튜브). 멀티뷰 확장(my-multiview, sitevol/bg.js)이 웹소켓으로 연결 (예전 따로 확장도 됨).
     ///  확장 → 여기: {type:"state", sites:{chzzk:{vol,muted,tabs}, soop:{...}, youtube:{...}}}
     ///  여기 → 확장: {type:"cmd", site, mode:"set|up|down|mute", value}
     static class Site
@@ -96,7 +96,7 @@ namespace MyDeck
         /// mode: set(value) / up / down / mute(전환)
         public static string Command(string site, string mode, int amount, int value = -1)
         {
-            if (Socks.IsEmpty) throw new Exception("사이트 볼륨 확장 연결 안 됨");
+            if (Socks.IsEmpty) throw new Exception("멀티뷰 확장 연결 안 됨 · 크롬 확장에서 새로고침");
             if (!Has(site)) throw new Exception($"{Label(site)} 탭 없음");
             int cur = Math.Max(0, Vol(site));
             int v = mode switch

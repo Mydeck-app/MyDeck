@@ -82,17 +82,19 @@ namespace MyDeck
             return s;
         }
 
+        static readonly Dictionary<string, DateTime> _offSince = new();
         static bool Has(List<Audio.Device> list, string name) =>
             !string.IsNullOrWhiteSpace(name) && list.Any(d => d.Id == name || d.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0);
 
         static void Compute()
         {
-            int vol = -1, micVol = -1; bool outMuted = false, micMuted = false; string output = "", input = "";
+            int vol = -1, micVol = -1; bool outMuted = false, micMuted = false; string output = "", input = "", outKind = "스피커";
             try { (vol, outMuted) = Audio.GetVolMute(false); } catch { }
             try { (micVol, micMuted) = Audio.GetVolMute(true); } catch { }
             if (Audio.MicHwMuted) micMuted = true;
             try { output = Audio.Default(false)?.Name ?? ""; } catch { }
             try { input = Audio.Default(true)?.Name ?? ""; } catch { }
+            try { outKind = Audio.OutputKind(); } catch { }
            
             if (DateTime.Now - _devAt > TimeSpan.FromSeconds(2))
             {
@@ -106,7 +108,7 @@ namespace MyDeck
             var keys = Model.AllKeys(cfg).Select(x => x.key)
                 .Concat(dyn.Select(kv => kv.Value?["items"]).OfType<JsonArray>().SelectMany(a => a.OfType<JsonObject>())).ToList();
 
-            bool needProcs = false, needDisplay = false, needStats = false, needTimer = false;
+            bool needProcs = false, needDisplay = false, needScreen = false, needStats = false, needTimer = false;
             foreach (var k in keys)
             {
                 var a = k["action"]; var at = a.Str("type"); var tg = a.Str("target"); var lb = k.Str("label");
@@ -114,6 +116,7 @@ namespace MyDeck
                 if (at == "stat") needStats = true;
                 if (at == "timer") needTimer = true;
                 if (at == "display" || at == "monitor" || tg == "brightness" || tg == "contrast" || lb.Contains("{brightness}") || lb.Contains("{contrast}")) needDisplay = true;
+                if ((at == "screen" && a.Str("what") is "refresh" or "resolution") || lb.Contains("{hz}") || lb.Contains("{res}")) needScreen = true;
             }
            
             if (needDisplay && DateTime.Now - _displayAt > TimeSpan.FromSeconds(5)) { _displayAt = DateTime.Now; try { Display.ReadAll(); } catch { } }
@@ -135,7 +138,13 @@ namespace MyDeck
                 var a = k["action"];
                 // 연결 안 된 대상 → 흐리게
                
-                if (Unavailable(a, mons, mvs)) off[id] = true;
+                // 잠깐(6초 안) 안 되는 건 흐리게 안 함 (모니터·오디오·확장이 다시 잡히는 사이 깜빡임 방지). 되면 바로 또렷하게
+                if (Unavailable(a, mons, mvs))
+                {
+                    if (!_offSince.TryGetValue(id, out var since)) _offSince[id] = since = DateTime.Now;
+                    if (DateTime.Now - since > TimeSpan.FromSeconds(6)) off[id] = true;   // 0.4초마다 다시 봄
+                }
+                else _offSince.Remove(id);
                 // 프로그램 실행 중 표시
                 if (a.Str("type") == "program" && a.Bool("showRunning", true))
                 {
@@ -179,10 +188,11 @@ namespace MyDeck
 
             var obj = new JsonObject
             {
-                ["vol"] = vol, ["micVol"] = micVol, ["rgbNow"] = Rgb.Now, ["outMuted"] = outMuted, ["micMuted"] = micMuted, ["output"] = output, ["input"] = input,
+                ["vol"] = vol, ["micVol"] = micVol, ["rgbNow"] = Rgb.Now, ["outMuted"] = outMuted, ["micMuted"] = micMuted, ["output"] = output, ["input"] = input, ["outKind"] = outKind,
                 ["on"] = on, ["off"] = off, ["run"] = run, ["active"] = active, ["fg"] = fg,
             };
             if (needDisplay) { try { obj["mon"] = Display.Snapshot(); } catch { } }
+            if (needScreen) { try { obj["screen"] = MonitorActions.ScreenSnapshot(); } catch { } }
             if (mons.Count > 0)   // 밝기·명암 버튼에 작게 보여 줄 모니터 제품명
             {
                 var names = new JsonObject();

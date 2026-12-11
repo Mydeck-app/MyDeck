@@ -55,6 +55,56 @@ namespace MyDeck
             }
         }
 
+        /// 기본 출력 장치가 헤드셋/이어폰인지 스피커인지 ("헤드셋" | "스피커")
+        public static string OutputKind()
+        {
+            try
+            {
+                lock (L)
+                {
+                    var en = Enum();
+                    IMMDevice d = null;
+                    try
+                    {
+                        if (en.GetDefaultAudioEndpoint(Render, 1 /*eMultimedia*/, out d) != 0 || d == null) return "스피커";
+                        uint ff = FormFactor(d);
+                        if (ff == 3 /*Headphones*/ || ff == 5 /*Headset*/) return "헤드셋";
+                        var n = Name(d) ?? "";
+                        if (IsHeadsetName(n)) return "헤드셋";
+                        return "스피커";
+                    }
+                    finally
+                    {
+                        if (d != null) Marshal.ReleaseComObject(d);
+                        Marshal.ReleaseComObject(en);
+                    }
+                }
+            }
+            catch { return "스피커"; }
+        }
+
+        static bool IsHeadsetName(string name)
+        {
+            var s = (name ?? "").ToLowerInvariant();
+            return s.Contains("headset") || s.Contains("headphone") || s.Contains("earphone")
+                || s.Contains("헤드셋") || s.Contains("헤드폰") || s.Contains("이어폰")
+                || s.Contains("blackshark") || s.Contains("airpods") || s.Contains("buds");
+        }
+
+        static uint FormFactor(IMMDevice d)
+        {
+            if (d.OpenPropertyStore(0, out var ps) != 0) return 0;
+            try
+            {
+                var key = new PROPERTYKEY { fmtid = new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), pid = 0 };
+                if (ps.GetValue(ref key, out var pv) != 0) return 0;
+                try { return pv.vt is 19 /*VT_UI4*/ or 3 /*VT_I4*/ ? unchecked((uint)pv.p.ToInt64()) : 0; }
+                finally { PropVariantClear(ref pv); }
+            }
+            catch { return 0; }
+            finally { Marshal.ReleaseComObject(ps); }
+        }
+
         /// 이름 일부로 입력 장치(마이크)를 찾아 기본 장치로
         public static string SetInput(string nameOrId) => SetDefault(nameOrId, true);
 
