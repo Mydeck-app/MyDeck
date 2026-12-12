@@ -104,6 +104,7 @@ namespace MyDeck
                 if (Profile(cfg, d.Str("profile")) == null || Profile(cfg, d.Str("profile")).Str("device") != d.Str("id"))
                 { d["profile"] = mine[0].Str("id"); changed = true; }
             }
+            if (Sets(cfg, profs, devs.OfType<JsonObject>().ToList())) changed = true;
             var ids = new HashSet<string>();
             foreach (var p in profs.OfType<JsonObject>())
             {
@@ -199,6 +200,40 @@ namespace MyDeck
             if (s.Contains('{') || s == lb) return false;
             k["label"] = s;
             return true;
+        }
+
+        /// 프로필 묶음: 버튼판(기기별 프로필)마다 set = 묶음 id. 같은 묶음 = 한 프로필(PC·태블릿·폰 버튼판).
+        /// 프로필을 바꾸면 모든 기기가 같은 묶음의 버튼판으로 바뀜 (Profiles.Set)
+        public static bool Sets(JsonObject cfg, JsonArray profs, List<JsonObject> devs)
+        {
+            bool changed = false;
+            if (cfg["settings"] is not JsonObject s) cfg["settings"] = s = new JsonObject();
+            var all = profs.OfType<JsonObject>().ToList();
+            // 묶음 없는 버튼판: 같은 이름인데 이 기기 버튼판이 아직 없는 묶음에 넣음, 없으면 새 묶음
+            foreach (var p in all.Where(p => p.Str("set") == ""))
+            {
+                var same = all.Where(x => x.Str("set") != "" && x.Str("name") == p.Str("name")).GroupBy(x => x.Str("set"))
+                    .FirstOrDefault(g => !g.Any(x => x.Str("device") == p.Str("device")));
+                p["set"] = same?.Key ?? "st" + Defaults.NewId();
+                changed = true;
+            }
+            // 처음 한 번: 묶음마다 PC·태블릿·폰 버튼판이 다 있게 (없는 건 빈 기본 버튼판)
+            if (!s.Bool("sets1"))
+            {
+                var bases = new[] { "virtual", "tablet", "phone" }.Select(k => devs.FirstOrDefault(d => d.Str("kind") == k)).Where(d => d != null).ToList();
+                foreach (var g in all.GroupBy(p => p.Str("set")).ToList())
+                    foreach (var d in bases)
+                        if (!g.Any(p => p.Str("device") == d.Str("id")))
+                        {
+                            var np = NewProfile(d.Str("id"), g.First().Str("name"));
+                            np["set"] = g.Key;
+                            profs.Add(np);
+                        }
+                s["sets1"] = true;
+                changed = true;
+                Log.Write("프로필을 PC·태블릿·폰 묶음으로 옮김");
+            }
+            return changed;
         }
 
         public static JsonObject DefaultVsd() => new JsonObject

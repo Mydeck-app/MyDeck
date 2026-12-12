@@ -1,0 +1,3513 @@
+{
+ "virtual": {
+  "cols": 9,
+  "rows": 4,
+  "op": {
+   "icon": 100,
+   "text": 100,
+   "image": 100,
+   "key": 100,
+   "bg": 35
+  },
+  "profile": {
+   "decor": {
+    "fx": "liquid",
+    "keyOpacity": 100,
+    "blur": 2,
+    "radius": 19,
+    "shadow": 30,
+    "bgOpacity": 12,
+    "lqBev": 19,
+    "lqStr": 14,
+    "lqLit": 100
+   },
+   "pages": [
+    {
+     "keys": {
+      "0": {
+       "id": "ec9d3e6e76",
+       "label": "기상",
+       "icon": "sun",
+       "color": "",
+       "action": {
+        "type": "command",
+        "command": "\"%MYDECK%\\pc.cmd\" wake",
+        "wait": true
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "1": {
+       "id": "616393a82b",
+       "label": "취침",
+       "icon": "moon",
+       "color": "#262626",
+       "action": {
+        "type": "command",
+        "command": "\"%MYDECK%\\pc.cmd\" sleep",
+        "wait": true
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "2": {
+       "id": "d66595b0d8",
+       "label": "잠금",
+       "icon": "lock",
+       "color": "#262626",
+       "action": {
+        "type": "system",
+        "what": "lock"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "3": {
+       "id": "2dc343cffa",
+       "color": "#262626",
+       "label": "",
+       "icon": "cpu",
+       "action": {
+        "type": "stat",
+        "show": "all"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "4": {
+       "id": "652bf2b4c1",
+       "color": "#262626",
+       "label": "",
+       "icon": "cpu",
+       "action": {
+        "type": "stat",
+        "show": "cpuAll"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "5": {
+       "id": "1f63c1b128",
+       "color": "#262626",
+       "label": "",
+       "icon": "cpu",
+       "action": {
+        "type": "stat",
+        "show": "gpuAll"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "6": {
+       "id": "9e96df0ff8",
+       "color": "#262626",
+       "label": "",
+       "icon": "layers",
+       "action": {
+        "type": "stat",
+        "show": "ramAll"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "7": {
+       "id": "d7ee3fbd8c",
+       "color": "#262626",
+       "label": "",
+       "icon": "speaker",
+       "action": {
+        "type": "stat",
+        "show": "output"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "8": {
+       "id": "c15c067c1e",
+       "color": "#262626",
+       "label": "",
+       "icon": "mic",
+       "action": {
+        "type": "stat",
+        "show": "input"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "9": {
+       "id": "a443397100",
+       "label": "이전 곡",
+       "icon": "prev",
+       "color": "#262626",
+       "action": {
+        "type": "hotkey",
+        "keys": "prevtrack"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "10": {
+       "id": "1f43480fd5",
+       "label": "재생/일시정지",
+       "icon": "play",
+       "color": "#262626",
+       "action": {
+        "type": "hotkey",
+        "keys": "playpause"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "11": {
+       "id": "b3803953bc",
+       "label": "다음 곡",
+       "icon": "next",
+       "color": "#262626",
+       "action": {
+        "type": "hotkey",
+        "keys": "nexttrack"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "12": {
+       "id": "ac52741e0a",
+       "label": "",
+       "icon": "mic",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "mic",
+        "step": 2
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "13": {
+       "id": "e9dc295989",
+       "label": "마이크",
+       "icon": "mic",
+       "color": "#262626",
+       "action": {
+        "type": "mic",
+        "mode": "toggle"
+       },
+       "state": {
+        "source": "micMuted",
+        "icon": "mic-off",
+        "color": "#9b2c2c",
+        "label": "마이크 꺼짐"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "14": {
+       "id": "6aa64826a4",
+       "color": "",
+       "label": "",
+       "icon": "timer",
+       "action": {
+        "type": "timer",
+        "start": "pick",
+        "min": 5,
+        "sec": 0,
+        "again": "pause"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "bgOpacity": 12,
+       "blur": 2
+      },
+      "15": {
+       "id": "f8eb369313",
+       "color": "#262626",
+       "label": "",
+       "icon": "wifi",
+       "action": {
+        "type": "stat",
+        "show": "net"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "16": {
+       "id": "4a85255dfe",
+       "label": "모니터 끄기",
+       "icon": "monitor-off",
+       "color": "#262626",
+       "action": {
+        "type": "system",
+        "what": "monitorOff"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "17": {
+       "id": "4c3b27be61",
+       "label": "모니터 밝기",
+       "icon": "monitor",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "1": {
+         "id": "fed253b93f",
+         "label": "27M2N5810",
+         "icon": "monitor",
+         "color": "#262626",
+         "action": {
+          "type": "none"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "2": {
+         "id": "b4a27bc419",
+         "label": "밝기",
+         "icon": "sun",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "brightness",
+          "monitor": "5&32d21ec4&0&UID4355",
+          "step": 5
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "3": {
+         "id": "827003dafb",
+         "label": "명암",
+         "icon": "contrast",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "contrast",
+          "monitor": "5&32d21ec4&0&UID4355",
+          "step": 5
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "10": {
+         "id": "efe0a72275",
+         "label": "C27FG7x",
+         "icon": "monitor",
+         "color": "#262626",
+         "action": {
+          "type": "none"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "11": {
+         "id": "5ff28deb8d",
+         "label": "밝기",
+         "icon": "sun",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "brightness",
+          "monitor": "5&32d21ec4&0&UID4357",
+          "step": 5
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "12": {
+         "id": "9e56e21a87",
+         "label": "명암",
+         "icon": "contrast",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "contrast",
+          "monitor": "5&32d21ec4&0&UID4357",
+          "step": 5
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "18": {
+       "id": "c62bab1a8f",
+       "label": "볼륨 +",
+       "icon": "volume-up",
+       "color": "#262626",
+       "action": {
+        "type": "volume",
+        "mode": "up",
+        "amount": 2
+       },
+       "repeat": true,
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "19": {
+       "id": "58648e94aa",
+       "label": "",
+       "icon": "volume",
+       "color": "#b07d7d",
+       "action": {
+        "type": "slider",
+        "target": "output",
+        "step": 2
+       },
+       "state": {
+        "source": "outputMuted",
+        "icon": "volume-off",
+        "color": "#9b2c2c",
+        "label": "음소거"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "20": {
+       "id": "e582937c27",
+       "label": "볼륨 -",
+       "icon": "volume-down",
+       "color": "#262626",
+       "action": {
+        "type": "volume",
+        "mode": "down",
+        "amount": 2
+       },
+       "repeat": true,
+       "radius": 19,
+       "keyOpacity": 100,
+       "color2": "",
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "21": {
+       "id": "3108192915",
+       "label": "조명",
+       "icon": "rgb",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "1": {
+         "id": "32fdc04aec",
+         "label": "색 고르기",
+         "icon": "rgb",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "pick"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "2": {
+         "id": "77d8e0f991",
+         "label": "끄기",
+         "icon": "power",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "off"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "3": {
+         "id": "3f486d21a8",
+         "label": "이전 프로필",
+         "icon": "prev",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "prev"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "4": {
+         "id": "4b0e27bbbc",
+         "label": "다음 프로필",
+         "icon": "next",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "next"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "5": {
+         "id": "259df99a8b",
+         "label": "어둡게",
+         "icon": "moon",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "dark"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "6": {
+         "id": "785298304e",
+         "label": "프로필",
+         "icon": "folder",
+         "color": "#262626",
+         "action": {
+          "type": "folder"
+         },
+         "auto": "rgbProfiles",
+         "keys": {},
+         "radius": 19,
+         "decor": {
+          "fx": "liquid",
+          "keyOpacity": 100,
+          "blur": 2,
+          "radius": 19,
+          "shadow": 30,
+          "bgOpacity": 12,
+          "lqBev": 19,
+          "lqStr": 14,
+          "lqLit": 100
+         },
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "7": {
+         "id": "e7fb3b146a",
+         "label": "흰색",
+         "icon": "bulb",
+         "color": "#ffffff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ffffff"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "8": {
+         "id": "f51af1248f",
+         "label": "빨강",
+         "icon": "bulb",
+         "color": "#ff0000",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ff0000"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "9": {
+         "id": "6f275ff248",
+         "label": "주황",
+         "icon": "bulb",
+         "color": "#ff6a00",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ff6a00"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "10": {
+         "id": "8b6c174d54",
+         "label": "파랑",
+         "icon": "bulb",
+         "color": "#0040ff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#0040ff"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "11": {
+         "id": "a01b69f715",
+         "label": "보라",
+         "icon": "bulb",
+         "color": "#8000ff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#8000ff"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "iconSize": 100,
+       "iconColor": "#f0f0f0",
+       "labelPos": "free",
+       "labelX": 50,
+       "labelY": 85,
+       "color2": "#9b2c2c",
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "22": {
+       "id": "20d721a832",
+       "color": "",
+       "label": "클립보드",
+       "icon": "copy",
+       "action": {
+        "type": "hotkey",
+        "keys": "win+v"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "24": {
+       "id": "b10fc16030",
+       "label": "멀티뷰",
+       "icon": "grid",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "auto": "mv",
+       "keys": {
+        "1": {
+         "id": "67c15a66ec",
+         "label": "전체화면",
+         "icon": "window",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "full"
+         },
+         "state": {
+          "source": "mvFull",
+          "icon": "",
+          "label": "",
+          "color": "#2f6b4f"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "7": {
+         "id": "5589c7ef81",
+         "label": "전체 음소거",
+         "icon": "volume",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "muteAll"
+         },
+         "state": {
+          "source": "mvAllMuted",
+          "color": "#9b2c2c",
+          "icon": "volume-off",
+          "label": ""
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "8": {
+         "id": "db1bb576d1",
+         "label": "채팅 패널",
+         "icon": "chat",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "chatPanel"
+         },
+         "state": {
+          "source": "mvChat",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "9": {
+         "id": "48364acf15",
+         "label": "전체 싱크",
+         "icon": "refresh",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "sync"
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "radius": 19,
+       "decor": {
+        "fx": "liquid",
+        "keyOpacity": 100,
+        "blur": 2,
+        "radius": 19,
+        "shadow": 30,
+        "bgOpacity": 12,
+        "lqBev": 19,
+        "lqStr": 14,
+        "lqLit": 100
+       },
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "25": {
+       "id": "b6afe8bbbf",
+       "label": "밝기",
+       "icon": "sun",
+       "color": "",
+       "action": {
+        "type": "slider",
+        "target": "brightness",
+        "monitor": "5&32d21ec4&0&UID4355",
+        "step": 5
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "26": {
+       "id": "1db8bedaf4",
+       "label": "명암",
+       "icon": "contrast",
+       "color": "",
+       "action": {
+        "type": "slider",
+        "target": "contrast",
+        "monitor": "5&32d21ec4&0&UID4355",
+        "step": 5
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "hideLabel": false,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "27": {
+       "id": "70cd7fa7eb",
+       "label": "FMA120",
+       "icon": "speaker",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "FMA120"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "FMA120",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "28": {
+       "id": "df285e8c7d",
+       "label": "Razer BlackShark V2 Pro",
+       "icon": "headphones",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "Razer BlackShark V2 Pro"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "Razer BlackShark V2 Pro",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "29": {
+       "id": "8107220046",
+       "label": "Realtek(R) Audio",
+       "icon": "speaker",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "Realtek(R) Audio"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "Realtek(R) Audio",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "labelPos": "free",
+       "labelX": 50,
+       "labelY": 76,
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "30": {
+       "id": "54b87cc24f",
+       "label": "출력 장치",
+       "icon": "headphones",
+       "color": "#4a3f78",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "1": {
+         "id": "05071b6c8a",
+         "label": "KA13",
+         "icon": "headphones",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "KA13"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "KA13",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "2": {
+         "id": "10124f5204",
+         "label": "FMA120",
+         "icon": "speaker",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "FMA120"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "FMA120",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "3": {
+         "id": "7a071922b3",
+         "label": "블랙샤크",
+         "icon": "headphones",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "BlackShark"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "BlackShark",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "4": {
+         "id": "0371807f67",
+         "label": "스피커",
+         "icon": "speaker",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "Realtek"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "Realtek",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "radius": 19,
+         "keyOpacity": 100,
+         "lqBev": 19,
+         "lqStr": 14,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "iconColor": "",
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "31": {
+       "id": "445f95b1c0",
+       "label": "전체화면",
+       "icon": "window",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "full"
+       },
+       "state": {
+        "source": "mvFull",
+        "icon": "",
+        "label": "",
+        "color": "#2f6b4f"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "iconColor": "",
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "32": {
+       "id": "04ac10b8e3",
+       "label": "크게 보기 해제",
+       "icon": "grid",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "unfocus"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "33": {
+       "id": "2bbffaf405",
+       "label": "채팅 패널",
+       "icon": "chat",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "chatPanel"
+       },
+       "state": {
+        "source": "mvChat",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "34": {
+       "id": "05285c91d4",
+       "label": "밝기",
+       "icon": "sun",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "brightness",
+        "monitor": "5&32d21ec4&0&UID4357",
+        "step": 5
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "35": {
+       "id": "77c68ece99",
+       "label": "명암",
+       "icon": "contrast",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "contrast",
+        "monitor": "5&32d21ec4&0&UID4357",
+        "step": 5
+       },
+       "radius": 19,
+       "keyOpacity": 100,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      }
+     },
+     "background": ""
+    },
+    {
+     "keys": {
+      "0": {
+       "id": "ea7eb7941e",
+       "color": "#262626",
+       "label": "주사율",
+       "icon": "monitor",
+       "action": {
+        "type": "screen",
+        "what": "refresh",
+        "hz": 144,
+        "hz2": 60,
+        "monitor": "5&32d21ec4&0&UID4355"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "1": {
+       "id": "9a281e16ac",
+       "color": "#262626",
+       "label": "해상도",
+       "icon": "monitor",
+       "action": {
+        "type": "screen",
+        "what": "resolution",
+        "res": "1920x1080",
+        "res2": "",
+        "monitor": "5&32d21ec4&0&UID4355"
+       },
+       "keyOpacity": 100,
+       "radius": 19,
+       "lqBev": 19,
+       "lqStr": 14,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      }
+     },
+     "background": ""
+    }
+   ],
+   "pinned": {}
+  }
+ },
+ "tablet": {
+  "cols": 8,
+  "rows": 5,
+  "op": {},
+  "profile": {
+   "decor": {
+    "fx": "glass",
+    "blur": 14,
+    "radius": 15,
+    "shadow": 25,
+    "bgOpacity": 35
+   },
+   "pages": [
+    {
+     "keys": {
+      "0": {
+       "id": "ec9d3e6e76_tablet",
+       "label": "기상",
+       "icon": "sun",
+       "color": "#262626",
+       "action": {
+        "type": "command",
+        "command": "\"%MYDECK%\\pc.cmd\" wake",
+        "wait": true
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15,
+       "iconColor": ""
+      },
+      "1": {
+       "id": "616393a82b_tablet",
+       "label": "취침",
+       "icon": "moon",
+       "color": "#000000",
+       "action": {
+        "type": "command",
+        "command": "\"%MYDECK%\\pc.cmd\" sleep",
+        "wait": true
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "bgOpacity": 35,
+       "blur": 14,
+       "radius": 15
+      },
+      "2": {
+       "id": "d66595b0d8_tablet",
+       "label": "잠금",
+       "icon": "lock",
+       "color": "#000000",
+       "action": {
+        "type": "system",
+        "what": "lock"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "3": {
+       "id": "3108192915_tablet",
+       "label": "조명",
+       "icon": "rgb",
+       "color": "#000000",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "1": {
+         "id": "32fdc04aec_tablet",
+         "label": "색 고르기",
+         "icon": "rgb",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "pick"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "2": {
+         "id": "77d8e0f991_tablet",
+         "label": "끄기",
+         "icon": "power",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "off"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "3": {
+         "id": "3f486d21a8_tablet",
+         "label": "이전 프로필",
+         "icon": "prev",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "prev"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "4": {
+         "id": "4b0e27bbbc_tablet",
+         "label": "다음 프로필",
+         "icon": "next",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "next"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "5": {
+         "id": "259df99a8b_tablet",
+         "label": "어둡게",
+         "icon": "moon",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "dark"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "6": {
+         "id": "785298304e_tablet",
+         "label": "프로필",
+         "icon": "folder",
+         "color": "#262626",
+         "action": {
+          "type": "folder"
+         },
+         "auto": "rgbProfiles",
+         "keys": {},
+         "decor": {
+          "fx": "glass",
+          "blur": 14,
+          "radius": 15,
+          "shadow": 25,
+          "bgOpacity": 35
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "7": {
+         "id": "e7fb3b146a_tablet",
+         "label": "흰색",
+         "icon": "bulb",
+         "color": "#ffffff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ffffff"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "8": {
+         "id": "f51af1248f_tablet",
+         "label": "빨강",
+         "icon": "bulb",
+         "color": "#ff0000",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ff0000"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "9": {
+         "id": "6f275ff248_tablet",
+         "label": "주황",
+         "icon": "bulb",
+         "color": "#ff6a00",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ff6a00"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "10": {
+         "id": "8b6c174d54_tablet",
+         "label": "파랑",
+         "icon": "bulb",
+         "color": "#0040ff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#0040ff"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "11": {
+         "id": "a01b69f715_tablet",
+         "label": "보라",
+         "icon": "bulb",
+         "color": "#8000ff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#8000ff"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        }
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "4": {
+       "id": "b10fc16030_tablet",
+       "label": "멀티뷰",
+       "icon": "grid",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "auto": "mv",
+       "keys": {
+        "1": {
+         "id": "67c15a66ec_tablet",
+         "label": "전체화면",
+         "icon": "window",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "full"
+         },
+         "state": {
+          "source": "mvFull",
+          "icon": "",
+          "label": "",
+          "color": "#2f6b4f"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "7": {
+         "id": "5589c7ef81_tablet",
+         "label": "전체 음소거",
+         "icon": "volume",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "muteAll"
+         },
+         "state": {
+          "source": "mvAllMuted",
+          "color": "#9b2c2c",
+          "icon": "volume-off",
+          "label": ""
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "8": {
+         "id": "db1bb576d1_tablet",
+         "label": "채팅 패널",
+         "icon": "chat",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "chatPanel"
+         },
+         "state": {
+          "source": "mvChat",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "9": {
+         "id": "48364acf15_tablet",
+         "label": "전체 싱크",
+         "icon": "refresh",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "sync"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        }
+       },
+       "decor": {
+        "fx": "glass",
+        "blur": 14,
+        "radius": 15,
+        "shadow": 25,
+        "bgOpacity": 35
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "5": {
+       "id": "1a44b9c513_tablet",
+       "label": "전체 음소거",
+       "icon": "volume",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "muteAll"
+       },
+       "state": {
+        "source": "mvAllMuted",
+        "icon": "volume-off",
+        "label": "",
+        "color": "#9b2c2c"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "6": {
+       "id": "2bbffaf405_tablet",
+       "label": "채팅 패널",
+       "icon": "chat",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "chatPanel"
+       },
+       "state": {
+        "source": "mvChat",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "7": {
+       "id": "04ac10b8e3_tablet",
+       "label": "크게 보기 해제",
+       "icon": "grid",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "unfocus"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "8": {
+       "id": "08a47af855",
+       "color": "#262626",
+       "label": "",
+       "icon": "cpu",
+       "action": {
+        "type": "stat",
+        "show": "all"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "9": {
+       "id": "8b794db59a",
+       "color": "#262626",
+       "label": "",
+       "icon": "cpu",
+       "action": {
+        "type": "stat",
+        "show": "cpuAll"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "10": {
+       "id": "44165fcaa4",
+       "color": "#262626",
+       "label": "",
+       "icon": "cpu",
+       "action": {
+        "type": "stat",
+        "show": "gpuAll"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "11": {
+       "id": "8dca98293b",
+       "color": "#262626",
+       "label": "",
+       "icon": "layers",
+       "action": {
+        "type": "stat",
+        "show": "ramAll"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "12": {
+       "id": "e2e445a3b0",
+       "color": "#262626",
+       "label": "",
+       "icon": "timer",
+       "action": {
+        "type": "timer",
+        "start": "pick",
+        "min": 5,
+        "sec": 0,
+        "again": "pause"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "14": {
+       "id": "b670fc1447_tablet",
+       "label": "전체 싱크",
+       "icon": "refresh",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "sync"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "15": {
+       "id": "445f95b1c0_tablet",
+       "label": "전체화면",
+       "icon": "window",
+       "color": "#262626",
+       "action": {
+        "type": "mv",
+        "cmd": "full"
+       },
+       "state": {
+        "source": "mvFull",
+        "icon": "",
+        "label": "",
+        "color": "#2f6b4f"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "16": {
+       "id": "a443397100_tablet",
+       "label": "이전 곡",
+       "icon": "prev",
+       "color": "#5c5c5c",
+       "action": {
+        "type": "hotkey",
+        "keys": "prevtrack"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "17": {
+       "id": "1f43480fd5_tablet",
+       "label": "재생/일시정지",
+       "icon": "play",
+       "color": "#5c5c5c",
+       "action": {
+        "type": "hotkey",
+        "keys": "playpause"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "18": {
+       "id": "b3803953bc_tablet",
+       "label": "다음 곡",
+       "icon": "next",
+       "color": "#5c5c5c",
+       "action": {
+        "type": "hotkey",
+        "keys": "nexttrack"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "19": {
+       "id": "e9dc295989_tablet",
+       "label": "마이크",
+       "icon": "mic",
+       "color": "#262626",
+       "action": {
+        "type": "mic",
+        "mode": "toggle"
+       },
+       "state": {
+        "source": "micMuted",
+        "icon": "mic-off",
+        "color": "#9b2c2c",
+        "label": "마이크 꺼짐"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "22": {
+       "id": "4a85255dfe_tablet",
+       "label": "모니터 끄기",
+       "icon": "monitor-off",
+       "color": "#262626",
+       "action": {
+        "type": "system",
+        "what": "monitorOff"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "23": {
+       "id": "4c3b27be61_tablet",
+       "label": "모니터 밝기",
+       "icon": "monitor",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "5": {
+         "id": "fed253b93f_tablet",
+         "label": "27M2N5810",
+         "icon": "monitor",
+         "color": "#262626",
+         "action": {
+          "type": "none"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "6": {
+         "id": "b4a27bc419_tablet",
+         "label": "밝기",
+         "icon": "sun",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "brightness",
+          "monitor": "5&32d21ec4&0&UID4355",
+          "step": 5
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "7": {
+         "id": "827003dafb_tablet",
+         "label": "명암",
+         "icon": "contrast",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "contrast",
+          "monitor": "5&32d21ec4&0&UID4355",
+          "step": 5
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "10": {
+         "id": "efe0a72275_tablet",
+         "label": "C27FG7x",
+         "icon": "monitor",
+         "color": "#262626",
+         "action": {
+          "type": "none"
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "11": {
+         "id": "5ff28deb8d_tablet",
+         "label": "밝기",
+         "icon": "sun",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "brightness",
+          "monitor": "5&32d21ec4&0&UID4357",
+          "step": 5
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "12": {
+         "id": "9e56e21a87_tablet",
+         "label": "명암",
+         "icon": "contrast",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "contrast",
+          "monitor": "5&32d21ec4&0&UID4357",
+          "step": 5
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        }
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "24": {
+       "id": "58648e94aa_tablet",
+       "label": "",
+       "icon": "volume",
+       "color": "#3a3a3a",
+       "action": {
+        "type": "slider",
+        "target": "output",
+        "step": 2
+       },
+       "state": {
+        "source": "outputMuted",
+        "icon": "volume-off",
+        "color": "#9b2c2c",
+        "label": "음소거"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "25": {
+       "id": "c62bab1a8f_tablet",
+       "label": "볼륨 +",
+       "icon": "volume-up",
+       "color": "#3a3a3a",
+       "action": {
+        "type": "volume",
+        "mode": "up",
+        "amount": 2
+       },
+       "repeat": true,
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "26": {
+       "id": "e582937c27_tablet",
+       "label": "볼륨 -",
+       "icon": "volume-down",
+       "color": "#3a3a3a",
+       "action": {
+        "type": "volume",
+        "mode": "down",
+        "amount": 2
+       },
+       "repeat": true,
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "27": {
+       "id": "ac52741e0a_tablet",
+       "label": "",
+       "icon": "mic",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "mic",
+        "step": 2
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "29": {
+       "id": "29c80e8686_tablet",
+       "label": "밝기",
+       "icon": "sun",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "brightness",
+        "monitor": "all",
+        "step": 5
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "30": {
+       "id": "05285c91d4_tablet",
+       "label": "밝기",
+       "icon": "sun",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "brightness",
+        "monitor": "5&32d21ec4&0&UID4357",
+        "step": 5
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "31": {
+       "id": "b6afe8bbbf_tablet",
+       "label": "밝기",
+       "icon": "sun",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "brightness",
+        "monitor": "5&32d21ec4&0&UID4355",
+        "step": 5
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "32": {
+       "id": "1db8bedaf4_tablet",
+       "label": "명암",
+       "icon": "contrast",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "contrast",
+        "monitor": "5&32d21ec4&0&UID4355",
+        "step": 5
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "33": {
+       "id": "54b87cc24f_tablet",
+       "label": "출력 장치",
+       "icon": "headphones",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "1": {
+         "id": "05071b6c8a_tablet",
+         "label": "KA13",
+         "icon": "headphones",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "KA13"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "KA13",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "2": {
+         "id": "10124f5204_tablet",
+         "label": "FMA120",
+         "icon": "speaker",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "FMA120"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "FMA120",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "3": {
+         "id": "7a071922b3_tablet",
+         "label": "블랙샤크",
+         "icon": "headphones",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "BlackShark"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "BlackShark",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        },
+        "4": {
+         "id": "0371807f67_tablet",
+         "label": "스피커",
+         "icon": "speaker",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "Realtek"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "Realtek",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "fx": "glass",
+         "shadow": 25,
+         "blur": 14,
+         "bgOpacity": 35,
+         "radius": 15
+        }
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "34": {
+       "id": "8107220046_tablet",
+       "label": "Realtek(R) Audio",
+       "icon": "speaker",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "Realtek(R) Audio"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "Realtek(R) Audio",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "35": {
+       "id": "df285e8c7d_tablet",
+       "label": "Razer BlackShark V2 Pro",
+       "icon": "headphones",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "Razer BlackShark V2 Pro"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "Razer BlackShark V2 Pro",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "iconColor": "",
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "36": {
+       "id": "70cd7fa7eb_tablet",
+       "label": "FMA120",
+       "icon": "speaker",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "FMA120"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "FMA120",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      },
+      "39": {
+       "id": "77c68ece99_tablet",
+       "label": "명암",
+       "icon": "contrast",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "contrast",
+        "monitor": "5&32d21ec4&0&UID4357",
+        "step": 5
+       },
+       "fx": "glass",
+       "shadow": 25,
+       "blur": 14,
+       "bgOpacity": 35,
+       "radius": 15
+      }
+     },
+     "background": ""
+    },
+    {
+     "keys": {},
+     "background": ""
+    }
+   ],
+   "pinned": {}
+  }
+ },
+ "phone": {
+  "cols": 3,
+  "rows": 5,
+  "op": {
+   "bg": 100,
+   "icon": 100,
+   "key": 100,
+   "image": 100,
+   "text": 100
+  },
+  "profile": {
+   "decor": {
+    "fx": "liquid",
+    "blur": 2,
+    "shadow": 30,
+    "bgOpacity": 12,
+    "lqBev": 19,
+    "lqStr": 16,
+    "lqLit": 100
+   },
+   "pages": [
+    {
+     "keys": {
+      "0": {
+       "id": "ec9d3e6e76_phone",
+       "label": "기상",
+       "icon": "sun",
+       "color": "#262626",
+       "action": {
+        "type": "command",
+        "command": "\"%MYDECK%\\pc.cmd\" wake",
+        "wait": true
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "bgOpacity": 12,
+       "blur": 2
+      },
+      "1": {
+       "id": "616393a82b_phone",
+       "label": "취침",
+       "icon": "moon",
+       "color": "#262626",
+       "action": {
+        "type": "command",
+        "command": "\"%MYDECK%\\pc.cmd\" sleep",
+        "wait": true
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "2": {
+       "id": "d66595b0d8_phone",
+       "label": "잠금",
+       "icon": "lock",
+       "color": "#262626",
+       "action": {
+        "type": "system",
+        "what": "lock"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "3": {
+       "id": "e9dc295989_phone",
+       "label": "마이크",
+       "icon": "mic",
+       "color": "#262626",
+       "action": {
+        "type": "mic",
+        "mode": "toggle"
+       },
+       "state": {
+        "source": "micMuted",
+        "icon": "mic-off",
+        "label": "마이크 꺼짐",
+        "color": "#9b2c2c"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "4": {
+       "id": "c22f49fb13",
+       "color": "#262626",
+       "label": "마이크",
+       "icon": "mic",
+       "action": {
+        "type": "mic",
+        "mode": "toggle"
+       },
+       "state": {
+        "source": "micMuted",
+        "icon": "mic-off",
+        "color": "#9b2c2c",
+        "label": "마이크 꺼짐"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "5": {
+       "id": "3108192915_phone",
+       "label": "조명",
+       "icon": "rgb",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "1": {
+         "id": "32fdc04aec_phone",
+         "label": "색 고르기",
+         "icon": "rgb",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "pick"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "2": {
+         "id": "77d8e0f991_phone",
+         "label": "끄기",
+         "icon": "power",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "off"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "3": {
+         "id": "3f486d21a8_phone",
+         "label": "이전 프로필",
+         "icon": "prev",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "prev"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "4": {
+         "id": "4b0e27bbbc_phone",
+         "label": "다음 프로필",
+         "icon": "next",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "next"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "5": {
+         "id": "259df99a8b_phone",
+         "label": "어둡게",
+         "icon": "moon",
+         "color": "#262626",
+         "action": {
+          "type": "rgb",
+          "mode": "dark"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "6": {
+         "id": "785298304e_phone",
+         "label": "프로필",
+         "icon": "folder",
+         "color": "#262626",
+         "action": {
+          "type": "folder"
+         },
+         "auto": "rgbProfiles",
+         "keys": {},
+         "decor": {
+          "fx": "liquid",
+          "blur": 2,
+          "shadow": 30,
+          "bgOpacity": 12,
+          "lqBev": 19,
+          "lqStr": 16,
+          "lqLit": 100
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "7": {
+         "id": "e7fb3b146a_phone",
+         "label": "흰색",
+         "icon": "bulb",
+         "color": "#ffffff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ffffff"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "8": {
+         "id": "f51af1248f_phone",
+         "label": "빨강",
+         "icon": "bulb",
+         "color": "#ff0000",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ff0000"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "9": {
+         "id": "6f275ff248_phone",
+         "label": "주황",
+         "icon": "bulb",
+         "color": "#ff6a00",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#ff6a00"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "10": {
+         "id": "8b6c174d54_phone",
+         "label": "파랑",
+         "icon": "bulb",
+         "color": "#0040ff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#0040ff"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "11": {
+         "id": "a01b69f715_phone",
+         "label": "보라",
+         "icon": "bulb",
+         "color": "#8000ff",
+         "action": {
+          "type": "rgb",
+          "mode": "color",
+          "color": "#8000ff"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "6": {
+       "id": "54b87cc24f_phone",
+       "label": "출력 장치",
+       "icon": "headphones",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "1": {
+         "id": "05071b6c8a_phone",
+         "label": "KA13",
+         "icon": "headphones",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "KA13"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "KA13",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "2": {
+         "id": "10124f5204_phone",
+         "label": "FMA120",
+         "icon": "speaker",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "FMA120"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "FMA120",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "3": {
+         "id": "7a071922b3_phone",
+         "label": "블랙샤크",
+         "icon": "headphones",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "BlackShark"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "BlackShark",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "4": {
+         "id": "0371807f67_phone",
+         "label": "스피커",
+         "icon": "speaker",
+         "color": "#262626",
+         "action": {
+          "type": "audioOut",
+          "device": "Realtek"
+         },
+         "state": {
+          "source": "outputDevice",
+          "device": "Realtek",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "7": {
+       "id": "4a85255dfe_phone",
+       "label": "모니터 끄기",
+       "icon": "monitor-off",
+       "color": "#262626",
+       "action": {
+        "type": "system",
+        "what": "monitorOff"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "8": {
+       "id": "4c3b27be61_phone",
+       "label": "모니터 밝기",
+       "icon": "monitor",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "keys": {
+        "3": {
+         "id": "fed253b93f_phone",
+         "label": "27M2N5810",
+         "icon": "monitor",
+         "color": "#262626",
+         "action": {
+          "type": "none"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "4": {
+         "id": "b4a27bc419_phone",
+         "label": "밝기",
+         "icon": "sun",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "brightness",
+          "monitor": "5&32d21ec4&0&UID4355",
+          "step": 5
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "5": {
+         "id": "827003dafb_phone",
+         "label": "명암",
+         "icon": "contrast",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "contrast",
+          "monitor": "5&32d21ec4&0&UID4355",
+          "step": 5
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "6": {
+         "id": "efe0a72275_phone",
+         "label": "C27FG7x",
+         "icon": "monitor",
+         "color": "#262626",
+         "action": {
+          "type": "none"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "7": {
+         "id": "5ff28deb8d_phone",
+         "label": "밝기",
+         "icon": "sun",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "brightness",
+          "monitor": "5&32d21ec4&0&UID4357",
+          "step": 5
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "8": {
+         "id": "9e56e21a87_phone",
+         "label": "명암",
+         "icon": "contrast",
+         "color": "#262626",
+         "action": {
+          "type": "slider",
+          "target": "contrast",
+          "monitor": "5&32d21ec4&0&UID4357",
+          "step": 5
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "9": {
+       "id": "a443397100_phone",
+       "label": "이전 곡",
+       "icon": "prev",
+       "color": "#262626",
+       "action": {
+        "type": "hotkey",
+        "keys": "prevtrack"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "10": {
+       "id": "1f43480fd5_phone",
+       "label": "재생/일시정지",
+       "icon": "play",
+       "color": "#262626",
+       "action": {
+        "type": "hotkey",
+        "keys": "playpause"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "11": {
+       "id": "b3803953bc_phone",
+       "label": "다음 곡",
+       "icon": "next",
+       "color": "#262626",
+       "action": {
+        "type": "hotkey",
+        "keys": "nexttrack"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "12": {
+       "id": "cb1ba03b7a",
+       "color": "#262626",
+       "label": "",
+       "icon": "cpu",
+       "action": {
+        "type": "stat",
+        "show": "all"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "13": {
+       "id": "58648e94aa_phone",
+       "label": "",
+       "icon": "volume",
+       "color": "#262626",
+       "action": {
+        "type": "slider",
+        "target": "output",
+        "step": 2
+       },
+       "state": {
+        "source": "outputMuted",
+        "icon": "volume-off",
+        "color": "#9b2c2c",
+        "label": "음소거"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "14": {
+       "id": "b10fc16030_phone",
+       "label": "멀티뷰",
+       "icon": "grid",
+       "color": "#262626",
+       "action": {
+        "type": "folder"
+       },
+       "auto": "mv",
+       "keys": {
+        "1": {
+         "id": "67c15a66ec_phone",
+         "label": "전체화면",
+         "icon": "window",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "full"
+         },
+         "state": {
+          "source": "mvFull",
+          "icon": "",
+          "label": "",
+          "color": "#2f6b4f"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "7": {
+         "id": "5589c7ef81_phone",
+         "label": "전체 음소거",
+         "icon": "volume",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "muteAll"
+         },
+         "state": {
+          "source": "mvAllMuted",
+          "color": "#9b2c2c",
+          "icon": "volume-off",
+          "label": ""
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "8": {
+         "id": "db1bb576d1_phone",
+         "label": "채팅 패널",
+         "icon": "chat",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "chatPanel"
+         },
+         "state": {
+          "source": "mvChat",
+          "color": "#2c4f7c",
+          "icon": "",
+          "label": ""
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        },
+        "9": {
+         "id": "48364acf15_phone",
+         "label": "전체 싱크",
+         "icon": "refresh",
+         "color": "#262626",
+         "action": {
+          "type": "mv",
+          "cmd": "sync"
+         },
+         "lqBev": 19,
+         "lqStr": 16,
+         "lqLit": 100,
+         "fx": "liquid",
+         "shadow": 30,
+         "blur": 2,
+         "bgOpacity": 12
+        }
+       },
+       "decor": {
+        "fx": "liquid",
+        "blur": 2,
+        "shadow": 30,
+        "bgOpacity": 12,
+        "lqBev": 19,
+        "lqStr": 16,
+        "lqLit": 100
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      }
+     },
+     "background": ""
+    },
+    {
+     "keys": {
+      "0": {
+       "id": "8107220046_phone",
+       "label": "Realtek(R) Audio",
+       "icon": "speaker",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "Realtek(R) Audio"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "Realtek(R) Audio",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "1": {
+       "id": "df285e8c7d_phone",
+       "label": "Razer BlackShark V2 Pro",
+       "icon": "headphones",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "Razer BlackShark V2 Pro"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "Razer BlackShark V2 Pro",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "2": {
+       "id": "70cd7fa7eb_phone",
+       "label": "FMA120",
+       "icon": "speaker",
+       "color": "#262626",
+       "action": {
+        "type": "audioOut",
+        "device": "FMA120"
+       },
+       "state": {
+        "source": "outputDevice",
+        "device": "FMA120",
+        "icon": "",
+        "label": "",
+        "color": "#2c4f7c"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "3": {
+       "id": "e582937c27_phone",
+       "label": "볼륨 -",
+       "icon": "volume-down",
+       "color": "#262626",
+       "action": {
+        "type": "volume",
+        "mode": "down",
+        "amount": 2
+       },
+       "repeat": true,
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "4": {
+       "id": "c62bab1a8f_phone",
+       "label": "볼륨 +",
+       "icon": "volume-up",
+       "color": "#262626",
+       "action": {
+        "type": "volume",
+        "mode": "up",
+        "amount": 2
+       },
+       "repeat": true,
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "5": {
+       "id": "7c4f151df4",
+       "color": "#262626",
+       "label": "치지직",
+       "icon": "volume",
+       "action": {
+        "type": "slider",
+        "target": "site",
+        "site": "chzzk",
+        "step": 5
+       },
+       "state": {
+        "source": "siteMuted",
+        "site": "chzzk",
+        "icon": "volume-off",
+        "color": "#9b2c2c",
+        "label": ""
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "6": {
+       "id": "1028aecdc0",
+       "color": "#262626",
+       "label": "숲",
+       "icon": "volume",
+       "action": {
+        "type": "slider",
+        "target": "site",
+        "site": "soop",
+        "step": 5
+       },
+       "state": {
+        "source": "siteMuted",
+        "site": "soop",
+        "icon": "volume-off",
+        "color": "#9b2c2c",
+        "label": ""
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "7": {
+       "id": "25d3a14b03",
+       "color": "#262626",
+       "label": "유튜브",
+       "icon": "volume",
+       "action": {
+        "type": "slider",
+        "target": "site",
+        "site": "youtube",
+        "step": 5
+       },
+       "state": {
+        "source": "siteMuted",
+        "site": "youtube",
+        "icon": "volume-off",
+        "color": "#9b2c2c",
+        "label": ""
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "9": {
+       "id": "6c49c8e47a",
+       "color": "#262626",
+       "label": "사이트 +",
+       "icon": "volume-up",
+       "action": {
+        "type": "siteVol",
+        "site": "all",
+        "mode": "up",
+        "amount": 5
+       },
+       "repeat": true,
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "10": {
+       "id": "50dfffd1b8",
+       "color": "#262626",
+       "label": "사이트 -",
+       "icon": "volume-down",
+       "action": {
+        "type": "siteVol",
+        "site": "all",
+        "mode": "down",
+        "amount": 5
+       },
+       "repeat": true,
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      },
+      "13": {
+       "id": "c437333a77",
+       "color": "#262626",
+       "label": "",
+       "icon": "wifi",
+       "action": {
+        "type": "stat",
+        "show": "net"
+       },
+       "lqBev": 19,
+       "lqStr": 16,
+       "lqLit": 100,
+       "fx": "liquid",
+       "shadow": 30,
+       "blur": 2,
+       "bgOpacity": 12
+      }
+     },
+     "background": ""
+    },
+    {
+     "keys": {},
+     "background": ""
+    }
+   ],
+   "pinned": {}
+  }
+ }
+}

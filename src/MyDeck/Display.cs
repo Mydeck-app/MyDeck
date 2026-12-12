@@ -67,7 +67,7 @@ namespace MyDeck
                 Each((key, name, h) =>
                 {
                     foreach (var code in new[] { Brightness, Contrast })
-                        if (GetVCPFeatureAndVCPFeatureReply(h, code, IntPtr.Zero, out var cur, out var max) && max > 0)
+                        if (!(SetAt.TryGetValue(key + "|" + code, out var at) && DateTime.Now - at < TimeSpan.FromSeconds(8)) && GetVCPFeatureAndVCPFeatureReply(h, code, IntPtr.Zero, out var cur, out var max) && max > 0)
                             Cache[key + "|" + code] = (int)Math.Round(cur * 100.0 / max);
                 });
             }
@@ -82,6 +82,7 @@ namespace MyDeck
         }
 
         /// 캐시된 값 (-1 = 모름)
+        static readonly ConcurrentDictionary<string, DateTime> SetAt = new();   // 바꾼 직후엔 모니터가 예전 값을 답하기도 해서 8초는 읽은 값으로 덮지 않음
         public static int Get(string monitor, byte code)
         {
             var k = Resolve(monitor);
@@ -101,7 +102,7 @@ namespace MyDeck
                 {
                     if (!all && key != target) return;
                     if (!GetVCPFeatureAndVCPFeatureReply(h, code, IntPtr.Zero, out _, out var max) || max == 0) max = 100;
-                    if (SetVCPFeature(h, code, (uint)Math.Round(value * max / 100.0))) { Cache[key + "|" + code] = value; any = true; }
+                    if (SetVCPFeature(h, code, (uint)Math.Round(value * max / 100.0))) { Cache[key + "|" + code] = value; SetAt[key + "|" + code] = DateTime.Now; any = true; }
                 });
             }
             if (!any) throw new Exception("모니터 응답 없음 (모니터 설정에서 DDC/CI 켜기 필요)");

@@ -197,12 +197,14 @@ namespace MyDeck
             {
                 try { _cfg = JsonNode.Parse(File.ReadAllText(Paths.Config, Encoding.UTF8)) as JsonObject; }
                 catch (Exception e) { Log.Write("config 읽기 실패, 백업 후 새로 만듦: " + e.Message); File.Copy(Paths.Config, Paths.Config + ".broken", true); }
-                if (_cfg?["pages"] is JsonArray) Backup("before-schema2");   // 예전 구조 → 새 구조로 옮기기 전 원본 보관
+                if (_cfg?["pages"] is JsonArray) Backup("before-schema2");
+                if (_cfg?["settings"] is JsonObject s0 && !s0.Bool("sets1") && _cfg["profiles"] is JsonArray) Backup("before-sets");   // 프로필 묶음으로 옮기기 전 원본 보관   // 예전 구조 → 새 구조로 옮기기 전 원본 보관
             }
             if (_cfg == null)
             {
                 _cfg = Defaults.Config();
                 Model.Normalize(_cfg);
+                if (Defaults.ApplyLayout(_cfg)) Model.Normalize(_cfg);   // 기본 배치(web\default-layout.json)가 있으면 그 배치·효과로
                 Write(Paths.Config, _cfg);
                 Log.Write("기본 설정 생성");
             }

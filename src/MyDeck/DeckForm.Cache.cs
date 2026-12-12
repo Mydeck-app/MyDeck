@@ -52,7 +52,7 @@ namespace MyDeck
         }
 
         /// i번째 장의 키를 만듦 (모아 둔 게 있으면 그걸). 지금 장 정보를 잠깐 바꿨다 되돌림
-        (List<Slot> slots, string key, WMI.BitmapSource bg) SlotsOfPage(int page, int sub, bool subMode)
+        (List<Slot> slots, string key, WMI.BitmapSource bg, System.Numerics.Vector3 fit) SlotsOfPage(int page, int sub, bool subMode)
         {
             int savePage = _pageIdx, saveSub = _sub, saveSubPages = _subPages;
             var saveItems = _items; var saveSig = _autoSig;
@@ -62,13 +62,14 @@ namespace MyDeck
                 else { _pageIdx = page; _items = new(); BuildItems(); }
                 var key = SlotKey(_pageIdx, _sub);
                 var bg = BgFixed ? null : BgSource(BgNow());
+                var fit = FitNow();
                 var got = TakeSlots(key);
-                if (got != null) return (got, key, bg);
+                if (got != null) return (got, key, bg, fit);
                 int n = _items.Count == 0 ? 0 : _items.Max(t => t.pos) + 1;
                 int k = _sub;
                 var cells = DeckWindow.PageCells(n, Cols * Rows, InFolder, ref k, out var pages);
                 _sub = k; _subPages = pages;
-                return (MakeSlots(cells), key, bg);
+                return (MakeSlots(cells), key, bg, fit);
             }
             finally
             {
@@ -87,9 +88,9 @@ namespace MyDeck
             foreach (var i in new[] { _pageIdx - 1, _pageIdx + 1 })
             {
                 if (i < 0 || i >= pc) continue;
-                var (slots, key, bg) = SlotsOfPage(i, 0, false);
+                var (slots, key, bg, fit) = SlotsOfPage(i, 0, false);
                 if (key == null) { foreach (var s in slots) s.Dispose(); continue; }
-                var bref = new BgRef { Src = bg ?? _bgSrc, Rect = _area, Opacity = (float)Op("bg") };
+                var bref = new BgRef { Src = bg ?? _bgSrc, Rect = _area, Opacity = (float)Op("bg"), Fit = bg == null ? _bgFit : fit };
                 for (int j = 0; j < slots.Count; j++)
                 {
                     slots[j].Index = j; slots[j].Size = _size;

@@ -15,6 +15,8 @@ namespace MyDeck
     {
         public const string TaskName = "MyDeck CPU 온도";
         public static string TempFile => Path.Combine(Paths.Data, "cputemp.txt");
+        /// CPU 패키지 전력 (W): 도우미가 에너지 카운터 차이로 계산해 적음
+        public static string PowerFile => Path.Combine(Paths.Data, "cpupower.txt");
         static string AskedFile => Path.Combine(Paths.Data, "cputemp.asked");
         static string PawnDir => Path.Combine(AppContext.BaseDirectory, "pawnio");
 
@@ -49,6 +51,18 @@ namespace MyDeck
                 var f = new FileInfo(TempFile);
                 if (!f.Exists || (DateTime.Now - f.LastWriteTime).TotalSeconds > 6) return -1;
                 return int.TryParse(File.ReadAllText(f.FullName).Trim(), out var t) ? t : -1;
+            }
+            catch { return -1; }
+        }
+
+        /// 지금 CPU 전력 (W, 최근 6초 안 값만). 없으면 -1
+        public static int ReadPower()
+        {
+            try
+            {
+                var f = new FileInfo(PowerFile);
+                if (!f.Exists || (DateTime.Now - f.LastWriteTime).TotalSeconds > 6) return -1;
+                return int.TryParse(File.ReadAllText(f.FullName).Trim(), out var w) ? w : -1;
             }
             catch { return -1; }
         }
@@ -162,6 +176,10 @@ namespace MyDeck
                 using var pci = new Mutex(false, @"Global\Access_PCI");
                 var inp = new ulong[1]; var outp = new ulong[1];
                 long next = 0;
+                // 전력: 에너지 카운터(AMD 0xC001029B · 인텔 0x611)를 2초 간격으로 읽어 차이 ÷ 시간. 단위는 AMD 0xC0010299 · 인텔 0x606 [12:8]
+                double eUnit = 0; uint lastE = 0; long lastT = 0;
+                inp[0] = amd ? 0xC0010299u : 0x606u;
+                if (exec(h, "ioctl_read_msr", inp, (UIntPtr)1, outp, (UIntPtr)1, out _) == 0) eUnit = 1.0 / (1L << (int)((outp[0] >> 8) & 0x1F));
                 while (Mutex.TryOpenExisting("MyDeck.SingleInstance", out var m))   // MyDeck이 켜져 있는 동안
                 {
                     m.Dispose();
@@ -189,6 +207,20 @@ namespace MyDeck
                             }
                         }
                         if (t > 0 && t < 130) { try { var tmp = TempFile + ".tmp"; File.WriteAllText(tmp, t.ToString()); File.Move(tmp, TempFile, true); } catch { } }
+                        if (eUnit > 0)
+                        {
+                            inp[0] = amd ? 0xC001029Bu : 0x611u;
+                            if (exec(h, "ioctl_read_msr", inp, (UIntPtr)1, outp, (UIntPtr)1, out _) == 0)
+                            {
+                                uint e = (uint)outp[0]; long now = Environment.TickCount64;
+                                if (lastT > 0 && now > lastT)
+                                {
+                                    double w = unchecked(e - lastE) * eUnit / ((now - lastT) / 1000.0);
+                                    if (w >= 0 && w < 1000) { try { var tmp = PowerFile + ".tmp"; File.WriteAllText(tmp, ((int)Math.Round(w)).ToString()); File.Move(tmp, PowerFile, true); } catch { } }
+                                }
+                                lastE = e; lastT = now;
+                            }
+                        }
                     }
                     Thread.Sleep(250);
                 }

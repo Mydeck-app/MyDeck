@@ -33,11 +33,17 @@ namespace MyDeck
                 o["gpu"] = gpu; o["gpuTemp"] = temp; o["gpuClock"] = clk; o["gpuMemClock"] = mclk;
                 o["cpuMhz"] = CpuMhz();
                 o["cpuTemp"] = CpuTemp();
+                o["cpuW"] = CpuTempHelper.ReadPower();   // 도우미(PawnIO)가 읽은 패키지 전력, 없으면 -1
+                o["gpuW"] = GpuPower();                  // NVIDIA 보드 전력, 없으면 -1
                 o["ramMts"] = RamSpeed();
                 if (CpuName() is { Length: > 0 } cn) o["cpuName"] = cn;
                 if (_gpuName != "") o["gpuName"] = _gpuName;
                 if (_ramName != "") o["ramName"] = _ramName;
                 o["drives"] = Drives();
+                var (mouse, kbd) = InputDev.Get();   // 마우스 · 키보드 버튼이 있을 때만
+                if (mouse != null) o["mouse"] = mouse;
+                if (kbd != null) o["kbd"] = kbd;
+                if (InputDev.Wireless() is { } wl) o["wl"] = wl;   // 무선 키보드 연결 · 배터리
                 var (down, up) = Net();
                 o["down"] = (double)down; o["up"] = (double)up;   // double: 큰 값도 Int()로 읽히게
                 _last = o;
@@ -104,6 +110,12 @@ namespace MyDeck
             }
             catch (DllNotFoundException) { _nvOk = false; return (-1, -1, -1, -1); }
             catch (EntryPointNotFoundException) { _nvOk = false; return (-1, -1, -1, -1); }
+        }
+
+        static int GpuPower()
+        {
+            try { return _nvOk && nvmlDeviceGetPowerUsage(_nvDev, out var mw) == 0 ? (int)Math.Round(mw / 1000.0) : -1; }
+            catch { return -1; }
         }
 
         // ---------- CPU 클럭: 기본 클럭 × 지금 성능(%) = 실제로 도는 속도 (작업 관리자 '속도'와 같음) ----------
@@ -297,6 +309,7 @@ namespace MyDeck
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint i, out IntPtr dev);
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetUtilizationRates(IntPtr dev, out NvUtil u);
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetTemperature(IntPtr dev, int sensor, out uint temp);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerUsage(IntPtr dev, out uint milliwatts);
         [DllImport("nvml.dll")] static extern int nvmlDeviceGetClockInfo(IntPtr dev, int type, out uint mhz);
 
         [StructLayout(LayoutKind.Sequential)] struct PDH_VALUE { public uint Status; public uint pad; public double Value; }

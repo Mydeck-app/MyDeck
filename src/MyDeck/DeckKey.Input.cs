@@ -9,6 +9,10 @@ namespace MyDeck
     sealed partial class KeyItem
     {
         DispatcherTimer _repeat, _holdTimer, _dblTimer, _arrTimer, _localReset;
+        readonly AnimVal _pz = new(1);   // 누름 크기: 누르면 0.96, 떼면 살짝 튕기며 1
+        protected override double PressK(double now) => _pz.Get(now);
+        void PressIn() { if (!IsSlider) _pz.To(0.96, 90); }
+        void PressOut() { if (_pz.Target != 1) _pz.To(1, 260, t => 1 - Math.Pow(1 - t, 3) * Math.Cos(t * 4.2)); }
         bool _down, _moved, _repeated, _held, _waitDouble;
         double _startY, _startX; int _startVol, _localVol = -1;
         /// 슬라이더를 누른 채 붙잡고 있음 (창 밖으로 나가도 계속 받음)
@@ -35,7 +39,7 @@ namespace MyDeck
                 _arrTimer.Stop();
                 if (!_down || !DeckForm.LeftDown) return;
                 _down = false; _repeat.Stop(); _holdTimer.Stop();
-                Captured = false;
+                Captured = false; _pz.Set(1);
                 SetShade(null);
                 _w.EnterArrange();
                 _w.StartDrag(this);
@@ -66,7 +70,7 @@ namespace MyDeck
         /// 끌어서 넘기기·옮기기가 시작되면 누르기를 취소
         public void CancelPress()
         {
-            _down = false; _moved = false; Captured = false;
+            _down = false; _moved = false; Captured = false; PressOut();
             _repeat.Stop(); _holdTimer.Stop(); _arrTimer.Stop();
             SetShade(null);
         }
@@ -104,7 +108,7 @@ namespace MyDeck
             }
             _down = true; _moved = false; _repeated = false; _held = false;
             SetShade(Gpu.K(70 / 255.0));
-            NotePress(local); SetLight(local);
+            NotePress(local); SetLight(local); PressIn();
             if (IsSlider) { Captured = true; _startY = local.Y; _startX = local.X; _startVol = Math.Max(0, CurVol); }
             else if (HasHold) _holdTimer.Start();
             else if (Repeats) { _repeat.Interval = TimeSpan.FromMilliseconds(400); _repeat.Start(); }
@@ -133,7 +137,7 @@ namespace MyDeck
         {
             if (Preview) return;
             _repeat.Stop(); _holdTimer.Stop(); _arrTimer.Stop();
-            Captured = false;
+            Captured = false; PressOut();
             SetShade(State.IsOff(Data) ? null : Gpu.W(18 / 255.0));
             var wasDown = _down; _down = false;
             if (!wasDown) return;

@@ -176,11 +176,12 @@ namespace MyDeck
             // 기기마다 지금 쓰는 프로필: 스마트 프로필(앞에 있는 프로그램) > 직접 전환 > 기본
             var fg = ForegroundApp();
             var active = new JsonObject();
+            bool AppHit(JsonObject p) => (p["apps"] as JsonArray)?.Any(x => x is JsonValue xv && xv.TryGetValue(out string sx) && Proc(sx).Equals(fg, StringComparison.OrdinalIgnoreCase)) == true;
+            var smartSet = fg == "" ? "" : Model.Profiles(cfg).FirstOrDefault(AppHit).Str("set");   // 한 기기 버튼판에만 적어도 묶음 전체가 바뀜
             foreach (var d in Model.Devices(cfg))
             {
                 var devId = d.Str("id");
-                var smart = fg == "" ? null : Model.Profiles(cfg, devId).FirstOrDefault(p =>
-                    (p["apps"] as JsonArray)?.Any(x => x is JsonValue xv && xv.TryGetValue(out string sx) && Proc(sx).Equals(fg, StringComparison.OrdinalIgnoreCase)) == true);
+                var smart = fg == "" ? null : Model.Profiles(cfg, devId).FirstOrDefault(p => AppHit(p) || (smartSet != "" && p.Str("set") == smartSet));
                 var manual = Profiles.Manual(devId);
                 var pid = smart?.Str("id") ?? (Model.Profile(cfg, manual) != null ? manual : d.Str("profile"));
                 active[devId] = pid;
@@ -248,7 +249,20 @@ namespace MyDeck
     {
         static readonly ConcurrentDictionary<string, string> Chosen = new();
         public static string Manual(string device) => Chosen.TryGetValue(device ?? "", out var p) ? p : null;
-        public static void Set(string device, string profile) { Chosen[device ?? ""] = profile; State.Poke(); }
+        /// 프로필 바꾸기: 같은 묶음(set)의 버튼판으로 모든 기기를 함께 바꿈. 그 묶음에 버튼판이 없는 기기는 기본 버튼판
+        public static void Set(string device, string profile)
+        {
+            var cfg = Store.I.Get();
+            var set = Model.Profile(cfg, profile).Str("set");
+            if (set == "") Chosen[device ?? ""] = profile;
+            else
+                foreach (var d in Model.Devices(cfg))
+                {
+                    var b = Model.Profiles(cfg, d.Str("id")).FirstOrDefault(p => p.Str("set") == set);
+                    if (b != null) Chosen[d.Str("id")] = b.Str("id"); else Chosen.TryRemove(d.Str("id"), out _);
+                }
+            State.Poke();
+        }
         public static string Active(string device) => State.Current["active"].Str(device ?? "");
     }
 

@@ -86,6 +86,18 @@ namespace MyDeck
             _ws ??= new WinState();
             _topmost = _ws.Topmost;
 
+            // 시계 · 달력 버튼: 초가 바뀌는 순간에 같이 다시 그림 (버튼 여러 개가 같은 박자로)
+            _clockT = new DispatcherTimer();
+            _clockT.Tick += (s, e) =>
+            {
+                _clockT.Interval = TimeSpan.FromMilliseconds(1000 - DateTime.Now.Millisecond + 5);
+                if (IsDisposed || WindowState == WF.FormWindowState.Minimized) return;
+                bool any = false;
+                foreach (var k in _slots.OfType<KeyItem>()) if (Labels.IsClock(k.Data?["action"])) any |= k.RefreshState();
+                if (any) Invalidate2();
+            };
+            _clockT.Interval = TimeSpan.FromMilliseconds(1000 - DateTime.Now.Millisecond + 5);
+            _clockT.Start();
             _saveSize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
             _saveSize.Tick += (s, e) => { _saveSize.Stop(); SavePos(); };
             _timer.Tick += (s, e) => Tick();
@@ -93,7 +105,12 @@ namespace MyDeck
             InitDwell();
 
             _disp = Dispatcher.CurrentDispatcher;
-            Store.I.Changed += _ => _disp.BeginInvoke(new Action(Rebuild));
+            Store.I.Changed += _ => _disp.BeginInvoke(new Action(() =>
+            {
+                // 배치 잠금만 바뀜: 버튼판을 통째로 다시 만들지 않음 (다시 만들기 0.3~0.4초 동안 마우스가 버벅였음)
+                if (_lightChange) { _lightChange = false; _cfg = Store.I.Get(); _dev = Model.Device(_cfg, DeviceId); return; }
+                Rebuild();
+            }));
             State.Changed += _ => _disp.BeginInvoke(new Action(OnState));
             // 크기: 저장된 크기 또는 키 크기 설정
             CreateHandle();
@@ -318,12 +335,13 @@ namespace MyDeck
         }
         double MinWidthDip => SideChrome + Cols * 24 + (Cols + 1) * GapFor(24);
 
+        bool _lightChange;
         void FitHeight()
         {
             if (!IsHandleCreated || WindowState != WF.FormWindowState.Normal) return;
             float sc = Scale;
             int h = (int)Math.Round(HeightFor(Width / sc) * sc);
-            if (Math.Abs(h - Height) > 0) SetWindowPos(Handle, IntPtr.Zero, 0, 0, Width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (Math.Abs(h - Height) > 1) SetWindowPos(Handle, IntPtr.Zero, 0, 0, Width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
 
         protected override void OnResize(EventArgs e)
@@ -346,7 +364,7 @@ namespace MyDeck
             Invalidate2();
         }
 
-        readonly DispatcherTimer _saveSize;
+        readonly DispatcherTimer _saveSize, _clockT;
         void SavePos()
         {
             if (!IsHandleCreated || WindowState != WF.FormWindowState.Normal || !Visible) return;
@@ -413,7 +431,7 @@ namespace MyDeck
             Lap("설정");
             ApplyVsd(); Lap("창");
             BuildItems(); Lap("칸");
-            _bgSrc = BgSource(BgNow()); Lap("배경");
+            _bgSrc = BgSource(BgNow()); _bgFit = FitNow(); Lap("배경");
             PrewarmSoon();
             Layout(force: true); Lap("배치");
             BuildBar(); Lap("막대");
@@ -473,6 +491,7 @@ namespace MyDeck
         bool BgFixed => Profile(_cfg).Str("bgMode") == "one";
         string BgNow() => BgFixed ? Profile(_cfg).Str("background") : InFolder ? "" : PageOf(_cfg)?.Str("background") ?? "";
         WMI.BitmapSource _bgSrc;
+        Vector3 _bgFit = new(1, .5f, .5f);
         static WMI.BitmapSource BgSource(string bg) => DeckWindow.LoadBg(bg) as WMI.BitmapSource;
 
         void OnState()

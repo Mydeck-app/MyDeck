@@ -115,14 +115,36 @@ namespace MyDeck
 
         /// 글자 '자동' 색: 글씨 뒤 대표색의 색조를 살린 아주 밝은(또는 어두운) 색.
         /// 뒤가 얼룩덜룩하거나 중간 밝기면 글씨에 딱 붙는 반대 밝기 테두리 색도 줌 (배경은 안 건드림)
-        internal static (string fg, string outline) AutoText((double r, double g, double b, double lum, double sd) s)
+        /// 후보: 뒤 색조의 아주 밝은·진한 색, 보색의 밝은·진한 색, 흰·검 → 뒤 대표색과 대비가 가장 큰 것 (색 있는 후보 조금 우대).
+        /// sh·shA: 옅은 반대 밝기 그림자 (뒤가 얼룩덜룩할수록 진하게). 웹 autoText와 같은 계산
+        internal static (string fg, string sh, double shA) AutoText((double r, double g, double b, double lum, double sd) s)
         {
-            bool light = s.lum > 0.56;
             RgbToHsl(s.r / 255, s.g / 255, s.b / 255, out double h, out double sat, out _);
-            string fg = light ? HslHex(h, Math.Min(sat, 0.5) * 0.9, 0.11) : HslHex(h, Math.Min(sat, 0.4) * 0.8, 0.95);
-            bool busy = s.sd > 0.16 || (s.lum > 0.42 && s.lum < 0.68);
-            string outline = busy ? (light ? HslHex(h, Math.Min(sat, 0.3), 0.97) : HslHex(h, Math.Min(sat, 0.4), 0.05)) : null;
-            return (fg, outline);
+            double lb = RelLum(s.r, s.g, s.b), hc = (h + 0.5) % 1, cs = Math.Clamp(sat, 0.35, 0.7);
+            var cand = new (string c, double w)[] {
+                (HslHex(h, Math.Min(sat, 0.5) * 0.9, 0.93), 1.03), (HslHex(h, Math.Min(sat, 0.5) * 0.9, 0.12), 1.03),
+                (HslHex(hc, cs, 0.86), 1), (HslHex(hc, cs, 0.18), 1), ("#ffffff", 0.96), ("#111111", 0.96) };   // 대비 7까지만 비교 → 다 넘으면 색 있는 후보가 이김
+            string best = cand[0].c; double bs = -1;
+            foreach (var (c, w) in cand)
+            {
+                var (r, g, b) = HexRgb(c);
+                double l = RelLum(r, g, b), sc = Math.Min((Math.Max(l, lb) + 0.05) / (Math.Min(l, lb) + 0.05), 7) * w;
+                if (sc > bs) { bs = sc; best = c; }
+            }
+            var (br, bg2, bb) = HexRgb(best);
+            bool light = RelLum(br, bg2, bb) > 0.4;
+            double busy = Math.Min(1, s.sd / 0.2);
+            return (best, light ? HslHex(h, Math.Min(sat, 0.4), 0.06) : HslHex(h, Math.Min(sat, 0.3), 0.96), 0.4 + 0.35 * busy);
+        }
+        static double RelLum(double r, double g, double b)
+        {
+            static double f(double v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); }
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        }
+        static (double r, double g, double b) HexRgb(string hex)
+        {
+            int n = Convert.ToInt32(hex.TrimStart('#'), 16);
+            return ((n >> 16) & 255, (n >> 8) & 255, n & 255);
         }
         /// 토널 판 색 (0~1 RGB): 같은 색조, 채도 55% 아래, 밝기 24%
         internal static string Tonal(double r, double g, double b) { RgbToHsl(r, g, b, out var h, out var s, out _); return HslHex(h, Math.Min(s, 0.55), 0.24); }
@@ -160,8 +182,11 @@ namespace MyDeck
             BitmapSource pageBg, double bgRelX, double bgRelY, double bgW, double bgH, double bgOp,
             Color btnColor, bool transparent, double bgA, double ko, bool neon,
             BitmapSource btnImg, bool cover, double imgOp, double iz, double ix, double iy,
-            string labelPos = "below", double labelX = 50, double labelY = 50, bool statPanel = false)
+            string labelPos = "below", double labelX = 50, double labelY = 50, bool statPanel = false,
+            double keyPx = 0, double[] reg = null, double fitZ = 1, double fitX = 0.5, double fitY = 0.5)
         {
+            // keyPx: 버튼 한 변(px). 글씨 칸 자리 u·v(0~1)를 배경 위 px로 바꿀 때 씀 (예전엔 빠져서 버튼 왼쪽 위 한 점만 봤음)
+            // reg: 글씨 칸 자리 [u0,u1,v0,v1]. fit*: 배경 위치·크기 (z배, x·y 0~1)
             var bgPx = bgOp > 0 && bgW > 0 && bgH > 0 ? SamplePixels(pageBg) : null;
             var imgPx = imgOp > 0 ? SamplePixels(btnImg) : null;
             double u0 = 0.15, u1 = 0.85, v0 = 0.64, v1 = 0.92;
@@ -178,13 +203,14 @@ namespace MyDeck
                 }
             }
             else { v0 = 0.58; v1 = 0.90; }
+            if (reg is { Length: 4 }) { u0 = reg[0]; u1 = reg[1]; v0 = reg[2]; v1 = reg[3]; }
 
             double bgFitW = 1, bgFitH = 1, bgOffX = 0, bgOffY = 0;
             if (bgPx != null && pageBg != null)
             {
-                double sc = Math.Max(bgW / pageBg.PixelWidth, bgH / pageBg.PixelHeight);
+                double sc = Math.Max(bgW / pageBg.PixelWidth, bgH / pageBg.PixelHeight) * Math.Max(1, fitZ);
                 bgFitW = pageBg.PixelWidth * sc; bgFitH = pageBg.PixelHeight * sc;
-                bgOffX = (bgW - bgFitW) / 2; bgOffY = (bgH - bgFitH) / 2;
+                bgOffX = (bgW - bgFitW) * fitX; bgOffY = (bgH - bgFitH) * fitY;
             }
 
             double sum = 0, sum2 = 0, sr = 0, sg = 0, sb = 0;
@@ -198,8 +224,8 @@ namespace MyDeck
                     double r = 20, g = 20, b = 20;   // #141414
                     if (bgPx != null)
                     {
-                        double bu = (bgRelX + u - bgOffX) / bgFitW;
-                        double bv = (bgRelY + v - bgOffY) / bgFitH;
+                        double bu = (bgRelX + u * keyPx - bgOffX) / bgFitW;
+                        double bv = (bgRelY + v * keyPx - bgOffY) / bgFitH;
                         if (bu >= 0 && bu <= 1 && bv >= 0 && bv <= 1)
                         {
                             var s = SampleAt(bgPx.Value, bu, bv);

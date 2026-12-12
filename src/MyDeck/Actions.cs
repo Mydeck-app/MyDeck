@@ -99,6 +99,8 @@ namespace MyDeck
                 case "timerReset":
                     throw new Exception("타이머는 버튼에서만");
                 case "stat":
+                case "clock":
+                case "calendar":
                 case "page":
                 case "folder":
                 case "none":

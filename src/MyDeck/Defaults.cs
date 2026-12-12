@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -204,6 +205,54 @@ namespace MyDeck
                 },
                 ["pages"] = pages,
             };
+        }
+
+        /// 처음 설치: 기본 배치(web\default-layout.json, 기기 종류별 칸 수·배치·효과·불투명도)로 PC·태블릿·폰 버튼판을 채움.
+        /// 이 PC에 없는 것은 맞춤: 모니터는 순서대로 이 PC 모니터로, 없는 출력 장치·pc.cmd 버튼은 뺌
+        public static bool ApplyLayout(JsonObject cfg)
+        {
+            try
+            {
+                var file = System.IO.Path.Combine(Paths.Web, "default-layout.json");
+                if (!System.IO.File.Exists(file) || JsonNode.Parse(System.IO.File.ReadAllText(file)) is not JsonObject T) return false;
+                var mons = new List<string>(); try { mons = Display.List().Select(m => m.Key).ToList(); } catch { }
+                var outs = new List<string>(); try { outs = Audio.List(false).Select(d => d.Name).ToList(); } catch { }
+                var monMap = new Dictionary<string, string>();
+                bool Keep(JsonObject k)
+                {
+                    var a = k["action"] as JsonObject;
+                    string ty = a.Str("type");
+                    if (ty == "command" && a.Str("command").Contains("pc.cmd") && !Paths.HasPcScript) return false;
+                    if (ty == "audioOut" && !outs.Any(o => o.Contains(a.Str("device"), StringComparison.OrdinalIgnoreCase))) return false;
+                    if (a?["monitor"] is JsonValue mv && mv.TryGetValue(out string m) && m != "all")
+                    {
+                        if (!monMap.TryGetValue(m, out var to)) monMap[m] = to = monMap.Count < mons.Count ? mons[monMap.Count] : "";
+                        if (to == "") return false;
+                        a["monitor"] = to;
+                    }
+                    if (k["keys"] is JsonObject sub) Prune(sub);
+                    return true;
+                }
+                void Prune(JsonObject keys) { foreach (var kv in keys.ToList()) if (kv.Value is not JsonObject kk || !Keep(kk)) keys.Remove(kv.Key); }
+                bool any = false;
+                foreach (var d in Model.Devices(cfg).GroupBy(d => d.Str("kind")).Select(g => g.First()))
+                {
+                    if (T[d.Str("kind")] is not JsonObject t || t["profile"] is not JsonObject tp) continue;
+                    var p = Model.Profile(cfg, d.Str("profile"));
+                    if (p == null) continue;
+                    d["cols"] = t.Int("cols", d.Int("cols", 5)); d["rows"] = t.Int("rows", d.Int("rows", 3));
+                    if (t["op"] is JsonObject op && op.Count > 0) d["op"] = op.DeepClone();
+                    if (tp["decor"] is JsonObject dc) p["decor"] = dc.DeepClone();
+                    var pages = (JsonArray)tp["pages"].DeepClone();
+                    foreach (var pg in pages.OfType<JsonObject>()) if (pg["keys"] is JsonObject ks) Prune(ks);
+                    p["pages"] = pages;
+                    if (tp["pinned"] is JsonObject pin) { var pc = (JsonObject)pin.DeepClone(); Prune(pc); p["pinned"] = pc; }
+                    any = true;
+                }
+                if (any) Log.Write("기본 배치로 채움");
+                return any;
+            }
+            catch (Exception e) { Log.Write("기본 배치 실패: " + e.Message); return false; }
         }
     }
 }

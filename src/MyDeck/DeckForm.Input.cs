@@ -234,7 +234,7 @@ namespace MyDeck
                 if (k == _pageIdx) return;
                 _pageIdx = k;
                 BuildItems();
-                _bgSrc = BgSource(BgNow()); PrewarmSoon();
+                _bgSrc = BgSource(BgNow()); _bgFit = FitNow(); PrewarmSoon();
             }
             else return;
             Layout(force: true);
@@ -299,9 +299,9 @@ namespace MyDeck
         void SwAddPreview(int i, float dx)
         {
             CheckSlotVer();
-            var (slots, key, bg) = SlotsOfPage(i, i, _swSub);
+            var (slots, key, bg, fit) = SlotsOfPage(i, i, _swSub);
             for (int j = 0; j < slots.Count; j++) { slots[j].Index = j; slots[j].Size = _size; if (slots[j] is KeyItem ki) ki.Preview = true; }
-            _swPreviews.Add(new PageView { Slots = slots, Bg = bg, Dx = dx, Key = key });
+            _swPreviews.Add(new PageView { Slots = slots, Bg = bg, Fit = bg == null ? _bgFit : fit, Dx = dx, Key = key });
         }
 
         void SwEnd()
@@ -333,7 +333,7 @@ namespace MyDeck
             if (dir != 0)
             {
                 if (_swSub) _sub = _swCur + dir;
-                else { _pageIdx = _swCur + dir; BuildItems(); _bgSrc = BgSource(BgNow()); PrewarmSoon(); }
+                else { _pageIdx = _swCur + dir; BuildItems(); _bgSrc = BgSource(BgNow()); _bgFit = FitNow(); PrewarmSoon(); }
                 Layout(force: true);
                 BuildBar();
             }
@@ -740,8 +740,9 @@ namespace MyDeck
         void ToggleLock()
         {
             bool now = !LayoutLocked;
+            _lightChange = true;
             try { Store.I.Mutate(cfg => { if (Model.Device(cfg, DeviceId) is JsonObject d) d["layoutLocked"] = now; }); }
-            catch (Exception e) { Toast(e.Message, true); return; }
+            catch (Exception e) { _lightChange = false; Toast(e.Message, true); return; }
             if (_dev != null) _dev["layoutLocked"] = now;
             if (now) ExitArrange();
             _barSig = null; BuildBar();

@@ -41,7 +41,20 @@ namespace MyDeck
             I = this;
             Store.I.Changed += v => Broadcast("config", v.ToString());
             Store.I.TokensCleared += () => Broadcast("logout", "0");
-            State.Changed += s => Broadcast("state", s.ToJsonString());
+            // 상태 보내기: 자동 폴더 목록(dyn, 30KB 넘음)은 바뀔 때만. 아니면 빼고 dynSame (폰이 1초마다 37KB씩 받던 것)
+            string lastDyn = null;
+            State.Changed += s =>
+            {
+                var dyn = s["dyn"]?.ToJsonString() ?? "";
+                if (dyn == lastDyn && s["dyn"] != null)
+                {
+                    var o = new JsonObject();
+                    foreach (var kv in s) if (kv.Key != "dyn") o[kv.Key] = kv.Value?.DeepClone();
+                    o["dynSame"] = true;
+                    Broadcast("state", o.ToJsonString());
+                }
+                else { lastDyn = dyn; Broadcast("state", s.ToJsonString()); }
+            };
             MyDeck.Funnel.Changed += () => Broadcast("funnel", MyDeck.Funnel.State);
         }
 
@@ -468,6 +481,10 @@ namespace MyDeck
                     return;
                 case "/api/devices":   // 기기 하나 로그아웃 {id}
                     Send(ctx, 200, new JsonObject { ["ok"] = Store.I.RemoveToken(body.Str("id")) });
+                    return;
+                case "/api/clientlog":   // 폰·태블릿 화면에서 생긴 문제 기록
+                    Log.Write("화면: " + new string(body.Str("msg").Take(300).Where(c => !char.IsControl(c)).ToArray()));
+                    Send(ctx, 200, new JsonObject { ["ok"] = true });
                     return;
                 case "/api/logout-all":
                     Store.I.ClearTokens();

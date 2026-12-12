@@ -23,12 +23,13 @@ namespace MyDeck
         public readonly AnimVal Scale = new(1), Tx = new(0), Ty = new(0);
         public float Opacity = 1;
         public abstract void Draw(DeckForm w, ID2D1DeviceContext ctx, Vector2 p, DeckForm.BgRef bg, double now, float extraOpacity = 1);
+        protected virtual double PressK(double now) => 1;   // 누르는 동안 살짝 작게 (버튼만)
         public virtual void Dispose() { }
 
         /// 크기·이동을 반영한 변환 (칸 왼쪽 위 p 기준, 가운데를 중심으로 확대)
         protected Matrix3x2 Xf(Vector2 p, double now)
         {
-            float s = (float)Size, sc = (float)Scale.Get(now);
+            float s = (float)Size, sc = (float)(Scale.Get(now) * PressK(now));
             var c = new Vector2(s / 2, s / 2);
             return Matrix3x2.CreateTranslation(-c) * Matrix3x2.CreateScale(sc) * Matrix3x2.CreateTranslation(c + p + new Vector2((float)Tx.Get(now), (float)Ty.Get(now)));
         }
@@ -56,6 +57,7 @@ namespace MyDeck
     {
         public List<Slot> Slots;
         public WMI.BitmapSource Bg;
+        public Vector3 Fit;
         public float Dx;
         public string Key;   // 모아 둘 때 이름
     }
@@ -110,7 +112,7 @@ namespace MyDeck
         string StateSig()
         {
             var r = Resolve();
-            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}";
+            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}|{Labels.ClockSig(A)}";
         }
         string _stSig;
         double _builtSize = -1;
@@ -420,18 +422,32 @@ namespace MyDeck
             }
             double lxPct = b["labelX"]?.GetValue<double>() ?? 50, lyPct = b["labelY"]?.GetValue<double>() ?? 50;
             bool statPanel = Labels.IsStatPanel(A);
-            var bd = Icons.Backdrop(
-                bgRef.Src, p.X - bgRef.Rect.X, p.Y - bgRef.Rect.Y, bgRef.Rect.Width, bgRef.Rect.Height, bgRef.Opacity,
-                bg, _transparent, _bgA, _ko, _neon,
-                btnBmp, _cover, imgOp, iz, ix, iy, labelPos, lxPct, lyPct, statPanel);
-            var (autoHex, outlineHex) = Icons.AutoText(bd);
-            var auto = Gpu.C(autoHex);
+            var fitF = bgRef.F;
+            // 글씨 칸 [u0,u1,v0,v1] 뒤 배경으로 정한 글자 '자동' 색과 옅은 반대 밝기 그림자
+            (Color4 col, Color4 sh) AutoAt(double[] reg)
+            {
+                var bdx = Icons.Backdrop(
+                    bgRef.Src, p.X - bgRef.Rect.X, p.Y - bgRef.Rect.Y, bgRef.Rect.Width, bgRef.Rect.Height, bgRef.Opacity,
+                    bg, _transparent, _bgA, _ko, _neon,
+                    btnBmp, _cover, imgOp, iz, ix, iy, labelPos, lxPct, lyPct, statPanel,
+                    s, reg, fitF.X, fitF.Y, fitF.Z);
+                var (fh, shh, sa) = Icons.AutoText(bdx);
+                return (Gpu.C(fh), WithA(Gpu.C(shh), sa));
+            }
+            var (auto, autoSh) = AutoAt(null);
             var iconCol = b.Str("iconColor") != "" ? Gpu.C(b.Str("iconColor")) : auto;
             var g = _w.Cfg["settings"] as JsonObject ?? new JsonObject();
             var textCol = b.Str("labelColor") != "" ? Gpu.C(b.Str("labelColor")) : g.Str("fontColor") != "" ? Gpu.C(g.Str("fontColor")) : auto;
             // 글씨 뒤는 안 건드림. 글자 색이 '자동'이고 뒤가 얼룩덜룩할 때만 글씨에 딱 붙는 얇은 테두리
             bool autoText = b.Str("labelColor") == "" && g.Str("fontColor") == "";
-            Color4? textShadow = autoText && outlineHex != null ? WithA(Gpu.C(outlineHex), 0.7) : null;
+            Color4? textShadow = autoText ? autoSh : null;
+            // 글씨 칸마다 색 (자동일 때만): 칸 자리 px → 0~1
+            (Color4 col, Color4? sh) Cell(double x0, double x1, double y0, double y1)
+            {
+                if (!autoText) return (textCol, null);
+                var (c, h) = AutoAt(new[] { x0 / s, x1 / s, y0 / s, y1 / s });
+                return (c, h);
+            }
             double labelScale = ((b["action"] as JsonObject)?.Str("type") == "pageIndicator" ? Math.Clamp(b.Int("labelSize", 100), 50, 180) / 100.0 : 1)
                 * Math.Clamp(g.Int("fontSize", 100), 60, 160) / 100.0;
             bool showLabel = _w.Cfg["settings"].Bool("showLabels", true) && !b.Bool("hideLabel") && label != "" && s >= 28;   // 아주 작은 버튼만 글씨 숨김 (40 → 28: 작게 줄인 버튼판에서 글씨가 사라지던 것)
@@ -439,7 +455,8 @@ namespace MyDeck
             if (IsSlider)
             {
                 _fillH = Math.Max(0, CurVol) / 100.0 * s;
-                _fillCol = Light(bg) ? new Color4(0, 0, 0, 40 / 255f) : new Color4(1, 1, 1, 38 / 255f);
+                var (gaugeC, _) = AutoAt(new[] { .05, .95, .3, .95 });   // 게이지: 그 자리 배경에서 잘 보이는 색 (예전 흰 15%는 밝은 배경에서 안 보였음)
+                _fillCol = new Color4(gaugeC.R, gaugeC.G, gaugeC.B, 0.38f);
             }
             else
             {
@@ -448,7 +465,8 @@ namespace MyDeck
                 _fillH = meter > 0 ? meter / 100.0 * s : 0;
                 _fillCol = A.Str("type") == "timer" && Labels.TimerDone(b, out _) ? new Color4(0.96f, 0.45f, 0.13f, 0.75f)
                          : A.Str("type") == "timer" ? (Light(bg) ? new Color4(0, 0, 0, 0.19f) : new Color4(0.23f, 0.51f, 0.96f, 0.35f))
-                         : meter >= 90 ? new Color4(0.94f, 0.27f, 0.27f, 0.35f) : Light(bg) ? new Color4(0, 0, 0, 40 / 255f) : new Color4(1, 1, 1, 38 / 255f);
+                         : meter >= 90 ? new Color4(0.94f, 0.27f, 0.27f, 0.35f) : MeterCol();
+                Color4 MeterCol() { var (mc, _) = AutoAt(new[] { .05, .95, .3, .95 }); return new Color4(mc.R, mc.G, mc.B, 0.3f); }
             }
             // PC 상태 '전체': 아이콘 대신 이름·값 줄
             if (Labels.IsStatPanel(A))
@@ -466,8 +484,9 @@ namespace MyDeck
                     var lt = Gpu.DW.CreateTextLayout(title, ft, s - pad * 2, tsz * 2);
                     lt.WordWrapping = WordWrapping.NoWrap;
                     Trim(lt, ft);
-                    _content.Add(new TextC { Layout = lt, At = new Vector2(pad, pad * 0.8f), Color = textCol, Opacity = 0.5f * textOp });
                     rowTop = pad * 0.8f + tsz * 1.45f;
+                    var (ttc, tsh) = Cell(pad, s - pad, pad * 0.8, rowTop);
+                    _content.Add(new TextC { Layout = lt, At = new Vector2(pad, pad * 0.8f), Color = ttc, Shadow = tsh, Opacity = 0.68f * textOp });
                 }
                 float rh = (float)((s - rowTop - pad) / rows.Count);
                 var fn = Gpu.Fmt(fam, fsz, 400); var fv = Gpu.Fmt(fam, fsz, 600);
@@ -476,17 +495,67 @@ namespace MyDeck
                 {
                     float y = rowTop + rh * r + (rh - fsz * 1.35f) / 2;
                     var ln = Gpu.DW.CreateTextLayout(rows[r].name, fn, nameW, rh);
-                    _content.Add(new TextC { Layout = ln, At = new Vector2(pad, y), Color = textCol, Opacity = 0.55f * textOp });
+                    double ry0 = rowTop + rh * r, ry1 = ry0 + rh;
+                    var (nc, nsh) = Cell(pad, pad + nameW, ry0, ry1);
+                    _content.Add(new TextC { Layout = ln, At = new Vector2(pad, y), Color = nc, Shadow = nsh, Opacity = 0.72f * textOp });
                     var lv = Gpu.DW.CreateTextLayout(rows[r].value, fv, s - pad * 2 - nameW - 2, rh);
                     lv.TextAlignment = TextAlignment.Trailing; lv.WordWrapping = WordWrapping.NoWrap;
                     Trim(lv, fv);
-                    _content.Add(new TextC { Layout = lv, At = new Vector2(pad + nameW + 2, y), Color = textCol, Opacity = textOp });
+                    var (vc, vsh) = Cell(pad + nameW + 2, s - pad, ry0, ry1);
+                    _content.Add(new TextC { Layout = lv, At = new Vector2(pad + nameW + 2, y), Color = vc, Shadow = vsh, Opacity = textOp });
                 }
                 return;
             }
 
             var family = Gpu.Family(g.Str("font") != "" ? g.Str("font") + ", Segoe UI Variable Text, Segoe UI, Malgun Gothic" : "Segoe UI Variable Text, Segoe UI, Malgun Gothic");
             int weight = g.Bool("fontBold") ? 700 : 500;
+
+            // 시계 · 달력: 아이콘·이름 대신 큰 숫자 (+ 작은 글씨)
+            if (Labels.IsClock(A))
+            {
+                var now = DateTime.Now;
+                if (A.Str("type") == "calendar" && A.Str("show", "today") == "month")
+                {
+                    // 이번 달: 위에 'n월', 아래 7칸 줄, 오늘은 강조색 굵게
+                    bool mon = A.Bool("mon");
+                    float pad = s * 0.06f, tsz = (float)Math.Max(7, s * 0.1);
+                    var tf = Gpu.Fmt(family, tsz, 700);
+                    var calT = Gpu.DW.CreateTextLayout($"{now.Month}월", tf, s - pad * 2, tsz * 2); calT.TextAlignment = TextAlignment.Center;
+                    var (calC, calSh) = Cell(pad, s - pad, pad, pad + tsz * 1.4);
+                    _content.Add(new TextC { Layout = calT, At = new Vector2(pad, pad * 0.6f), Color = calC, Shadow = calSh, Opacity = textOp });
+                    var first = new DateTime(now.Year, now.Month, 1);
+                    int lead = ((int)first.DayOfWeek - (mon ? 1 : 0) + 7) % 7, days = DateTime.DaysInMonth(now.Year, now.Month), rowsN = (lead + days + 6) / 7;
+                    float calTop = pad + tsz * 1.5f, cw = (s - pad * 2) / 7f, chh = (s - calTop - pad) / rowsN, nsz = (float)Math.Max(6, Math.Min(cw, chh) * 0.62);
+                    var nf = Gpu.Fmt(family, nsz, 500); var nfb = Gpu.Fmt(family, nsz, 800);
+                    var acc = new Color4(0.96f, 0.57f, 0.2f, 1);
+                    for (int dd = 1; dd <= days; dd++)
+                    {
+                        int i = lead + dd - 1, cx = i % 7, cy = i / 7; bool today = dd == now.Day;
+                        var l = Gpu.DW.CreateTextLayout(dd.ToString(), today ? nfb : nf, cw, chh); l.TextAlignment = TextAlignment.Center;
+                        float x = pad + cw * cx, y = calTop + chh * cy + (chh - nsz * 1.3f) / 2;
+                        var (cc, csh) = Cell(x, x + cw, calTop + chh * cy, calTop + chh * (cy + 1));
+                        _content.Add(new TextC { Layout = l, At = new Vector2(x, y), Color = today ? acc : cc, Shadow = csh, Opacity = (today ? 1 : 0.85f) * textOp });
+                    }
+                    return;
+                }
+                var (main, sub) = Labels.ClockText(A, now);
+                bool cal = A.Str("type") == "calendar";
+                double k = main.Length <= 2 ? 0.56 : main.Length <= 5 ? 0.3 : 0.21;
+                float msz = (float)Math.Max(8, s * k), ssz = (float)Math.Max(7, s * 0.11);
+                var mf = Gpu.Fmt(family, msz, 700); var sf = Gpu.Fmt(family, ssz, 500);
+                var ml = Gpu.DW.CreateTextLayout(main, mf, s, msz * 2); ml.TextAlignment = TextAlignment.Center; ml.WordWrapping = WordWrapping.NoWrap;
+                float mh = msz * 1.22f, sh2 = sub != "" ? ssz * 1.4f : 0, y0 = (s - mh - sh2) / 2;
+                float my = cal ? y0 + sh2 : y0, sy = cal ? y0 : y0 + mh;   // 달력 오늘: 작은 글씨(월 · 요일)가 위
+                var (mc, msh) = Cell(s * 0.05, s * 0.95, my, my + mh);
+                _content.Add(new TextC { Layout = ml, At = new Vector2(0, my), Color = mc, Shadow = msh, Opacity = textOp });
+                if (sub != "")
+                {
+                    var sl2 = Gpu.DW.CreateTextLayout(sub, sf, s, ssz * 2); sl2.TextAlignment = TextAlignment.Center; sl2.WordWrapping = WordWrapping.NoWrap;
+                    var (sc2, ssh) = Cell(s * 0.08, s * 0.92, sy, sy + sh2);
+                    _content.Add(new TextC { Layout = sl2, At = new Vector2(0, sy), Color = sc2, Shadow = ssh, Opacity = 0.8f * textOp });
+                }
+                return;
+            }
 
             var monName = MonitorName(A);
             if (monName != "" && s >= 48)
@@ -495,7 +564,8 @@ namespace MyDeck
                 var l = Gpu.DW.CreateTextLayout(monName, f, s - 8, 100);
                 l.TextAlignment = TextAlignment.Center;
                 Trim(l, f);
-                _content.Add(new TextC { Layout = l, At = new Vector2(4, (float)(s * 0.045)), Color = textCol, Shadow = textShadow, Opacity = 0.6f * textOp });
+                var (mc, msh) = Cell(s * 0.08, s * 0.92, s * 0.02, s * 0.16);
+                _content.Add(new TextC { Layout = l, At = new Vector2(4, (float)(s * 0.045)), Color = mc, Shadow = msh, Opacity = 0.6f * textOp });
             }
 
             if (_cover && imgC != null)
@@ -840,9 +910,8 @@ namespace MyDeck
                 var (bw, bh) = LiquidGpu.SizeOf(src);
                 if (bw > 0)
                 {
-                    float k = Math.Max(bg.Rect.Width / bw, bg.Rect.Height / bh), dw = bw * k, dh = bh * k;
                     j.Bg = src; j.BgOpacity = bg.Opacity; j.BgClip = bg.Rect;
-                    j.BgDst = new RectF(bg.Rect.X + (bg.Rect.Width - dw) / 2, bg.Rect.Y + (bg.Rect.Height - dh) / 2, dw, dh);
+                    j.BgDst = bg.Dst(bw, bh);
                 }
             }
             if (frame != null)
@@ -854,7 +923,7 @@ namespace MyDeck
                     * Matrix3x2.CreateTranslation(-i.Dest.X, -i.Dest.Y) * Matrix3x2.CreateScale(1 / i.Dest.Width, 1 / i.Dest.Height)
                     * Matrix3x2.CreateScale(sr.Width, sr.Height) * Matrix3x2.CreateTranslation(sr.X, sr.Y);
             }
-            var sig = $"{n}|{_lqBev}|{_lqStr}|{_lqLit}|{_rad:0.00}|{sc}|{RuntimeHelpers.GetHashCode(frame)}|{(frame != null ? $"{_mainImg.Dest}{_mainImg.SrcRel}{_mainImg.Xf}{j.ImgOpacity:0.00}" : "")}|{(j.Bg != null ? RuntimeHelpers.GetHashCode(src) : 0)}|{bg.Rect}|{bg.Opacity:0.00}|{p.X:0.0},{p.Y:0.0}";
+            var sig = $"{n}|{_lqBev}|{_lqStr}|{_lqLit}|{_rad:0.00}|{sc}|{RuntimeHelpers.GetHashCode(frame)}|{(frame != null ? $"{_mainImg.Dest}{_mainImg.SrcRel}{_mainImg.Xf}{j.ImgOpacity:0.00}" : "")}|{(j.Bg != null ? RuntimeHelpers.GetHashCode(src) : 0)}|{bg.Rect}|{bg.F}|{bg.Opacity:0.00}|{p.X:0.0},{p.Y:0.0}";
             if (sig != _lqShSig || _lqSh?.Bmp == null) { LiquidGpu.Render(ctx, ref _lqSh, j); _lqShSig = sig; }
             _lqPadDip = padPx / sc; _lqDip = n / sc;
             _lqShReady = true;
@@ -900,7 +969,7 @@ namespace MyDeck
             _lgReady = false;
             if (_liquid && bg.Src != null)
             {
-                var bl = _w.BlurOf(bg.Src, Math.Max(1, (int)_blur));
+                var bl = _w.BlurOf(bg.Src, Math.Max(1, (int)_blur), bg.Fit);
                 if (bl == null) return;   // 흐린 배경 준비 중 → 굴절 없이 (예전 장의 그림을 쓰지 않음)
                 var src = bl.Value.bs;
                 double sx = src.PixelWidth / bg.Rect.Width, sy = src.PixelHeight / bg.Rect.Height;
@@ -1025,7 +1094,7 @@ namespace MyDeck
                     ctx.FillRectangle(rect, w.Solid(new Color4(_bgCol.R, _bgCol.G, _bgCol.B, (float)(Math.Max(_bgCol.A, 0.7f) * _ko))));
                 else if (!_liquid)
                 {
-                    var bl = w.BlurOf(bg.Src, (int)_blur);
+                    var bl = w.BlurOf(bg.Src, (int)_blur, bg.Fit);
                     if (bl != null)
                     {
                         var bmp = bl.Value.bmp;

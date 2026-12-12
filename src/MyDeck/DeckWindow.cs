@@ -88,7 +88,7 @@ namespace MyDeck
             _bgJobs.Add(job);
         }
 
-        internal static System.Windows.Media.Imaging.BitmapSource MakeBlur(ImageSource src, Size size, int blur)
+        internal static System.Windows.Media.Imaging.BitmapSource MakeBlur(ImageSource src, Size size, int blur, System.Numerics.Vector3 fit = default)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try
@@ -96,6 +96,14 @@ namespace MyDeck
                 double sc = blur >= 12 ? 0.25 : blur >= 6 ? 0.5 : 1;   // 약한 흐림·굴절은 온전한 크기로 (뒤에서 만들어서 화면은 안 멈춤)
                 int w = Math.Max(8, (int)(size.Width * sc)), h = Math.Max(8, (int)(size.Height * sc));
                 var fill = new ImageBrush(src) { Stretch = Stretch.UniformToFill };
+                if (fit.X > 1.001f || (fit.X > 0 && (Math.Abs(fit.Y - .5f) > .001f || Math.Abs(fit.Z - .5f) > .001f)))
+                {
+                    // 배경 위치·크기: 그림 중 보이는 부분만 잘라서 꽉 채움 (버튼판 그리기와 같은 계산)
+                    double s = Math.Max(size.Width / src.Width, size.Height / src.Height) * Math.Max(1, fit.X), dw = src.Width * s, dh = src.Height * s;
+                    double dx = (size.Width - dw) * fit.Y, dy = (size.Height - dh) * fit.Z;
+                    fill = new ImageBrush(src) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+                        Viewbox = new Rect(-dx / dw, -dy / dh, size.Width / dw, size.Height / dh) };
+                }
                 var host = new Grid { Width = w, Height = h, ClipToBounds = true };
                 // 밑에 선명한 것을 깔아 가장자리가 비지 않게
                 host.Children.Add(new System.Windows.Shapes.Rectangle { Fill = fill });
@@ -3022,6 +3030,36 @@ namespace MyDeck
     {
         static string N(int x) => x >= 0 ? x.ToString() : "-";
 
+        // ---------- 시계 · 달력 (웹 clockText와 같음) ----------
+        public static bool IsClock(JsonNode a) => a.Str("type") is "clock" or "calendar";
+        static readonly string[] Dow = { "일", "월", "화", "수", "목", "금", "토" };
+        /// 시계: show = time(시:분) · h · m · s · date · dow. 반환 (큰 글씨, 작은 글씨)
+        public static (string main, string sub) ClockText(JsonNode a, DateTime d)
+        {
+            if (a.Str("type") == "calendar") return ($"{d.Day}", $"{d.Month}월 · {Dow[(int)d.DayOfWeek]}");
+            bool h12 = a.Bool("h12"); int h = d.Hour; string ap = h < 12 ? "오전" : "오후";
+            if (h12) h = h % 12 == 0 ? 12 : h % 12;
+            string hh = h.ToString("00"), mm = d.Minute.ToString("00"), ss = d.Second.ToString("00");
+            string date = $"{d.Month}.{d.Day}", dow = Dow[(int)d.DayOfWeek];   // 버튼 한 칸에 들어가게 짧게: "오전 · 12.12 토"
+            return a.Str("show", "time") switch
+            {
+                "h" => (hh, h12 ? ap : ""),
+                "m" => (mm, ""),
+                "s" => (ss, ""),
+                "date" => ($"{d.Month}.{d.Day}", ""),
+                "dow" => (Dow[(int)d.DayOfWeek], ""),
+                _ => (hh + ":" + mm + (a.Bool("sec") ? ":" + ss : ""), ((h12 ? ap : "") + (a.Bool("date") ? (h12 ? " · " : "") + date + " " + dow : "")).Trim()),
+            };
+        }
+        /// 바뀔 때만 다시 그리게: 초를 보이면 초마다, 아니면 분마다 (달력은 날마다)
+        public static string ClockSig(JsonNode a)
+        {
+            if (!IsClock(a)) return "";
+            var d = DateTime.Now;
+            if (a.Str("type") == "calendar") return d.ToString("yyyyMMdd");
+            var (m, s) = ClockText(a, d); return m + "|" + s;
+        }
+
         /// 값 자동 표시 (웹 autoLabel과 같음): 슬라이더 = 이름 + 지금 값, 멀티뷰 칸 = 비면 방송인, 페이지 번호
         public static readonly string[] MvSlotCmds = { "focus", "solo", "mute", "vol", "chat", "ff", "reload" };
         public static string Tok(string target) => target switch
@@ -3119,7 +3157,7 @@ namespace MyDeck
             return -1;
         }
         /// 여러 줄로 보여 주는 PC 상태 버튼인지 (전체 · CPU · GPU · RAM)
-        public static bool IsStatPanel(JsonNode a) => a.Str("type") == "stat" && a.Str("show", "all") is "all" or "cpuAll" or "gpuAll" or "ramAll" or "drives";
+        public static bool IsStatPanel(JsonNode a) => a.Str("type") == "stat" && a.Str("show", "all") is "all" or "cpuAll" or "gpuAll" or "ramAll" or "drives" or "power" or "mouse" or "keyboard" or "wireless";
         static string Clock(int mhz) => mhz < 0 ? "-" : mhz >= 1000 ? $"{mhz / 1000.0:0.00}GHz" : $"{mhz}MHz";
         static string Deg(string k) => Stat.Int(k, -1) < 0 ? "-" : Stat.Int(k, -1) + "°";
         public static List<(string name, string value)> StatRows(string show) => show switch
@@ -3129,10 +3167,29 @@ namespace MyDeck
             "ramAll" => new() { ("RAM", Stat.Int("ram", -1) < 0 ? "-" : Pct("ram") + "%"), ("사용", Stat.Int("ram", -1) < 0 ? "-" : $"{Stat.Num("ramUsed", 0):0.#}/{Stat.Num("ramTotal", 0):0}G"),
                 ("속도", Stat.Int("ramMts", -1) < 0 ? "-" : Stat.Int("ramMts", -1) + "MT") },
             "drives" => DriveRows(),
+            "power" => PowerRows(),
+            "mouse" or "keyboard" => DevRows(show),
+            "wireless" => new() { ("연결", Stat?["wl"].Str("conn") is { Length: > 0 } wc ? wc : "-"), ("배터리", Stat?["wl"].Int("bat", -1) is var wb && wb >= 0 ? wb + "%" : "-") },
             _ => StatRows(),
         };
         /// CPU·GPU·RAM 버튼 맨 위 작은 제품 이름 (없으면 "")
-        public static string StatTitle(string show) => show switch { "cpuAll" => Stat.Str("cpuName"), "gpuAll" => Stat.Str("gpuName"), "ramAll" => Stat.Str("ramName"), "drives" => "남은 / 전체", _ => "" };
+        public static string StatTitle(string show) => show switch { "cpuAll" => Stat.Str("cpuName"), "gpuAll" => Stat.Str("gpuName"), "ramAll" => Stat.Str("ramName"), "drives" => "남은 / 전체", "power" => "전력", "mouse" or "keyboard" => Stat?[show == "mouse" ? "mouse" : "kbd"].Str("name") ?? "", "wireless" => Stat?["wl"].Str("name") ?? "", _ => "" };
+        /// 마우스: DPI · 폴링, 키보드: 폴링. 읽을 수 없는 장치면 '지원 안 함'
+        static List<(string name, string value)> DevRows(string show)
+        {
+            var d = Stat?[show == "mouse" ? "mouse" : "kbd"];
+            string Hz(int v) => v < 0 ? "-" : v + "Hz";
+            if (d == null) return new() { (show == "mouse" ? "마우스" : "키보드", "-") };
+            if (d.Bool("none")) return new() { (show == "mouse" ? "마우스" : "키보드", "지원 안 함") };
+            return show == "mouse" ? new() { ("DPI", d.Int("dpi", -1) < 0 ? "-" : d.Int("dpi", -1).ToString()), ("폴링", Hz(d.Int("hz", -1))) } : new() { ("폴링", Hz(d.Int("hz", -1))) };
+        }
+        /// 전력: 읽을 수 있는 센서만 더함 (추정 없음). 하나도 못 읽으면 '지원 안 함'
+        static List<(string name, string value)> PowerRows()
+        {
+            int c = Stat.Int("cpuW", -1), g = Stat.Int("gpuW", -1);
+            if (c < 0 && g < 0) return new() { ("전력", "지원 안 함") };
+            return new() { ("측정 합계", $"{Math.Max(0, c) + Math.Max(0, g)}W"), ("CPU", c < 0 ? "-" : c + "W"), ("GPU", g < 0 ? "-" : g + "W") };
+        }
         /// 드라이브마다 한 줄: "C:  412G / 1.8T"
         static string Gb(double g) => g >= 1000 ? $"{g / 1024:0.#}T" : $"{g:0}G";
         static List<(string name, string value)> DriveRows()

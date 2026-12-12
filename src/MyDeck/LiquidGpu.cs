@@ -15,7 +15,7 @@ namespace MyDeck
     static class LiquidGpu
     {
         // 시안에서 사용자가 맞춘 값 (유리 두께 29 · 휘는 세기 33 · 테두리 빛 100)
-        public const float Bev = 0.29f, Str = 0.33f, Lit = 1.0f;
+        public const float Bev = 0.19f, Str = 0.14f, Lit = 1.0f;   // 기본값 = 사용자가 맞춘 값 (두께 19 · 세기 14 · 빛 100)
         public const float Pad = 0.25f;   // 그림자 자리 (버튼 크기 배수)
 
         const string Hlsl = @"
@@ -37,7 +37,8 @@ SamplerState S : register(s0);
 float sdf(float2 p) { float2 h = rc.zw * .5; float2 q = abs(p - rc.xy - h) - h + rad; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - rad; }
 float3 back(float2 p) {
   float3 b = base.rgb;
-  if (hasBg > .5 && p.x >= bgClip.x && p.y >= bgClip.y && p.x <= bgClip.z && p.y <= bgClip.w) {
+  if (hasBg > .5) {
+    p = clamp(p, bgClip.xy, bgClip.zw);   // 버튼판 바깥은 배경 가장자리를 늘려 씀 (예전엔 검은 바닥이 비쳤음)
     float2 uv = float2(dot(bgX.xyz, float3(p, 1.)), dot(bgY.xyz, float3(p, 1.)));
     float4 c = bgT.SampleLevel(S, clamp(uv, .001, .999), 0);
     b = b * (1. - c.a * base.w) + c.rgb * base.w;
@@ -57,9 +58,15 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
   float2 p = pos.xy;
   float d = sdf(p);
   if (d > .75) { float s = .38 * exp(-max(sdf(p - float2(0., rc.z * .05)), 0.) / (rc.z * .06)); return float4(0., 0., 0., s); }
+  float w = rc.z * bev;
+  // flat center: no bend, rim, glow or shade -> one scene read (same result, was 5)
+  if (d <= -w && d <= -edge) {
+    float3 c0 = scene(p);
+    if (hasImg < .5) c0 = lerp(c0, float3(1., 1., 1.), .05);
+    return float4(c0, 1.);
+  }
   float e = 1.;
   float2 n = normalize(float2(sdf(p + float2(e, 0.)) - sdf(p - float2(e, 0.)), sdf(p + float2(0., e)) - sdf(p - float2(0., e))) + 1e-5);
-  float w = rc.z * bev;
   float k = 1. - saturate(-d / w);
   float bend = w * str * pow(k, 2.2);
   float3 col;
@@ -67,12 +74,15 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
   col.g = scene(p + n * bend).g;
   col.b = scene(p + n * bend * 1.045).b;
   if (hasImg < .5) col = lerp(col, float3(1., 1., 1.), .05);
-  float3 tint = (scene(p - n * w * .6) + scene(p + n * w * 1.2)) * .5;
   float facing = dot(n, normalize(float2(-.55, -.83)));
   float rim = smoothstep(-edge, 0., d) * (pow(max(facing, 0.), 2.) + .3 * pow(max(-facing, 0.), 2.) + .12);
   float glow = pow(k, 3.) * pow(abs(facing), 3.) * .18;
-  float3 light = lerp(tint * 1.5 + .15, float3(1., 1., 1.), .45);
-  col += light * (rim * 1.2 + glow) * lit;
+  float L = (rim * 1.2 + glow) * lit;
+  // rim light colour (two more scene reads) only where the light is visible (skip below 1/255)
+  if (L > .002) {
+    float3 tint = (scene(p - n * w * .6) + scene(p + n * w * 1.2)) * .5;
+    col += lerp(tint * 1.5 + .15, float3(1., 1., 1.), .45) * L;
+  }
   col *= 1. - .10 * pow(k, 2.) * max(-n.y, -.2) * -1.;
   float a = 1. - smoothstep(-.75, .75, d);
   return float4(col * a, a);

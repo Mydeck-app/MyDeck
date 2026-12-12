@@ -414,6 +414,9 @@ namespace MyDeck
                 }
                 case 0x02E0:   // WM_DPICHANGED: 다른 배율 화면으로 옮김 → 윈도우가 권하는 자리·크기로, 다시 배치
                 {
+                    // 최소화하면 윈도우가 창을 화면 밖(배율 1)으로 옮기며 이 메시지를 보냄 → 무시 (예전엔 최소화·복원마다
+                    // 창 크기와 출력판을 두 번씩 다시 만들어서, 그때마다 화면이 한 번 깜빡였음)
+                    if (IsIconic(Handle)) { m.Result = IntPtr.Zero; return; }
                     var rc = Marshal.PtrToStructure<GRECT>(m.LParam);
                     _layoutSig = null; _barSig = null;
                     SetWindowPos(Handle, IntPtr.Zero, rc.L, rc.T, rc.R - rc.L, rc.B - rc.T, SWP_NOZORDER | SWP_NOACTIVATE);
