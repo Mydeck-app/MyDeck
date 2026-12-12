@@ -17,7 +17,7 @@ const PALETTE = ['#262626', '#3a3a3a', '#5c5c5c', '#d9d9d9', '#9b2c2c', '#a3532a
   '#2f6b4f', '#2b6266', '#2c4f7c', '#4a3f78', '#6b3a63', '#000000'];
 const TEXT_PALETTE = ['#f0f0f0', '#151515', '#e89234', '#e8c547', '#7fd18b', '#6fb7e8', '#e88a8a', '#c9a3e8'];
 const MV_CMDS = [['focus', '이 칸 크게 보기 · 해제'], ['solo', '이 칸만 소리'], ['mute', '이 칸 음소거 전환'], ['vol', '이 칸 볼륨'],
-  ['chat', '이 칸 채팅 보기'], ['ff', '이 칸 지연 줄이기'], ['reload', '이 칸 새로고침'], ['muteAll', '전체 음소거 전환'],
+  ['chat', '이 칸 채팅 보기'], ['ff', '이 칸 지연 줄이기'], ['reload', '이 칸 새로고침'], ['volAll', '모든 칸 볼륨'], ['muteAll', '전체 음소거 전환'],
   ['chatPanel', '채팅 패널 열기 · 닫기'], ['sync', '전체 싱크'], ['unfocus', '크게 보기 해제'], ['full', '크게 보는 칸 전체화면 · 해제']];
 const RGB_COMMON = [['흰색', '#ffffff'], ['빨강', '#ff0000'], ['주황', '#ff6a00'], ['노랑', '#ffd000'], ['초록', '#00ff40'],
   ['하늘', '#00e0ff'], ['파랑', '#0040ff'], ['보라', '#8000ff'], ['분홍', '#ff3aa0']];
@@ -82,7 +82,7 @@ const TYPES = {
   clock: { name: '시계', fields: [['show', '표시', 'select', [['time', '시:분'], ['h', '시'], ['m', '분'], ['s', '초'], ['date', '날짜'], ['dow', '요일']]],
     ['sec', '초 보이기 (시:분)', 'check'], ['h12', '12시간 (오전 · 오후)', 'check'], ['date', '날짜 · 요일 같이 (시:분)', 'check']], hint: '시 · 분 · 초를 버튼 셋에 나눠 놓으면 큰 시계' },
   calendar: { name: '달력', fields: [['show', '표시', 'select', [['today', '오늘'], ['month', '이번 달']]], ['mon', '월요일 시작', 'check']] },
-  stat: { name: 'PC 상태', fields: [['show', '', 'select', STAT_SHOW]], hint: 'CPU 온도: 설정 › 앱 › CPU 온도 켜기 (처음 한 번 PC에서 허용)' },
+  stat: { name: 'PC 상태', fields: [['show', '', 'select', STAT_SHOW]], hint: 'CPU 온도: 꺼져 있으면 버튼을 눌러 켜기 (PC에서 한 번 허용)' },
   monitor: { name: '모니터 (DDC)', fields: [
     ['what', '', 'select', [['input', '입력 전환'], ['power', '이 모니터만 끄기 · 켜기'], ['preset', '색 모드'], ['speaker', '모니터 스피커']]],
     ['input', '입력', 'select', MON_INPUTS, { what: ['input'] }],
@@ -117,6 +117,7 @@ const TYPES = {
   none: { name: '동작 없음', fields: [] },
 };
 const ALL = Object.keys(TYPES).filter(t => t !== 'delay');
+const HIDDEN_TYPES = ['siteVol'];   // 목록에서 숨김 (이미 만든 버튼은 그대로)
 const STEP = ['program', 'close', 'url', 'hotkey', 'text', 'media', 'command', 'system', 'volume', 'mic', 'audioOut', 'audioIn', 'appVol', 'appOut', 'siteVol',
   'display', 'monitor', 'screen', 'power', 'radio', 'tool', 'rgb', 'mv', 'sound', 'soundStop', 'delay'];
 const NO_REPEAT = ['clock', 'calendar', 'slider', 'rgb', 'folder', 'nav', 'pageIndicator', 'profile', 'deck', 'macro', 'none', 'timer', 'stat', 'tool', 'power', 'radio', 'screen'];
@@ -737,6 +738,23 @@ function lqBgImg(src) {
   if (!im) { im = new Image(); im.onload = () => lqPlace(document); im.src = src; LQG.imgs.set(src, im); }
   return im;
 }
+/// 리퀴드 흐림: 배경을 한 번 흐리게 만들어 둠 (작게 줄여 흐린 뒤 늘려 씀 → 셰이더는 그대로 한 번 읽음)
+function lqBlurTex(src, im, bt, r) {
+  const { gl, tex } = LQG, key = src + '#b' + r;
+  let t = tex.get(key);
+  if (t) return t;
+  const sc = Math.min(1, 6 / r), cw = Math.max(2, Math.ceil(bt.w * sc)), ch = Math.max(2, Math.ceil(bt.h * sc)), pad = Math.ceil(r * sc * 2);
+  const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  const g = c.getContext('2d');
+  g.filter = `blur(${(r * sc).toFixed(1)}px)`;   // 안 되는 브라우저는 줄였다 늘리는 것만으로 흐려짐
+  g.drawImage(im, -pad, -pad, cw + pad * 2, ch + pad * 2);   // 가장자리가 어두워지지 않게 조금 넘치게
+  t = { t: gl.createTexture(), w: bt.w, h: bt.h };
+  gl.bindTexture(gl.TEXTURE_2D, t.t);
+  for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
+  try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); } catch { return null; }
+  tex.set(key, t);
+  return t;
+}
 const lqHoles = new Map();
 /// 그림 가운데만 보이게 하는 가림 (셰이더의 1 - hole 과 꼭 맞물림)
 function lqHole(W, H, rad, bev = LQ_BEV) {
@@ -771,7 +789,7 @@ function lqKey(k, fast = false) {
   let ks = c0?.ks;
   if (!ks) {
     const cs = getComputedStyle(k), v = { r: cs.borderTopLeftRadius };
-    for (const n of ['--lqbev', '--lqstr', '--lqlit', '--iz', '--ixn', '--iyn', '--io']) v[n] = cs.getPropertyValue(n);
+    for (const n of ['--lqbev', '--lqstr', '--lqlit', '--lqbl', '--iz', '--ixn', '--iyn', '--io']) v[n] = cs.getPropertyValue(n);
     ks = { borderTopLeftRadius: v.r, getPropertyValue: n => v[n] ?? '' };
   }
   const rad = Math.min(parseFloat(ks.borderTopLeftRadius) || 0, W / 2);
@@ -806,6 +824,9 @@ function lqKey(k, fast = false) {
       gl.uniform4f(U.bgClip, (-x - ldx) * dpr, -y * dpr, (gw - x - ldx) * dpr, (gh - y) * dpr);
       gl.uniform1f(U.bgo, grid._bgo ?? 1);
       if (!c0) k._lqc = { W, H, ks, xy: [x, y], gw, gh };
+      // 흐림: 화면 px → 배경 그림 px 로 바꿔 같은 크기만큼 흐린 배경을 씀
+      const blr = num('--lqbl', 0);
+      if (blr > 0 && !bt.anim) { const r = Math.max(1, Math.round(blr * bt.w / dw)); const bb = lqBlurTex(src, im, bt, r); if (bb) bt = bb; }
     }
   }
   if (!c0 && !bt) k._lqc = { W, H, ks };
@@ -991,7 +1012,7 @@ function decorVars(k, L, bgA) {
   if (bl > 0 && fx !== 'liquid') { v.push(`--bl:${bl}px`); cls.push('blur'); }
   const bc = isHex(k.borderColor) ? k.borderColor : '#ffffff';
   // 그림자: 가까운 진한 것 + 멀리 부드러운 것 두 겹
-  if (fx === 'liquid') v.push(`--lqbev:${clampN(k.lqBev, 8, 40, Math.round(LQ_BEV * 100)) / 100}`, `--lqstr:${clampN(k.lqStr, 0, 200, Math.round(LQ_STR * 100)) / 100}`, `--lqlit:${clampN(k.lqLit, 0, 100, Math.round(LQ_LIT * 100)) / 100}`);
+  if (fx === 'liquid') v.push(`--lqbev:${clampN(k.lqBev, 8, 40, Math.round(LQ_BEV * 100)) / 100}`, `--lqstr:${clampN(k.lqStr, 0, 200, Math.round(LQ_STR * 100)) / 100}`, `--lqlit:${clampN(k.lqLit, 0, 100, Math.round(LQ_LIT * 100)) / 100}`, `--lqbl:${clampN(k.lqBlur, 0, 40, 0)}`);
   if (fx === 'liquid') bs.push('0 calc(var(--tile, 90px) * .05) calc(var(--tile, 90px) * .14) rgba(0,0,0,.38)');   // 시안 그림자
   else if (sh > 0 && fx !== 'glow' && fx !== 'neon') {
     const a = sh / 100 * ko;
@@ -1064,7 +1085,7 @@ function imgAvg(url) {
 }
 const pageAvg = () => { const u = pageBg(); return u ? imgAvg(u) : null; };
 /// 버튼판 전체가 같은 효과 값 (색·아이콘·이름·그라데이션은 버튼마다)
-const DECOR_F = ['fx', 'keyOpacity', 'blur', 'radius', 'shadow', 'border', 'borderColor', 'bgOpacity', 'lqBev', 'lqStr', 'lqLit'];
+const DECOR_F = ['fx', 'keyOpacity', 'blur', 'radius', 'shadow', 'border', 'borderColor', 'bgOpacity', 'lqBev', 'lqStr', 'lqLit', 'lqBlur'];
 
 const attrs0 = (k, o) => o.preview ? '' : `data-pos="${o.pos}" data-id="${esc(k.id)}" ${o.drag ? 'draggable="true"' : ''}`;
 const IMG_PIXELS = new Map();
@@ -1249,7 +1270,9 @@ function keyHTML(k, o = {}) {
   const meter = meterOf(k);
   // 게이지 색: 그 자리 배경에서 잘 보이는 색 (글자 자동 색과 같은 계산)
   const gcol = (isSlider(k) || meter > 0) ? autoText(backdrop(k, L, clear, bgA, mo, o, [0.05, 0.95, 0.3, 0.95])).fg : '';
-  const fill = isSlider(k) ? `<span class="fill" style="height:${Math.max(0, levelOf(k.action))}%;background:${gcol}61"></span>`
+  // 슬라이더 게이지: 남은 위쪽을 어둡게 (0%면 전부 어둡고 100%면 그대로). 그림이 있든 없든 같은 모습
+  const lv0 = isSlider(k) ? levelOf(k.action) : -1;
+  const fill = isSlider(k) ? (lv0 >= 0 ? `<span class="fill shade" style="height:${100 - Math.min(100, lv0)}%"></span>` : '')
     : meter > 0 ? `<span class="fill ${k.action.type === 'timer' ? (S.state.timer?.[k.id]?.done ? 'tdone' : 'tfill') : meter >= 90 ? 'hot' : ''}" style="height:${meter}%${k.action.type !== 'timer' && meter < 90 ? `;background:${gcol}4d` : ''}"></span>` : '';
   // 시계 · 달력: 아이콘 · 이름 대신 큰 숫자 (clockTick이 초마다 글자만 바꿈)
   if (isClock(k)) {
@@ -1588,10 +1611,10 @@ function setLocalLevel(k, v, el) {
   else if (t === 'mvTile') { const tl = S.state.mv?.tiles?.find(x => x.slot === +a.slot); if (tl) tl.vol = v; }
   else S.state.vol = v;
   lvLocal.set(lvKey(a), { v, until: Date.now() + 6000 });
-  const f = $('.fill', el); if (f) f.style.height = v + '%';
+  const f = $('.fill', el); if (f) f.style.height = (100 - Math.min(100, Math.max(0, v))) + '%';
   const l = $('.lbl', el); if (l) l.textContent = look(k).label;
   // 같은 대상을 보여 주는 다른 버튼도 (전체 밝기 ↔ 모니터별 등)
-  for (const o of $$('.deck > .grid .key.slider[data-id]')) if (o !== el) { const ok = keyAt(+o.dataset.pos); if (ok && isSlider(ok)) { const ov = levelOf(ok.action); const of = $('.fill', o); if (of) of.style.height = Math.max(0, ov) + '%'; const ol = $('.lbl', o); if (ol) ol.textContent = look(ok).label; } }
+  for (const o of $$('.deck > .grid .key.slider[data-id]')) if (o !== el) { const ok = keyAt(+o.dataset.pos); if (ok && isSlider(ok)) { const ov = levelOf(ok.action); const of = $('.fill', o); if (of) of.style.height = (100 - Math.min(100, Math.max(0, ov))) + '%'; const ol = $('.lbl', o); if (ol) ol.textContent = look(ok).label; } }
   sendLevel(a, v);
 }
 
@@ -2886,7 +2909,7 @@ function libGroups() {
     act('마우스', 'crosshair', { type: 'stat', show: 'mouse' }, '', { sub: 'DPI · 폴링' }),
     act('키보드', 'keyboard', { type: 'stat', show: 'keyboard' }, '', { sub: '폴링' }),
     act('무선 키보드', 'keyboard', { type: 'stat', show: 'wireless' }, '', { sub: '연결 · 배터리' }),
-    act('CPU 온도', 'flame', { type: 'stat', show: 'cputemp' }, '', { sub: 'LibreHardwareMonitor 필요' }),
+    act('CPU 온도', 'flame', { type: 'stat', show: 'cputemp' }, '', { sub: '처음 한 번 PC에서 허용' }),
     act('CPU 클럭', 'cpu', { type: 'stat', show: 'cpuclock' }, ''),
     act('GPU 클럭', 'cpu', { type: 'stat', show: 'gpuclock' }, ''),
     act('출력 장치 이름', 'speaker', { type: 'stat', show: 'output' }, ''),
@@ -2952,15 +2975,12 @@ function libGroups() {
     { name: '프로그램 출력 장치', sub: '그 프로그램 소리만 다른 장치로', icon: 'headphones', make: () => K('', 'headphones', { type: 'appOut', process: '', device: '' }) },
     ...L.in.map(n => ({ name: devShort(n), sub: '입력 장치 (마이크)', icon: 'mic', make: () => K(devShort(n), 'mic', { type: 'audioIn', device: n }, { state: { source: 'inputDevice', device: n, color: '#2c4f7c', icon: '', label: '' } }) })),
   ]]);
-  g.push(['사이트 볼륨', [
-    ...SITES.slice(1).map(([s, name]) => ({ name: `${name} 볼륨 슬라이더`, icon: 'volume', make: () => K(name, 'volume', { type: 'slider', target: 'site', site: s, step: 5 }, { state: { source: 'siteMuted', site: s, icon: 'volume-off', color: '#9b2c2c', label: '' } }) })),
-    { name: '사이트 볼륨 +', icon: 'volume-up', make: () => K('사이트 +', 'volume-up', { type: 'siteVol', site: 'all', mode: 'up', amount: 5 }, { repeat: true }) },
-    { name: '사이트 볼륨 -', icon: 'volume-down', make: () => K('사이트 -', 'volume-down', { type: 'siteVol', site: 'all', mode: 'down', amount: 5 }, { repeat: true }) },
-  ]]);
   g.push(['멀티뷰', [
     { name: '멀티뷰 폴더 (자동)', sub: '열린 방송이 배치대로', icon: 'grid', make: () => K('멀티뷰', 'grid', { type: 'folder' }, { auto: 'mv', keys: {} }) },
     ...[1, 2, 3, 4].map(s => ({ name: `${s}번 칸 볼륨 슬라이더`, icon: 'volume', make: () => K('', 'volume', { type: 'slider', target: 'mvTile', slot: s, step: 5 }, { state: { source: 'mvMuted', slot: s, icon: 'volume-off', color: '#9b2c2c', label: '' } }) })),
     ...[1, 2, 3, 4].map(s => ({ name: `${s}번 칸 크게 보기`, icon: 'eye', make: () => K('', 'eye', { type: 'mv', cmd: 'focus', slot: s }, { state: { source: 'mvFocus', color: '#2f6b4f', icon: '', label: '' } }) })),
+    { name: '칸 볼륨 +', sub: '모든 칸', icon: 'volume-up', make: () => K('칸 +', 'volume-up', { type: 'mv', cmd: 'volAll', mode: 'up', amount: 5 }, { repeat: true }) },
+    { name: '칸 볼륨 -', sub: '모든 칸', icon: 'volume-down', make: () => K('칸 -', 'volume-down', { type: 'mv', cmd: 'volAll', mode: 'down', amount: 5 }, { repeat: true }) },
     { name: '전체 음소거', icon: 'volume-off', make: () => K('전체 음소거', 'volume-off', { type: 'mv', cmd: 'muteAll' }, { state: { source: 'mvAllMuted', color: '#9b2c2c', icon: '', label: '' } }) },
     { name: '채팅 패널', icon: 'chat', make: () => K('채팅', 'chat', { type: 'mv', cmd: 'chatPanel' }, { state: { source: 'mvChat', color: '#2c4f7c', icon: '', label: '' } }) },
     { name: '전체 싱크', icon: 'refresh', make: () => K('싱크', 'refresh', { type: 'mv', cmd: 'sync' }) },
@@ -3416,7 +3436,7 @@ function fxPanel(k) {
   return `<div class="row fxrow"><span class="lab">효과 · 모든 버튼</span><div class="fxs">${FX_LIST.map(([id]) => mini(id)).join('')}</div></div>
     <div class="fxgrid">
       ${cur === 'liquid'   // 리퀴드는 흐림·그림자 대신 유리 모양 (시안과 같은 세 값)
-        ? rng('lqBev', '두께', 8, 40, k.lqBev ?? Math.round(LQ_BEV * 100)) + rng('lqStr', '휘는 세기', 0, 200, k.lqStr ?? Math.round(LQ_STR * 100)) + rng('lqLit', '테두리 빛', 0, 100, k.lqLit ?? Math.round(LQ_LIT * 100))
+        ? rng('lqBev', '두께', 8, 40, k.lqBev ?? Math.round(LQ_BEV * 100)) + rng('lqStr', '휘는 세기', 0, 200, k.lqStr ?? Math.round(LQ_STR * 100)) + rng('lqLit', '테두리 빛', 0, 100, k.lqLit ?? Math.round(LQ_LIT * 100)) + rng('lqBlur', '흐림', 0, 40, k.lqBlur ?? 0)
         : rng('blur', '흐림', 0, 40, k.blur ?? 0) + rng('shadow', glow ? '빛 세기' : '그림자', 0, 100, k.shadow ?? 0)}
       ${rng('radius', '둥글기', 0, 50, k.radius ?? 9)}
       ${rng('border', '테두리', 0, 8, bw)}
@@ -3503,7 +3523,7 @@ function fieldsHTML(a, path) {
     if (a.type === 'slider' && kind === 'siteselect' && a.target !== 'site') return '';
     if (a.type === 'slider' && kind === 'slotnum' && a.target !== 'mvTile') return '';
     if (a.type === 'mv' && kind === 'slotnum' && !['focus', 'solo', 'mute', 'chat', 'ff', 'reload', 'vol', 'full'].includes(a.cmd)) return '';
-    if (a.type === 'mv' && (kind === 'mvvolmode' || kind === 'mvamount') && a.cmd !== 'vol') return '';
+    if (a.type === 'mv' && (kind === 'mvvolmode' || kind === 'mvamount') && !['vol', 'volAll'].includes(a.cmd)) return '';
     if (a.type === 'nav' && kind === 'pagenum' && a.to !== 'page') return '';
     if (a.type === 'rgb' && k === 'color' && a.mode !== 'color') return '';
     if (a.type === 'rgb' && k === 'profile' && a.mode !== 'profile') return '';
@@ -3511,7 +3531,7 @@ function fieldsHTML(a, path) {
     const opts = (list, cur) => list.map(([val, txt]) => `<option value="${esc(val)}" ${String(cur ?? '') === String(val) ? 'selected' : ''}>${esc(txt)}</option>`).join('');
     const sel = list => `<select class="inp" data-p="${p}">${opts(list, v)}</select>`;
     if (kind === 'textarea') input = `<textarea class="inp" data-p="${p}" placeholder="${esc(ph)}">${esc(v)}</textarea>`;
-    else if (kind === 'select') input = sel(ph);
+    else if (kind === 'select') input = sel(a.type === 'slider' && k === 'target' && v !== 'site' ? ph.filter(x => x[0] !== 'site') : ph);
     else if (kind === 'siteselect') input = sel(SITES);
     else if (kind === 'monitorselect') input = sel([['all', '모든 모니터'], ...L.mons.map(m => [m.key, m.name]), ...(v && v !== 'all' && !L.mons.some(m => m.key === v) ? [[v, '연결 안 된 모니터']] : [])]);
     else if (kind === 'profsel') input = sel(S.cfg.profiles.map(x => [x.id, `${devById(x.device)?.name || x.device} · ${x.name}`]));
@@ -3536,13 +3556,13 @@ function fieldsHTML(a, path) {
 function actionBox(path, types = ALL) {
   const k = selKey();
   const a = getP(k, path) || { type: 'none' };
-  let h = `<div class="row"><select class="inp" data-type="${path}">${types.map(t => `<option value="${t}" ${a.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select></div>`;
+  let h = `<div class="row"><select class="inp" data-type="${path}">${types.filter(t => !HIDDEN_TYPES.includes(t) || t === a.type).map(t => `<option value="${t}" ${a.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select></div>`;
   if (a.type === 'macro') {
     a.steps ||= [];
     h += fieldsHTML(a, path);
     h += `<div class="steps">${a.steps.map((s, i) => `
       <div class="step"><div class="head"><span class="num">${i + 1}</span>
-        <select class="inp" data-type="${path}.steps.${i}">${STEP.map(t => `<option value="${t}" ${s.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select>
+        <select class="inp" data-type="${path}.steps.${i}">${STEP.filter(t => !HIDDEN_TYPES.includes(t) || t === s.type).map(t => `<option value="${t}" ${s.type === t ? 'selected' : ''}>${TYPES[t].name}</option>`).join('')}</select>
         <button class="btn" data-step="up" data-path="${path}" data-i="${i}" ${i ? '' : 'disabled'}>${svg('arrow-up')}</button>
         <button class="btn" data-step="down" data-path="${path}" data-i="${i}" ${i < a.steps.length - 1 ? '' : 'disabled'}>${svg('arrow-down')}</button>
         <button class="btn danger" data-step="rm" data-path="${path}" data-i="${i}">${svg('close')}</button></div>
@@ -4201,7 +4221,6 @@ function cfgBody(tab) {
     return sec('',
         `<div class="cf" id="c-updrow" hidden><span class="cfl">업데이트</span><div class="cfc"><button class="btn" id="c-upd">확인</button></div></div>` +
         row('패치노트', `<button class="btn" id="c-notes">보기</button>`) +
-        row('CPU 온도', `<span class="dim small" id="c-ctemp">…</span>${S.local ? '<button class="btn" id="c-ctempbtn" hidden>켜기</button>' : ''}`) +
         (S.local ? row('PC 켜면 실행', sw('c-autostart', false)) : '') +
         (!S.editorMode ? row('이 화면', `<select class="inp" id="c-dev">${S.cfg.devices.filter(x => x.kind !== 'virtual').map(x => `<option value="${esc(x.id)}" ${x.id === S.devId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`) : '')) +
       sec('', row('백업', `<button class="btn" id="c-bexp">내보내기</button><button class="btn" id="c-bimp">가져오기</button>`));
@@ -4467,21 +4486,6 @@ function cfgUI(host, close, anim) {
         tick();
       } catch (err) { toast(err.message, true); }
     };
-  }
-  // CPU 온도: 읽고 있으면 값, 아니면 (PC에서) 켜기 → PC에 UAC 창
-  const ct = q('#c-ctemp');
-  if (ct) {
-    const showT = () => api('/api/info').then(r => { if (!ct.isConnected) return; const on = r.cpuTemp > 0; ct.textContent = on ? r.cpuTemp + '°' : '꺼짐'; const b = q('#c-ctempbtn'); if (b) b.hidden = on; return on; }).catch(() => { });
-    showT();
-    on('#c-ctempbtn', 'click', async e => {
-      const b = e.currentTarget; b.disabled = true; b.textContent = '허용 기다림…';
-      try {
-        const r = await api('/api/cputemp', {});
-        if (!r.ok) { b.textContent = '켜기'; b.disabled = false; return toast('취소됨', true); }
-        for (let i = 0; i < 30; i++) { await new Promise(res => setTimeout(res, 2000)); if (await showT()) { cfgFlash(ct); return; } }
-        b.textContent = '켜기'; b.disabled = false; toast('CPU 온도 못 읽음', true);
-      } catch (err) { b.textContent = '켜기'; b.disabled = false; toast(err.message, true); }
-    });
   }
   on('#c-autostart', 'change', async e => { try { await api('/api/autostart', { enabled: e.target.checked }); cfgFlash(e.target); } catch (err) { toast(err.message, true); } });
   on('#c-dev', 'change', e => { S.devId = e.target.value; S.profId = S.state.active?.[S.devId] || dev().profile; S.page = 0; S.folders = []; localStorage.setItem('deck.dev', S.devId); render(); if (host.isConnected) cfgUI(host, close); cfgFlash(q('#c-dev')); });

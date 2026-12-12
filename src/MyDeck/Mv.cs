@@ -51,7 +51,7 @@ namespace MyDeck
         public static JsonObject Current() { lock (L) return Connected && _snap != null ? (JsonObject)_snap.DeepClone() : null; }
 
         static readonly string[] SlotCmds = { "focus", "solo", "mute", "chat", "ff", "reload", "vol" };
-        static readonly string[] AllCmds = { "focus", "solo", "mute", "chat", "ff", "reload", "vol", "muteAll", "chatPanel", "sync", "unfocus", "full" };
+        static readonly string[] AllCmds = { "focus", "solo", "mute", "chat", "ff", "reload", "vol", "volAll", "muteAll", "chatPanel", "sync", "unfocus", "full" };
 
         /// 칸 볼륨 (0~100, 모르면 -1)
         public static int VolOf(int slot) => Tile(slot)?.Int("vol", -1) ?? -1;
@@ -72,6 +72,25 @@ namespace MyDeck
             // 전체화면: 칸 번호가 없으면 지금 크게 보는 칸 (크게 보는 칸이 없고 전체화면도 아니면 알려 줌)
             if (cmd == "full" && slot < 1 && Current().Int("focus") < 1 && !Current().Bool("full"))
                 throw new Exception("크게 보기 중인 방송 없음");
+            // 모든 칸 볼륨: 칸마다 지금 볼륨에서 같이 올리고 내림 (칸끼리 차이 유지), set이면 모두 같은 값
+            if (cmd == "volAll")
+            {
+                var list = (Current()?["tiles"] as JsonArray)?.OfType<JsonObject>().Where(t => !t.Bool("parked")).ToList();
+                if (list == null || list.Count == 0) throw new Exception("멀티뷰 칸 없음");
+                string mode = a.Str("mode", "up"); int amt = a.Int("amount", 5);
+                int first = -1;
+                foreach (var t in list)
+                {
+                    int sl = t.Int("slot"), cur = Math.Max(0, t.Int("vol", 0));
+                    int v = Math.Clamp(mode == "set" ? amt : mode == "down" ? cur - amt : cur + amt, 0, 100);
+                    if (first < 0) first = v;
+                    lock (L) { if ((_snap?["tiles"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(x => x.Int("slot") == sl) is JsonObject tt) tt["vol"] = v; }
+                    var m = $"event: cmd\ndata: {new JsonObject { ["cmd"] = "vol", ["slot"] = sl, ["value"] = v }.ToJsonString()}\n\n";
+                    foreach (var q in Subs.Values) q.Add(m);
+                }
+                State.Poke();
+                return mode == "set" ? $"모든 칸 볼륨 {first}%" : $"모든 칸 볼륨 {(mode == "down" ? "-" : "+")}{amt}";
+            }
             // 칸 볼륨: value(0~100) 또는 mode up/down + amount
             int vol = -1;
             if (cmd == "vol")

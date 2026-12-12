@@ -84,7 +84,7 @@ namespace MyDeck
                     if (_hasTask) Run("schtasks.exe", $"/run /tn \"{TaskName}\"");
                     else if (!File.Exists(AskedFile))
                     {
-                        // 온도 버튼이 처음 보이면 한 번만 물어봄 (윈도우 확인 창). '아니요'면 다시 안 묻고 설정 › 앱에서 켤 수 있음
+                        // 온도 버튼이 처음 보이면 한 번만 물어봄 (윈도우 확인 창). '아니요'면 다시 안 묻고 온도 버튼을 눌러 켤 수 있음
                         File.WriteAllText(AskedFile, DateTime.Now.ToString("s"));
                         Log.Write("CPU 온도: 처음이라 켜기 물어봄");
                         if (!StartSetup()) Log.Write("CPU 온도: 취소됨");

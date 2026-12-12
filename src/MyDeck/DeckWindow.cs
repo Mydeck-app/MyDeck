@@ -2889,10 +2889,14 @@ namespace MyDeck
 
                 if (IsSlider)
                 {
-                    _fill.Height = Math.Max(0, CurVol) / 100.0 * _size;
-                    _fill.Background = new SolidColorBrush(Light(bg.Color) ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(38, 255, 255, 255));
+                    // 게이지: 남은 위쪽을 어둡게 (0%면 전부 어둡고 100%면 그대로)
+                    _fill.VerticalAlignment = VerticalAlignment.Top;
+                    _fill.Height = CurVol >= 0 ? (100 - Math.Min(100, CurVol)) / 100.0 * _size : 0;
+                    _fill.Background = new SolidColorBrush(Color.FromArgb(128, 0, 0, 0));
+                    _fill.BorderBrush = new SolidColorBrush(Color.FromArgb(102, 255, 255, 255));
+                    _fill.BorderThickness = new Thickness(0, 0, 0, CurVol > 0 && CurVol < 100 ? 1.5 : 0);
                 }
-                else _fill.Height = 0;
+                else { _fill.Height = 0; _fill.VerticalAlignment = VerticalAlignment.Bottom; }
 
                 _content.Children.Clear();
                 // 밝기·명암 버튼: 어느 모니터인지 위에 작게 (제품명)

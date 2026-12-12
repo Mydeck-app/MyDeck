@@ -61,6 +61,7 @@ svg.i { display: block; fill: none; stroke: currentColor; stroke-linecap: round;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6%; padding: 6%; overflow: hidden; touch-action: none; }
 .key.clear { background: var(--fxbg, linear-gradient(transparent, transparent)), transparent; }
 .key .fill { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.15); pointer-events: none; }
+.key .fill.shade { top: 0; bottom: auto; background: rgba(0,0,0,.5); box-shadow: 0 1.5px 0 rgba(255,255,255,.4); }
 .key .ico, .key .lbl { position: relative; }
 .key .ico { --s: 38%; width: calc(var(--s) * var(--is, 1)); height: calc(var(--s) * var(--is, 1)); display: grid; place-items: center; color: var(--ic, var(--fg)); }
 .key.nolabel .ico, .key[class*="lp-"] .ico { --s: 50%; }

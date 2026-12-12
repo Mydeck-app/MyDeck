@@ -144,6 +144,7 @@ namespace MyDeck
             if (_ctx == null || _target == null || IsDisposed) return;
             if (WindowState == System.Windows.Forms.FormWindowState.Minimized) return;
             double now = Now;
+            _renderAt = now;
             _dirty = false;
             _nextGifAt = double.MaxValue;
             float sc = Scale;
@@ -211,6 +212,24 @@ namespace MyDeck
             _swap.Present(0, PresentFlags.None);
             Paced(tp);
             NoteFps(tp, Now - tp);
+            NoteMove(Now);
+        }
+
+        // 다른 모니터로 옮긴 뒤 3초 동안 장면을 따로 기록 (옮길 때 버벅이는 원인 찾기용)
+        double _renderAt, _moveUntil, _moveFrom, _movePrev, _moveGap, _moveDraw; int _moveN; string _moveWhat;
+        internal void WatchMove(string what) { _moveWhat = what; _moveFrom = Now; _moveUntil = _moveFrom + 3000; _moveN = 0; _movePrev = 0; _moveGap = 0; _moveDraw = 0; ResetPace(); }
+        void NoteMove(double t)
+        {
+            if (_moveWhat == null) return;
+            if (t < _moveUntil)
+            {
+                _moveN++; _moveDraw = Math.Max(_moveDraw, t - _renderAt);
+                if (_movePrev > 0) _moveGap = Math.Max(_moveGap, t - _movePrev);
+                _movePrev = t;
+                return;
+            }
+            Log.Write($"{_moveWhat} 뒤 3초: 장면 {_moveN * 1000 / Math.Max(1, t - _moveFrom):0}/초, 가장 긴 간격 {_moveGap:0}ms, 가장 긴 그리기 {_moveDraw:0}ms, 묶임 {_minGap:0}ms");
+            _moveWhat = null;
         }
 
         // 움직이는 동안(움짤 포함) 초당 장면 수를 가끔 기록 (버벅임 원인 찾기용, 1분에 한 번까지). 앞/뒤 = MyDeck 창이 맨 앞인지

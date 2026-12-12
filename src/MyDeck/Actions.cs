@@ -99,6 +99,10 @@ namespace MyDeck
                 case "timerReset":
                     throw new Exception("타이머는 버튼에서만");
                 case "stat":
+                    // CPU 온도가 꺼져 있으면 눌러서 켜기 (설정 메뉴 대신, PC에 윈도우 확인 창)
+                    if (a.Str("show", "all") is "cputemp" or "all" or "cpuAll" && CpuTempHelper.Read() <= 0 && !CpuTempHelper.TaskExists())
+                        return CpuTempHelper.StartSetup() ? "CPU 온도 켜는 중" : "CPU 온도 취소됨";
+                    return "";
                 case "clock":
                 case "calendar":
                 case "page":

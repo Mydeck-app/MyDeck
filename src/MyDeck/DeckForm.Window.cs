@@ -418,11 +418,15 @@ namespace MyDeck
                     // 창 크기와 출력판을 두 번씩 다시 만들어서, 그때마다 화면이 한 번 깜빡였음)
                     if (IsIconic(Handle)) { m.Result = IntPtr.Zero; return; }
                     var rc = Marshal.PtrToStructure<GRECT>(m.LParam);
+                    long mt0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    float scOld = Scale;
                     _layoutSig = null; _barSig = null;
                     SetWindowPos(Handle, IntPtr.Zero, rc.L, rc.T, rc.R - rc.L, rc.B - rc.T, SWP_NOZORDER | SWP_NOACTIVATE);
                     FitHeight();
                     PlaceHosts(); InvalidateBar();
                     if (!_sizing) { ResizeBuffers(); Render(); }
+                    Slow("모니터 옮김 다시 그리기", mt0);
+                    WatchMove($"모니터 옮김 (배율 {scOld} → {(m.WParam.ToInt64() & 0xFFFF) / 96f})");
                     m.Result = IntPtr.Zero;
                     return;
                 }
