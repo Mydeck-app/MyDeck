@@ -550,11 +550,11 @@ const gb = g => g >= 1000 ? (g / 1024).toFixed(1).replace(/\.0$/, '') + 'T' : Ma
 function statRows(show = 'all') {
   const p = v => v < 0 ? '-' : v + '%';
   if (show === 'drives') { const d = S.state.stat?.drives || []; return d.length ? d.map(x => [x.n, `${gb(+x.free || 0)} / ${gb(+x.total || 0)}`]) : [['-', '-']]; }
-  if (show === 'mouse' || show === 'keyboard') {   // 레이저만 읽음 (값 묻기만, 설정 안 바꿈)
+  if (show === 'mouse' || show === 'keyboard') {   // 마우스 폴링은 실제로 잼 (모든 회사), DPI는 레이저 · 로지텍, 키보드는 레이저 (값 묻기만, 설정 안 바꿈)
     const d = S.state.stat?.[show === 'mouse' ? 'mouse' : 'kbd'], nm = show === 'mouse' ? '마우스' : '키보드', hz = v => v < 0 || v == null ? '-' : v + 'Hz';
     if (!d) return [[nm, '-']];
     if (d.none) return [[nm, '지원 안 함']];
-    return show === 'mouse' ? [['DPI', d.dpi < 0 ? '-' : String(d.dpi)], ['폴링', hz(d.hz)]] : [['폴링', hz(d.hz)]];
+    return show === 'mouse' ? [['DPI', d.dpi === -2 ? '지원 안 함' : d.dpi < 0 ? '-' : String(d.dpi)], ['폴링', hz(d.hz)]] : [['폴링', hz(d.hz)]];
   }
   if (show === 'wireless') { const w = S.state.stat?.wl; return [['연결', w?.conn || '-'], ['배터리', w && w.bat >= 0 ? w.bat + '%' : '-']]; }
   if (show === 'power') {   // 읽을 수 있는 센서만 더함 (추정 없음)

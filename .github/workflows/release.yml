@@ -1,10 +1,11 @@
 # 버전(src/MyDeck/MyDeck.csproj 의 <Version>)이 올라간 채로 main 에 올라오면
 # 포터블 zip 을 빌드해서 릴리스 v{버전} 으로 게시 → 프로그램들이 자동 업데이트로 받음
+# 이 파일이 바뀌어 올라오면(또는 손으로 돌리면) 같은 버전 릴리스가 있어도 zip 을 새로 빌드해서 바꿔 올림
 name: release
 on:
   push:
     branches: [main]
-    paths: ['src/MyDeck/MyDeck.csproj']
+    paths: ['src/MyDeck/MyDeck.csproj', '.github/workflows/release.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -32,12 +33,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: build
-        if: steps.v.outputs.exists == '0'
         shell: pwsh
         run: ./build-portable.ps1
       - name: publish
         if: steps.v.outputs.exists == '0'
         shell: pwsh
         run: gh release create "v${{ steps.v.outputs.ver }}" dist/MyDeck-portable.zip --title "v${{ steps.v.outputs.ver }}" --notes "v${{ steps.v.outputs.ver }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: replace
+        if: steps.v.outputs.exists == '1'
+        shell: pwsh
+        run: gh release upload "v${{ steps.v.outputs.ver }}" dist/MyDeck-portable.zip --clobber
         env:
           GH_TOKEN: ${{ github.token }}

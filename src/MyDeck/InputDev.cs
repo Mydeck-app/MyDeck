@@ -9,12 +9,13 @@ using System.Threading.Tasks;
 namespace MyDeck
 {
     /// 마우스 DPI · 폴링, 키보드 폴링 (따로 설치 없이, 제조사 장치에 '값 묻기'만 보냄. 설정은 바꾸지 않음)
-    /// 지금은 레이저(Razer)만. 다른 회사 장치는 '지원 안 함'
+    /// 마우스 폴링은 모든 회사 마우스를 실제로 잼 (MouseRate). DPI는 레이저 · 로지텍만 (나머지는 '지원 안 함')
+    /// 키보드 폴링은 레이저만
     /// 버튼판에 이 버튼이 있을 때만 5초마다 물어봄
     static class InputDev
     {
         static JsonObject _mouse, _kbd, _wl;
-        static DateTime _at, _useAt, _wlAt; static bool _used, _wlUsed; static int _ver = -1; static int _busy, _wlBusy;
+        static DateTime _at, _useAt, _wlAt; static bool _used, _wlUsed, _mUsed; static int _ver = -1; static int _busy, _wlBusy;
 
         /// 무선 키보드 (지금은 Qwertykeys): 연결 방식(유선 · 2.4GHz · 블루투스 몇 번) + 블루투스 배터리. 쓰는 버튼이 없으면 null
         /// 블루투스 배터리 · 이름은 윈도우가 이미 알고 있는 값만 읽음 (키보드에 명령 안 보냄)
@@ -135,7 +136,7 @@ namespace MyDeck
             {
                 _useAt = DateTime.Now;
                 var v = Store.I?.Version ?? -1;
-                if (v != _ver) { _ver = v; var s = Store.I?.Get().ToJsonString() ?? ""; _used = s.Contains("\"show\":\"mouse\"") || s.Contains("\"show\":\"keyboard\""); _wlUsed = s.Contains("\"show\":\"wireless\""); }
+                if (v != _ver) { _ver = v; var s = Store.I?.Get().ToJsonString() ?? ""; _mUsed = s.Contains("\"show\":\"mouse\""); _used = _mUsed || s.Contains("\"show\":\"keyboard\""); MouseRate.Use(_mUsed); _wlUsed = s.Contains("\"show\":\"wireless\""); }
             }
             if (!_used) return (null, null);
             if ((DateTime.Now - _at).TotalSeconds >= 5 && Interlocked.Exchange(ref _busy, 1) == 0)
@@ -146,9 +147,11 @@ namespace MyDeck
             return ((JsonObject)_mouse?.DeepClone(), (JsonObject)_kbd?.DeepClone());
         }
 
+        static readonly Dictionary<int, (int dpi, int hz)> _last = new();
         static void Refresh()
         {
             JsonObject m = null, k = null;
+            var mice = new List<(string key, string name, int dpi, int hz, bool sleep)>();   // 제조사에 물어 본 마우스들
             foreach (var (path, pid, name) in RazerPaths())
             {
                 bool mouse = pid < 0x0200, kbd = pid >= 0x0200 && pid < 0x0300;
@@ -160,7 +163,9 @@ namespace MyDeck
                     var r = Cmd(path, 0x04, 0x85, 0x07, 0x01);   // DPI 묻기 (저장된 값)
                     o["dpi"] = r != null && r[1] == 2 ? (r[10] << 8) | r[11] : -1;
                     // 무선이 잠들어 있으면 응답 없음: 마지막 값 유지
-                    if (r == null && _mouse != null && _mouse.Str("name") == name) { o["dpi"] = _mouse.Int("dpi", -1); if (hz < 0) o["hz"] = _mouse.Int("hz", -1); o["sleep"] = true; }
+                    if (r == null && _last.TryGetValue(pid, out var lv)) { o["dpi"] = lv.dpi; if (hz < 0) o["hz"] = lv.hz; o["sleep"] = true; }
+                    else if (o.Int("dpi", -1) > 0) _last[pid] = (o.Int("dpi", -1), o.Int("hz", -1));
+                    mice.Add(($"vid_1532&pid_{pid:x4}", name, o.Int("dpi", -1), o.Int("hz", -1), o["sleep"] != null));
                     m = o;
                 }
                 else
@@ -168,6 +173,20 @@ namespace MyDeck
                     if (hz < 0 && _kbd != null && _kbd.Str("name") == name) o["hz"] = _kbd.Int("hz", -1);
                     k = o;
                 }
+            }
+            if (_mUsed)
+            {
+                try { foreach (var x in Logi.Read()) mice.Add((x.Key, x.Name, x.Dpi, x.Hz, false)); } catch { }
+                // 가장 최근에 움직인 마우스를 보여 줌. 폴링은 잰 값 먼저, 아직 못 쟀으면 제조사 값
+                var cur = MouseRate.Current();
+                var v = cur is { } c ? mice.Find(x => x.key == c.key) : default;
+                if (cur is { } cc)
+                {
+                    m = new JsonObject { ["name"] = v.name ?? (cc.name.Length > 0 ? cc.name : "마우스"), ["dpi"] = v.name != null ? v.dpi : -2, ["hz"] = cc.hz > 0 ? cc.hz : v.name != null ? v.hz : -1 };
+                    if (v.sleep) m["sleep"] = true;
+                }
+                else if (mice.Count > 0) { var f0 = mice[0]; m = new JsonObject { ["name"] = f0.name, ["dpi"] = f0.dpi, ["hz"] = f0.hz }; }
+                else m = new JsonObject { ["name"] = "마우스", ["dpi"] = -2, ["hz"] = -1 };   // 아직 안 움직임
             }
             _mouse = m ?? new JsonObject { ["none"] = true };
             _kbd = k ?? new JsonObject { ["none"] = true };
