@@ -19,9 +19,13 @@ namespace MyDeck
             // CPU 온도 도우미 (관리자 권한으로 따로 실행됨, 창 없음)
             if (args.Contains("--cpu-temp")) { Environment.Exit(CpuTempHelper.RunHelper()); return; }
             if (args.Contains("--cpu-temp-setup")) { Environment.Exit(CpuTempHelper.Setup()); return; }
+            // 입력 도우미 (관리자 권한 창에도 마우스 · 키 입력)
+            if (args.Contains("--input-helper")) { Environment.Exit(InputHelper.RunHelper()); return; }
+            if (args.Contains("--input-helper-setup")) { Environment.Exit(InputHelper.Setup()); return; }
             using var mutex = new Mutex(true, "MyDeck.SingleInstance", out bool first);
             using var showEvt = new EventWaitHandle(false, EventResetMode.AutoReset, "MyDeck.Show");
             if (!first) { showEvt.Set(); return; }   // 이미 켜져 있으면 그 창을 보여주고 끝
+            InputHelper.Start();
             var app = new App(args.Contains("--tray"), showEvt);
             app.Run();
         }

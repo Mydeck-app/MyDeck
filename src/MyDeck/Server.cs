@@ -275,6 +275,7 @@ namespace MyDeck
                     if (GetTops != null) info["tops"] = GetTops();
                     // CPU 온도: 읽는 중이면 값, 아니면 켜기 필요 (PC에서 '켜기' → UAC)
                     info["cpuTemp"] = CpuTempHelper.Read();
+                    info["inputHelper"] = InputHelper.Ping() ? 2 : InputHelper.Registered ? 1 : 0;   // 2 켜짐 · 1 등록만 · 0 없음
                     Send(ctx, 200, info);
                     return;
                 case "/api/devices":   // 로그인한 기기 목록 (설정 › 연결)
@@ -528,6 +529,10 @@ namespace MyDeck
                     else if (body.Str("action") == "open") MyDeck.Funnel.OpenLink();   // 로그인·허용 링크를 PC 브라우저로
                     else MyDeck.Funnel.On = body.Bool("on");
                     Send(ctx, 200, MyDeck.Funnel.Info());
+                    return;
+                case "/api/inputhelper":   // 관리자 창 입력 켜기: 입력 도우미 등록 (PC 화면에 UAC 창)
+                    Log.Write("입력 도우미 켜기 요청");
+                    Send(ctx, 200, new JsonObject { ["ok"] = InputHelper.StartSetup() });
                     return;
                 case "/api/cputemp":   // CPU 온도 켜기: 관리자 권한으로 PawnIO 설치·도우미 등록 (PC 화면에 UAC 창)
                     if (!r.Local) { Send(ctx, 403, new JsonObject { ["error"] = "PC에서만 가능" }); return; }

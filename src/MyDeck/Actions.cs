@@ -363,7 +363,7 @@ namespace MyDeck
             return new INPUT { type = 1, u = new UNION { ki = new KEYBDINPUT { wVk = (ushort)vk, wScan = (ushort)MapVirtualKeyW((uint)vk, 0), dwFlags = f } } };
         }
 
-        static void Send(params INPUT[] i) => SendInput((uint)i.Length, i, Marshal.SizeOf<INPUT>());
+        static void Send(params INPUT[] i) { if (!InputHelper.TrySend(i)) SendInput((uint)i.Length, i, Marshal.SizeOf<INPUT>()); }   // 입력 도우미가 있으면 그쪽으로
 
         public static string SendHotkey(string keys)
         {
@@ -385,6 +385,7 @@ namespace MyDeck
             {
                 if (ch == '\r') continue;
                 if (ch == '\n') { Send(Key(0x0D, false), Key(0x0D, true)); continue; }
+                if (ch == '\b') { Send(Key(0x08, false), Key(0x08, true)); continue; }   // 폰 키보드 지우기
                 var down = new INPUT { type = 1, u = new UNION { ki = new KEYBDINPUT { wScan = ch, dwFlags = UNICODE } } };
                 var up = new INPUT { type = 1, u = new UNION { ki = new KEYBDINPUT { wScan = ch, dwFlags = UNICODE | KEYUP } } };
                 Send(down, up);

@@ -2397,9 +2397,10 @@ function openTrackpad(k) {
   o.className = 'tpad';
   o.innerHTML = `<div class="tp-area"><canvas class="tp-cv"></canvas>${hapIn()}
       <div class="tp-top"><span class="tp-dot"></span><div class="tp-rng"></div><span class="tp-sp"></span>
-        <button class="tp-v" aria-label="화면 보기">${svg('monitor', 2)}</button><button class="tp-x" aria-label="닫기">${svg('close', 2)}</button></div></div>
+        <button class="tp-kb" aria-label="키보드">${svg('keyboard', 2)}</button><button class="tp-v" aria-label="화면 보기">${svg('monitor', 2)}</button><button class="tp-x" aria-label="닫기">${svg('close', 2)}</button></div></div>
     <div class="tp-bar"><div class="tp-wheel"><div class="tp-track"></div></div>
-      <div class="tp-btns"><button class="tp-b" data-b="l">${hapIn()}</button><button class="tp-b" data-b="r">${hapIn()}</button></div></div>`;
+      <div class="tp-btns"><button class="tp-b" data-b="l">${hapIn()}</button><button class="tp-b" data-b="r">${hapIn()}</button></div></div>
+    <input class="tp-in" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="enter" aria-label="PC로 입력">`;
   document.body.appendChild(o);
   const area = $('.tp-area', o), dot = $('.tp-dot', o), cv = $('.tp-cv', o), rng = $('.tp-rng', o);
   let closed = false;
@@ -2410,8 +2411,8 @@ function openTrackpad(k) {
   const open = () => {
     if (closed) return;
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/pad/ws');
-    ws.binaryType = 'blob';
-    ws.onopen = () => { dot.classList.add('on'); if (q.length) { ws.send(q.join('\n')); q = []; } req = null; ws.send('M'); };   // 모니터 목록이 오면 화면 보기 · 가두기 다시
+    ws.binaryType = 'arraybuffer';   // 받은 순서 그대로 (영상은 순서가 중요)
+    ws.onopen = () => { dot.classList.add('on'); if (q.length) { ws.send(q.join('\n')); q = []; } req = null; decReset(); pend = []; srv = null; ws.send('M'); };   // 모니터 목록이 오면 화면 보기 · 가두기 다시
     ws.onclose = () => { dot.classList.remove('on'); if (!closed) setTimeout(open, 1000); };
     ws.onerror = () => { };
     ws.onmessage = e => { if (typeof e.data === 'string') onText(e.data); else onFrame(e.data); };
@@ -2426,7 +2427,10 @@ function openTrackpad(k) {
     raf = 0;
     const ix = Math.trunc(mx), iy = Math.trunc(my), jx = Math.trunc(sx), jy = Math.trunc(sy);
     mx -= ix; my -= iy; sx -= jx; sy -= jy;
-    if (ix || iy) send(`m,${ix},${iy}`);
+    if (ix || iy) {
+      mseq++; send(`m,${ix},${iy},${mseq}`);
+      if (seqMode && view) { pend.push({ s: mseq, dx: ix, dy: iy }); if (pend.length > 300) pend.shift(); predict(); }   // 커서를 폰에서 먼저 옮김
+    }
     if (jx || jy) send(`s,${jx},${jy}`);
   };
   const later = () => { if (!raf) raf = requestAnimationFrame(flush); };
@@ -2452,7 +2456,15 @@ function openTrackpad(k) {
   // PC가 계속 보내 줌 (받은 것 알려 주면 다음 장): 보이는 곳보다 넓게(여유) + 범위 전체 저화질 바탕 → 화면이 움직여도 까만 곳 없이 바로
   let view = localStorage.getItem('deck.padView') === '1';
   let mons = [], all = null, range = +(localStorage.getItem('deck.padRange') ?? -1), zoom = 1;
-  let cur = null;                 // PC 커서 자리
+  let cur = null;                 // PC 커서 자리 (보이는 것: PC가 알려 준 자리 + 아직 답 못 받은 이동)
+  let mseq = 0, pend = [], srv = null, seqMode = false;   // 보낸 이동 번호 · 답 못 받은 이동 · PC가 마지막으로 알려 준 {x, y, s}
+  const predict = () => {
+    if (!srv) return;
+    let x = srv.x, y = srv.y;
+    for (const p of pend) { x += p.dx; y += p.dy; }
+    const r = R(); if (r) { x = Math.max(r.x, Math.min(r.x + r.w - 1, x)); y = Math.max(r.y, Math.min(r.y + r.h - 1, y)); }
+    setCur(x, y);
+  };
   let frame = null, bg = null;    // 받은 그림 { img, x, y, w, h } (PC 화면 좌표)
   let req = null;                 // 지금 PC에 달라고 한 영역
   const R = () => (range >= 0 && mons[range]) || all;
@@ -2484,7 +2496,7 @@ function openTrackpad(k) {
     let ow = Math.min(x1 - x0, Math.round((x1 - x0) * v.s * dpr)), oh = Math.min(y1 - y0, Math.round((y1 - y0) * v.s * dpr));
     const k = Math.min(1, 2560 / ow, 2560 / oh); ow = Math.round(ow * k); oh = Math.round(oh * k);
     req = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, s: v.s, rk };
-    send(`v,${x0},${y0},${x1 - x0},${y1 - y0},${ow},${oh},${r.x},${r.y},${r.w},${r.h}`);
+    send(`v,${x0},${y0},${x1 - x0},${y1 - y0},${ow},${oh},${r.x},${r.y},${r.w},${r.h},${vidCap && !vidOff ? 1 : 0}`);
   };
   /// 고른 모니터 밖으로 커서 못 나가게 (폰에서 보내는 이동만. 전체 · 화면 보기 끄기 · 닫기 · 끊김이면 풀림)
   const sendClamp = () => { const m = view && range >= 0 && mons[range]; send(m ? `r,${m.x},${m.y},${m.w},${m.h}` : 'r'); };
@@ -2512,17 +2524,49 @@ function openTrackpad(k) {
   let drawQ = 0;
   const redraw = () => { if (!drawQ) drawQ = requestAnimationFrame(() => { drawQ = 0; draw(); }); };
   const setCur = (x, y) => { if (cur && cur.x === x && cur.y === y) return; cur = { x, y }; want(); redraw(); };
+  // 영상(H.264): 브라우저 영상 디코더로 풀기 (아이폰 iOS 16.4+ · 안드로이드 크롬). 안 되면 JPEG
+  let vidCap = false, vidOff = false, dec = null, vq = [], vts = 0, kAt = 0;
+  (async () => {
+    try { if ('VideoDecoder' in window) vidCap = !!(await VideoDecoder.isConfigSupported({ codec: 'avc1.4d0028', optimizeForLatency: true })).supported; } catch (_) { }
+    if (vidCap) want(true);
+  })();
+  const decReset = () => { try { if (dec && dec.state !== 'closed') dec.close(); } catch (_) { } dec = null; vq = []; };
+  const askKey = () => { if (now() - kAt > 400) { kAt = now(); send('K'); } };
+  const codecOf = d => {   // SPS(7)에서 프로파일 · 레벨 → 'avc1.xxxxxx'
+    for (let i = 0; i + 6 < d.length; i++) if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 1 && (d[i + 3] & 31) === 7) {
+      const h = x => x.toString(16).padStart(2, '0'); return 'avc1.' + h(d[i + 4]) + h(d[i + 5]) + h(d[i + 6]);
+    }
+    return null;
+  };
+  const onVideo = (hb, data, key) => {
+    if (key) {   // 키 프레임마다 디코더를 새로 (크기가 바뀌었을 수도)
+      const c = codecOf(data); if (!c) return askKey();
+      decReset();
+      try {
+        dec = new VideoDecoder({
+          output: vf => { const h = vq.shift(); if (!h || !view || closed) { vf.close(); return; } frame?.img.close?.(); frame = { img: vf, x: h[0], y: h[1], w: h[2], h: h[3] }; if (!seqMode) setCur(h[4], h[5]); redraw(); },
+          error: () => { decReset(); askKey(); },
+        });
+        dec.configure({ codec: c, optimizeForLatency: true });
+      } catch (_) { decReset(); vidOff = true; want(true); return; }
+    }
+    if (!dec || dec.state !== 'configured') return askKey();
+    vq.push(hb);
+    try { dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (vts += 16667), data })); } catch (_) { decReset(); askKey(); }
+  };
   let fseq = 0, fshown = 0;
-  const onFrame = async blob => {
-    const hb = new Int32Array(await blob.slice(0, 28).arrayBuffer());
-    if (hb[6] === 0) send('a');               // 받았다고 (다음 장)
+  const onFrame = async buf => {
+    const hb = new Int32Array(buf, 0, 7);
+    if (hb[6] !== 1) send('a');               // 받았다고 (망 속도 재기 · 다음 장)
     if (!view || closed) return;
+    if (hb[6] >= 2) return onVideo(Array.from(hb), new Uint8Array(buf, 28), hb[6] === 3);
+    if (hb[6] === 0 && dec) decReset();       // PC가 이번엔 JPEG로 (영상은 다음 키 프레임부터)
     const n = ++fseq;
     try {
-      const img = await createImageBitmap(blob.slice(28, blob.size, 'image/jpeg'));
+      const img = await createImageBitmap(new Blob([new Uint8Array(buf, 28)], { type: 'image/jpeg' }));
       const fr = { img, x: hb[0], y: hb[1], w: hb[2], h: hb[3] };
       if (hb[6] === 1) { bg?.img.close?.(); bg = fr; }
-      else if (n > fshown) { fshown = n; frame?.img.close?.(); frame = fr; setCur(hb[4], hb[5]); }
+      else if (n > fshown) { fshown = n; frame?.img.close?.(); frame = fr; if (!seqMode) setCur(hb[4], hb[5]); }
       else img.close?.();                      // 늦게 풀린 옛 사진
       redraw();
     } catch (_) { }
@@ -2532,7 +2576,14 @@ function openTrackpad(k) {
       try { const j = JSON.parse(t.slice(2)); mons = j.mons || []; all = j.all; } catch (_) { }
       if (range >= mons.length) range = -1;
       drawRange(); sendClamp(); want(true);
-    } else if (t.startsWith('c,')) { const p = t.split(','); setCur(+p[1], +p[2]); }
+    } else if (t.startsWith('c,')) {
+      const p = t.split(',');
+      if (p.length > 3) {   // 이 이동 번호까지 반영된 자리 → 그 뒤 이동만 더해서 보임
+        seqMode = true; srv = { x: +p[1], y: +p[2], s: +p[3] };
+        pend = pend.filter(m => m.s > srv.s); predict();
+      } else setCur(+p[1], +p[2]);
+    }
+    else if (t === 'V,0') { if (!vidOff) { vidOff = true; decReset(); want(true); } }   // PC가 영상 못 씀 → JPEG
   };
   const drawRange = () => {
     rng.innerHTML = view && mons.length > 1 ? mons.map((m, i) => `<button data-r="${i}" class="${range === i ? 'on' : ''}">${m.n || i + 1}번</button>`).join('') + `<button data-r="-1" class="${range < 0 ? 'on' : ''}">전체</button>` : '';
@@ -2540,7 +2591,7 @@ function openTrackpad(k) {
   rng.addEventListener('click', e => {
     const b = e.target.closest('[data-r]'); if (!b) return;
     range = +b.dataset.r; zoom = 1; localStorage.setItem('deck.padRange', range); drawRange();
-    const m = mons[range]; if (m) { send(`g,${Math.round(m.x + m.w / 2)},${Math.round(m.y + m.h / 2)}`); cur = { x: m.x + m.w / 2, y: m.y + m.h / 2 }; }   // 커서도 그 모니터로
+    const m = mons[range]; if (m) { send(`g,${Math.round(m.x + m.w / 2)},${Math.round(m.y + m.h / 2)}`); cur = { x: m.x + m.w / 2, y: m.y + m.h / 2 }; pend = []; if (seqMode) srv = { ...cur, s: mseq }; }   // 커서도 그 모니터로
     sendClamp(); draw(); want(true);
   });
   const setView = v => {
@@ -2548,9 +2599,33 @@ function openTrackpad(k) {
     o.classList.toggle('viewing', v); $('.tp-v', o).classList.toggle('on', v);
     drawRange(); sendClamp();
     if (v) { draw(); want(true); }
-    else { send('v'); frame?.img.close?.(); bg?.img.close?.(); frame = bg = req = null; }
+    else { send('v'); decReset(); frame?.img.close?.(); bg?.img.close?.(); frame = bg = req = null; }
   };
   $('.tp-v', o).addEventListener('click', () => setView(!view));
+
+  // ---- 키보드: 폰 키보드로 친 글자를 PC로. 한글처럼 조합 중에 바뀐 글자는 지우고 다시 씀 ----
+  // 입력칸 맨 앞에 안 보이는 글자를 하나 둬서, 비어 있을 때 지우기도 알 수 있게
+  const kin = $('.tp-in', o), kbB = $('.tp-kb', o), ZW = '\u200b';
+  let kLast = '';
+  const kReset = () => { kin.value = ZW; kLast = ''; };
+  const kSend = t => { for (let i = 0; i < t.length; i += 200) send('t,' + encodeURIComponent(t.slice(i, i + 200))); };
+  kReset();
+  kin.addEventListener('input', e => {
+    let v = kin.value, gone = 0;
+    if (v.startsWith(ZW)) v = v.slice(1); else { gone = 1; v = v.replaceAll(ZW, ''); }
+    let i = 0; while (i < kLast.length && i < v.length && kLast[i] === v[i]) i++;
+    const out = '\b'.repeat(kLast.length - i + gone) + v.slice(i);
+    kLast = v;
+    if (out) kSend(out);
+    if (gone) kin.value = ZW + v;
+    else if (!e.isComposing && v.length > 80 && v.endsWith(' ')) kReset();   // 길어지면 비움 (PC 쪽은 그대로)
+  });
+  kin.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send('t,' + encodeURIComponent('\n')); kReset(); }
+  });
+  kbB.addEventListener('click', () => { if (document.activeElement === kin) kin.blur(); else kin.focus(); kbB.classList.toggle('on', document.activeElement === kin); });
+  kin.addEventListener('focus', () => kbB.classList.add('on'));
+  kin.addEventListener('blur', () => { kbB.classList.remove('on'); kReset(); });
   const watchdog = setInterval(() => want(), 1000);
   const ro = new ResizeObserver(() => { draw(); want(); }); ro.observe(area);
 
@@ -2761,7 +2836,7 @@ function openTrackpad(k) {
     if (G?.drag) send('u,l');
     $$('.tp-b.on', o).forEach(b => send('u,' + b.dataset.b));
     try { ws?.close(); } catch (_) { }
-    frame?.img.close?.(); bg?.img.close?.();
+    decReset(); frame?.img.close?.(); bg?.img.close?.();
     o.parentNode?.removeChild(o);
     removeEventListener('popstate', shut);
   };
@@ -4717,6 +4792,7 @@ function cfgBody(tab) {
         `<div class="cf" id="c-updrow" hidden><span class="cfl">업데이트</span><div class="cfc"><button class="btn" id="c-upd">확인</button></div></div>` +
         row('패치노트', `<button class="btn" id="c-notes">보기</button>`) +
         (S.local ? row('PC 켜면 실행', sw('c-autostart', false)) : '') +
+        row('관리자 창 입력', `<button class="btn" id="c-inh" disabled>…</button>`) +
         (!S.editorMode ? row('이 화면', `<select class="inp" id="c-dev">${S.cfg.devices.filter(x => x.kind !== 'virtual').map(x => `<option value="${esc(x.id)}" ${x.id === S.devId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`) : '')) +
       sec('', row('백업', `<button class="btn" id="c-bexp">내보내기</button><button class="btn" id="c-bimp">가져오기</button>`));
   }
@@ -4930,8 +5006,9 @@ function cfgUI(host, close, anim) {
     if (await cfgSave(cfg => { forEachKey(cfg, strip); (cfg.drawer || []).forEach(strip); })) cfgFlash(e.target);
   });
   // 연결
-  if (q('#c-urls') || q('#c-autostart')) api('/api/info').then(r => {
+  if (q('#c-urls') || q('#c-autostart') || q('#c-inh')) api('/api/info').then(r => {
     const au = q('#c-autostart'); if (au) au.checked = !!r.autostart;
+    const ih = q('#c-inh'); if (ih) { ih.textContent = r.inputHelper === 2 ? '켜짐' : '켜기'; ih.disabled = r.inputHelper === 2; }
     drawConn(r);
   }).catch(() => { });
   on('#c-pin', 'input', e => { const el = e.target; el.value = el.value.replace(/\D/g, '').slice(0, 6); q('#c-pinbtn').disabled = !el.value || el.value === el.dataset.now; });
@@ -4983,6 +5060,13 @@ function cfgUI(host, close, anim) {
       } catch (err) { toast(err.message, true); }
     };
   }
+  // 관리자 창 입력: PC에 UAC 창이 뜸 (PC에서 '예')
+  on('#c-inh', 'click', async e => {
+    const b = e.target; b.disabled = true; b.textContent = 'PC에서 허용';
+    try { const r = await api('/api/inputhelper', {}); if (!r.ok) { b.textContent = '취소됨'; b.disabled = false; return; } } catch (err) { toast(err.message, true); b.disabled = false; return; }
+    for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 1000)); try { const r = await api('/api/info'); if (r.inputHelper === 2) { b.textContent = '켜짐'; return; } } catch (_) { } }
+    b.textContent = '켜기'; b.disabled = false;
+  });
   on('#c-autostart', 'change', async e => { try { await api('/api/autostart', { enabled: e.target.checked }); cfgFlash(e.target); } catch (err) { toast(err.message, true); } });
   on('#c-dev', 'change', e => { S.devId = e.target.value; S.profId = S.state.active?.[S.devId] || dev().profile; S.page = 0; S.folders = []; localStorage.setItem('deck.dev', S.devId); render(); if (host.isConnected) cfgUI(host, close); cfgFlash(q('#c-dev')); });
   on('#c-bexp', 'click', async () => {

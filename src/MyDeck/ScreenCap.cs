@@ -16,12 +16,13 @@ namespace MyDeck
     /// 화면 보기를 쓰는 동안만 켜 두고 5초 동안 안 쓰면 다 놓음. 안 되는 때(보안 화면 등)는 null → 부르는 쪽이 GDI로
     static class ScreenCap
     {
-        sealed class Out
+        internal sealed class Out
         {
             public IDXGIOutput1 O; public ID3D11Device Dev; public ID3D11DeviceContext Ctx;
             public IDXGIOutputDuplication Dup; public ID3D11Texture2D Last; public ID3D11ShaderResourceView Srv;
             public Rectangle R; public int Levels; public bool Has, MipsStale;
             public ID3D11Texture2D Stage; public int StageW, StageH;
+            public long Luid; public uint Vendor;
         }
 
         static readonly object _lk = new();
@@ -29,7 +30,7 @@ namespace MyDeck
         static readonly List<ID3D11Device> _devs = new();
         static DateTime _used, _failUntil;
         static Timer _idle;
-        static long _ver;
+        static long _ver, _gen;
         static bool _logged;
 
         /// 화면이 바뀔 때마다 늘어나는 번호 (안 바뀌었으면 사진을 다시 안 보냄). -1 = 그래픽카드 찍기 못 씀
@@ -116,6 +117,110 @@ namespace MyDeck
             }
         }
 
+        /// 영상(H.264) 한 사람 몫: 압축기 · NV12 그림 · 비디오 프로세서 (그래픽카드 안에서 잘라 줄이고 색 바꿈)
+        public sealed class Vid : IDisposable
+        {
+            internal long Gen = -1; internal ID3D11Device Dev; internal VideoEnc Enc;
+            internal ID3D11Texture2D[] Tex; internal ID3D11VideoProcessorOutputView[] Ov; internal int Ri;
+            internal ID3D11VideoDevice VDev; internal ID3D11VideoContext VCtx;
+            internal ID3D11VideoProcessorEnumerator En; internal ID3D11VideoProcessor Vp; internal int MaxStreams = 1;
+            internal readonly Dictionary<Out, ID3D11VideoProcessorInputView> Iv = new();
+            /// 이 연결에서는 영상 못 씀 (압축기 없음 · 실패) → JPEG
+            public bool Off;
+            public string Name => Enc?.Name ?? "";
+            internal void Clear()
+            {
+                foreach (var v in Iv.Values) try { v.Dispose(); } catch { }
+                Iv.Clear();
+                try { Enc?.Dispose(); } catch { }
+                if (Ov != null) foreach (var v in Ov) try { v?.Dispose(); } catch { }
+                if (Tex != null) foreach (var t in Tex) try { t?.Dispose(); } catch { }
+                try { Vp?.Dispose(); En?.Dispose(); VCtx?.Dispose(); VDev?.Dispose(); } catch { }
+                Enc = null; Ov = null; Tex = null; Vp = null; En = null; VCtx = null; VDev = null; Dev = null; Gen = -1;
+            }
+            public void Dispose() { lock (_lk) Clear(); }
+        }
+
+        /// PC 화면 rc 를 ow×oh H.264 한 장으로. 이번엔 못 하면 null (그 장만 JPEG). v.Off 가 켜지면 이 연결은 계속 JPEG
+        public static byte[] Video(Vid v, Rectangle rc, int ow, int oh, int kbps, bool forceKey, out bool key)
+        {
+            key = false;
+            lock (_lk)
+            {
+                if (v.Off || !Ensure()) return null;
+                var hit = new List<Out>();
+                foreach (var o in _outs) if (o.Has && o.R.IntersectsWith(rc)) hit.Add(o);
+                if (hit.Count == 0) return null;
+                var dev = hit[0].Dev;
+                if (hit.Exists(o => o.Dev != dev)) return null;   // 다른 그래픽카드에 걸친 범위
+                string step = "준비";
+                try
+                {
+                    if (v.Gen != _gen || v.Dev != dev || v.Enc == null || v.Enc.W != ow || v.Enc.H != oh)
+                    {
+                        v.Clear();
+                        v.Dev = dev; v.Gen = _gen;
+                        v.VDev = dev.QueryInterface<ID3D11VideoDevice>();
+                        v.VCtx = dev.ImmediateContext.QueryInterface<ID3D11VideoContext>();
+                        var cd = new VideoProcessorContentDescription
+                        {
+                            InputFrameFormat = VideoFrameFormat.Progressive,
+                            InputWidth = (uint)rc.Width, InputHeight = (uint)rc.Height, OutputWidth = (uint)ow, OutputHeight = (uint)oh,
+                            InputFrameRate = new Vortice.DXGI.Rational(60, 1), OutputFrameRate = new Vortice.DXGI.Rational(60, 1),
+                            Usage = VideoUsage.PlaybackNormal,
+                        };
+                        step = "프로세서"; v.En = v.VDev.CreateVideoProcessorEnumerator(cd);
+                        var caps = v.En.VideoProcessorCaps;
+                        v.MaxStreams = (int)Math.Max(1u, caps.MaxInputStreams);
+                        v.Vp = v.VDev.CreateVideoProcessor(v.En, 0);
+                        step = "NV12"; v.Tex = new ID3D11Texture2D[4]; v.Ov = new ID3D11VideoProcessorOutputView[4];
+                        for (int i = 0; i < 4; i++)
+                        {
+                            v.Tex[i] = dev.CreateTexture2D(new Texture2DDescription(Format.NV12, (uint)ow, (uint)oh, 1, 1, BindFlags.RenderTarget));
+                            v.VDev.CreateVideoProcessorOutputView(v.Tex[i], v.En, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }, out v.Ov[i]).CheckError();
+                        }
+                        step = "압축기"; v.Enc = VideoEnc.Create(dev, hit[0].Vendor, ow, oh, kbps);
+                        forceKey = true;
+                        Log.Write($"화면 영상 압축: {v.Enc.Name} {ow}x{oh}");
+                    }
+                    v.Enc.SetKbps(kbps);
+                    // 모니터마다 한 줄기: 그 모니터 몫을 결과 그림의 제자리에
+                    int ns = Math.Min(hit.Count, v.MaxStreams);
+                    var streams = new VideoProcessorStream[ns];
+                    double sx = (double)ow / rc.Width, sy = (double)oh / rc.Height;
+                    for (int k = 0; k < ns; k++)
+                    {
+                        var o = hit[k];
+                        if (!v.Iv.TryGetValue(o, out var iv))
+                        {
+                            step = "입력";
+                            v.VDev.CreateVideoProcessorInputView(o.Last, v.En, new VideoProcessorInputViewDescription { ViewDimension = VideoProcessorInputViewDimension.Texture2D }, out iv).CheckError();
+                            v.Iv[o] = iv;
+                        }
+                        var i = Rectangle.Intersect(o.R, rc);
+                        v.VCtx.VideoProcessorSetStreamFrameFormat(v.Vp, (uint)k, VideoFrameFormat.Progressive);
+                        v.VCtx.VideoProcessorSetStreamSourceRect(v.Vp, (uint)k, true, new Vortice.RawRect(i.X - o.R.X, i.Y - o.R.Y, i.Right - o.R.X, i.Bottom - o.R.Y));
+                        v.VCtx.VideoProcessorSetStreamDestRect(v.Vp, (uint)k, true, new Vortice.RawRect((int)Math.Round((i.X - rc.X) * sx), (int)Math.Round((i.Y - rc.Y) * sy), (int)Math.Round((i.Right - rc.X) * sx), (int)Math.Round((i.Bottom - rc.Y) * sy)));
+                        v.VCtx.VideoProcessorSetStreamAutoProcessingMode(v.Vp, (uint)k, false);
+                        streams[k] = new VideoProcessorStream { Enable = true, InputSurface = iv };
+                    }
+                    v.VCtx.VideoProcessorSetOutputTargetRect(v.Vp, true, new Vortice.RawRect(0, 0, ow, oh));
+                    v.VCtx.VideoProcessorSetOutputBackgroundColor(v.Vp, false, new VideoColor { Rgba = new VideoColorRgba { R = 0, G = 0, B = 0, A = 1 } });
+                    step = "변환"; int ri = v.Ri; v.Ri = (v.Ri + 1) % v.Tex.Length;
+                    v.VCtx.VideoProcessorBlt(v.Vp, v.Ov[ri], 0, (uint)ns, streams).CheckError();
+                    step = "압축"; var b = v.Enc.Encode(v.Tex[ri], forceKey, out key);
+                    if (b == null) throw new Exception("압축기가 그림을 안 받음");
+                    return b;
+                }
+                catch (Exception e)
+                {
+                    Log.Write($"화면 영상 압축 못 씀 ({step}), JPEG로: " + e.Message.Split('\n')[0] + " @ " + (e.StackTrace ?? "").Split('\n')[0].Trim());
+                    v.Clear(); v.Off = true;
+                    return null;
+                }
+            }
+        }
+
         static void Acquire(Out o)
         {
             if (o.Dup == null) { try { o.Dup = o.O.DuplicateOutput(o.Dev); } catch { return; } }
@@ -161,11 +266,15 @@ namespace MyDeck
                                 if (R.Width <= 0 || R.Height <= 0) continue;
                                 if (dev == null)
                                 {
-                                    D3D11.D3D11CreateDevice(ad, DriverType.Unknown, DeviceCreationFlags.BgraSupport,
-                                        new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0 }, out dev).CheckError();
+                                    var fl = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0 };
+                                    // 영상 압축(H.264)도 쓰게 VideoSupport. 안 되는 카드면 빼고
+                                    if (D3D11.D3D11CreateDevice(ad, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, fl, out dev).Failure)
+                                        D3D11.D3D11CreateDevice(ad, DriverType.Unknown, DeviceCreationFlags.BgraSupport, fl, out dev).CheckError();
+                                    using (var mt = dev.QueryInterfaceOrNull<ID3D11Multithread>()) mt?.SetMultithreadProtected(true);   // 압축기가 다른 스레드에서 같이 씀
                                     _devs.Add(dev);
                                 }
-                                var o = new Out { O = op.QueryInterface<IDXGIOutput1>(), Dev = dev, Ctx = dev.ImmediateContext, R = R };
+                                var lu = ad.Description1.Luid;
+                                var o = new Out { O = op.QueryInterface<IDXGIOutput1>(), Dev = dev, Ctx = dev.ImmediateContext, R = R, Luid = ((long)lu.HighPart << 32) | lu.LowPart, Vendor = ad.Description1.VendorId };
                                 o.Last = dev.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)R.Width, (uint)R.Height, 1, 0,
                                     BindFlags.ShaderResource | BindFlags.RenderTarget, ResourceUsage.Default, CpuAccessFlags.None, 1, 0, ResourceOptionFlags.GenerateMips));
                                 o.Levels = (int)o.Last.Description.MipLevels;
@@ -193,6 +302,7 @@ namespace MyDeck
 
         static void Free()
         {
+            _gen++;
             if (_outs != null)
                 foreach (var o in _outs)
                 {

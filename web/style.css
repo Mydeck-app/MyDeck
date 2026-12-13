@@ -1010,7 +1010,9 @@ body.touch:not(.ed-narrow) .ed .lib { position: sticky; top: 0; align-self: star
 .tpad .tp-top button { pointer-events: auto; }
 .tpad .tp-top .tp-dot { position: static; flex: none; margin: 0 6px 0 8px; }
 .tpad .tp-top .tp-x, .tpad .tp-top .tp-v { position: static; flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(0,0,0,.45); color: #bbb; display: grid; place-items: center; }
-.tpad .tp-top .tp-v.on { background: rgba(77,163,255,.4); color: #fff; }
+.tpad .tp-top .tp-v.on, .tpad .tp-top .tp-kb.on { background: rgba(77,163,255,.4); color: #fff; }
+.tpad .tp-top .tp-kb { position: static; flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(0,0,0,.45); color: #bbb; display: grid; place-items: center; }
+.tpad .tp-in { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; pointer-events: none; }
 .tpad .tp-sp { flex: 1; }
 .tpad .tp-rng { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .tpad .tp-rng button { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: rgba(0,0,0,.55); color: #ddd; font-size: 13px; }
