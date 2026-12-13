@@ -2570,6 +2570,9 @@ namespace MyDeck
 
             static string MonitorName(JsonNode a)
             {
+                if (a.Str("type") == "stat" && a.Str("show") is "output" or "input") return a.Str("show") == "output" ? "출력 장치" : "입력 장치";
+                if (a.Str("type") == "slider" && a.Str("target") is "" or "output") return KeyItem.DevShort(State.Current["output"]?.GetValue<string>());
+                if (a.Str("type") == "slider" && a.Str("target") == "mic") return KeyItem.DevShort(State.Current["input"]?.GetValue<string>());
                 if (a.Str("type") != "slider" || (a.Str("target") != "brightness" && a.Str("target") != "contrast")) return "";
                 var mon = a.Str("monitor", "all");
                 if (mon == "all" || mon == "") return "";
@@ -2886,6 +2889,8 @@ namespace MyDeck
                 Opacity = off ? 0.32 : 1;
                 Cursor = off ? Cursors.Arrow : IsSlider ? Cursors.SizeNS : Cursors.Hand;
                 _runDot.Visibility = State.Current["run"]?[b.Str("id")] != null ? Visibility.Visible : Visibility.Collapsed;
+                bool curDev = State.Current["cur"]?[b.Str("id")] != null;   // 지금 쓰는 출력 · 입력 장치: 파란 테두리
+                if (curDev) { _edge.BorderBrush = Hex("#4da3ff"); _edge.BorderThickness = new Thickness(2.5); }
 
                 if (IsSlider)
                 {

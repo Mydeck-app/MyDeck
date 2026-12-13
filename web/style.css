@@ -82,6 +82,9 @@ svg.i { display: block; fill: none; stroke: currentColor; stroke-linecap: round;
 .key.busy { animation: kbusy 3s linear both; }
 @keyframes kbusy { 0%, 10% { opacity: var(--ko, 1); } 11%, 97% { opacity: calc(var(--ko, 1) * .7); } 100% { opacity: var(--ko, 1); } }
 .key.off { opacity: calc(var(--ko, 1) * .32); }
+.key .curk { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2;
+  box-shadow: inset 0 0 0 2.5px #4da3ff, inset 0 0 14px rgba(77,163,255,.55), 0 0 10px rgba(77,163,255,.6); }   /* 지금 쓰는 장치: 그림 · 리퀴드 위에도 보이게 */
+.key .curk::after { content: ""; position: absolute; top: 7%; left: 7%; width: 9px; height: 9px; border-radius: 50%; background: #4da3ff; box-shadow: 0 0 0 2px rgba(0,0,0,.55), 0 0 8px #4da3ff; }
 .key .run { position: absolute; top: 8%; right: 8%; width: 7px; height: 7px; border-radius: 50%; background: #3fbf6a; }
 .key .ring { position: absolute; inset: 0; border-radius: inherit; border: 2px solid transparent; pointer-events: none; opacity: 0; }
 .key.ok .ring { border-color: var(--ok); animation: ring .45s ease-out; }
@@ -984,3 +987,58 @@ body.touch:not(.ed-narrow) .ed .lib { position: sticky; top: 0; align-self: star
 .key.clockk .clk > *, .key.clockk .cal > * { text-shadow: 0 0 .3em var(--tsh, transparent), 0 0 1px var(--tsh, transparent); }
 /* 편집: 꾹 눌러 집어 올린 버튼 (이제 끌면 옮겨짐) */
 .ed .key.picked { scale: 1.07; box-shadow: 0 8px 22px rgba(0,0,0,.45), 0 0 0 2px var(--accent); transition: scale .15s ease-out; z-index: 2; }
+
+/* 트랙패드 (폰 · 태블릿) */
+.tpad { position: fixed; inset: 0; z-index: 85; display: flex; flex-direction: column; background: #0d0d0d; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.tpad .tp-area { position: relative; flex: 1; margin: 10px 10px 0; border-radius: 18px; background: #161616; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); touch-action: none; }
+.tpad .tp-dot { position: absolute; top: 14px; left: 14px; width: 8px; height: 8px; border-radius: 50%; background: #c0453b; transition: background .2s; }
+.tpad .tp-dot.on { background: #3fbf6a; }
+.tpad .tp-x { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255,255,255,.06); color: #bbb; display: grid; place-items: center; }
+.tpad .tp-bar { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+.tpad .tp-keys { display: flex; gap: 8px; overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
+.tpad .tp-keys::-webkit-scrollbar { display: none; }
+.tpad .tp-keys .key { flex: 0 0 var(--tile); width: var(--tile) !important; height: var(--tile) !important; min-width: 0; margin: 0; padding: 4px !important; }
+.tpad .tp-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; height: 64px; }
+.tpad .tp-b { border: 0; border-radius: 14px; background: #222; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); transition: background .08s, scale .08s; touch-action: none; }
+.tpad .tp-b.on { background: #3a3a3a; scale: .97; }
+@media (orientation: landscape) and (max-height: 600px) { .tpad .tp-btns { height: 52px; } }
+.tpad .tp-area { overflow: hidden; }
+.tpad .tp-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.tpad.viewing .tp-cv { display: block; }
+.tpad .tp-top { position: absolute; top: 6px; left: 6px; right: 6px; display: flex; align-items: center; gap: 6px; pointer-events: none; z-index: 1; }
+.tpad .tp-top button { pointer-events: auto; }
+.tpad .tp-top .tp-dot { position: static; flex: none; margin: 0 6px 0 8px; }
+.tpad .tp-top .tp-x, .tpad .tp-top .tp-v { position: static; flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(0,0,0,.45); color: #bbb; display: grid; place-items: center; }
+.tpad .tp-top .tp-v.on { background: rgba(77,163,255,.4); color: #fff; }
+.tpad .tp-sp { flex: 1; }
+.tpad .tp-rng { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.tpad .tp-rng button { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: rgba(0,0,0,.55); color: #ddd; font-size: 13px; }
+.tpad .tp-rng button.on { background: #4da3ff; color: #fff; }
+.tpad .tp-wheel { overflow: hidden; height: 58px; touch-action: none; }
+.tpad .tp-track { display: flex; gap: 8px; width: max-content; will-change: transform; }
+.tpad .tp-track .key { flex: 0 0 58px; width: 58px !important; height: 58px !important; padding: 4px !important; margin: 0; --tile: 58px; }
+/* 아이폰 '톡' 진동용 숨긴 스위치: 버튼 전체를 덮지만 거의 투명 (손가락이 직접 눌러야 울림) */
+.hapin { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: .011; z-index: 6; border-radius: inherit; cursor: inherit; -webkit-tap-highlight-color: transparent;
+  -webkit-appearance: none; appearance: none; background: transparent; color: transparent; outline: none; box-shadow: none; }   /* 아이폰이 토글 모양을 그리지 않게 ('톡'은 스위치가 켜지고 꺼질 때 나서 모양과 상관없음) */
+.hapin::before, .hapin::after { display: none; }
+.tpad .tp-area > .hapin { z-index: 0; }
+.tpad .tp-b { position: relative; overflow: hidden; }
+/* 맨 위 작은 글씨(장치 · 모니터 이름)가 있으면 그만큼 아래 칸에서 아이콘 · 이름을 다시 가운데로 */
+.key.hasmon { padding-top: calc(var(--tile, 90px) * .17); gap: 4%; }
+.key.hasmon .ico { --s: 32%; }
+.key.hasmon.lp-top .lbl { top: 17%; }
+/* 트랙패드: 버튼 줄 맨 앞 설정 · 설정 창 · 버튼 줄 고르기 */
+.tpad .tp-track .tp-set { display: grid; place-items: center; color: #ccc; background: #262626; }
+.tpad .tp-track .tp-set svg { width: 26px; height: 26px; }
+.tpad .tp-pop { position: absolute; left: 10px; right: 10px; bottom: 150px; z-index: 5; padding: 16px 16px 12px; border-radius: 18px; background: rgba(30,30,30,.97); box-shadow: 0 10px 40px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 12px; touch-action: auto; max-height: 70vh; overflow-y: auto; }
+.tpad .tp-row { display: grid; grid-template-columns: 3.6em 1fr 2.4em; align-items: center; gap: 10px; font-size: 14px; color: #ddd; }
+.tpad .tp-row input { width: 100%; accent-color: #4da3ff; }
+.tpad .tp-row output { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+.tpad .tp-pick { align-self: flex-start; }
+.tpad .tp-pclose { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: #999; display: grid; place-items: center; }
+.tpad .tp-pop.pick .tp-pclose { display: none; }
+.tpad .tp-ph { font-size: 12px; color: var(--dim); }
+.tpad .tp-pg { display: flex; flex-wrap: wrap; gap: 8px; min-height: 52px; }
+.tpad .tp-pg .key { flex: 0 0 52px; width: 52px !important; height: 52px !important; padding: 3px !important; margin: 0; --tile: 52px; }
+.tpad .tp-pf { display: flex; justify-content: flex-end; gap: 8px; }

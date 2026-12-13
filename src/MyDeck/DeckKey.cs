@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -103,16 +103,30 @@ namespace MyDeck
 
         static string MonitorName(JsonNode a)
         {
+            // PC 상태 '출력 장치' · '입력 장치' 버튼: 맨 위 제목
+            if (a.Str("type") == "stat" && a.Str("show") is "output" or "input") return a.Str("show") == "output" ? "출력 장치" : "입력 장치";
+            // 컴퓨터 볼륨 · 마이크 볼륨: 지금 쓰는 출력 · 입력 장치 이름 (짧게)
+            if (a.Str("type") == "slider" && a.Str("target") is "" or "output") return DevShort(State.Current["output"]?.GetValue<string>());
+            if (a.Str("type") == "slider" && a.Str("target") == "mic") return DevShort(State.Current["input"]?.GetValue<string>());
             if (a.Str("type") != "slider" || (a.Str("target") != "brightness" && a.Str("target") != "contrast")) return "";
             var mon = a.Str("monitor", "all");
             if (mon == "all" || mon == "") return "";
             return State.Current["monNames"]?[mon]?.GetValue<string>() ?? "";
         }
 
+        /// "스피커(2- Razer BlackShark V2 Pro)" → "Razer BlackShark V2 Pro" (웹 devShort와 같게, 18자까지)
+        internal static string DevShort(string n)
+        {
+            n ??= "";
+            var m = System.Text.RegularExpressions.Regex.Match(n, @"\((?:\d+-\s*)?(.+)\)\s*$");
+            var s = m.Success ? m.Groups[1].Value : n;
+            return s.Length > 18 ? s.Substring(0, 18) : s;
+        }
+
         string StateSig()
         {
             var r = Resolve();
-            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}|{Labels.ClockSig(A)}";
+            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.Current["cur"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}|{Labels.ClockSig(A)}";
         }
         string _stSig;
         double _builtSize = -1;
@@ -129,7 +143,7 @@ namespace MyDeck
         static bool Light(WM.Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255 > 0.62;
 
         // ---------- 만들어 둔 모양 ----------
-        bool _off, _transparent, _cover, _liquid, _neon, _frost, _runDot;
+        bool _off, _transparent, _cover, _liquid, _neon, _frost, _runDot, _curDev;
         // 37번 새 효과: 리빌·토널·앰비언트 (리퀴드는 _liquid), 빛 따라가기·누른 자리
         bool _reveal, _tonal, _amb;
         float _imgOp = 1;
@@ -245,6 +259,7 @@ namespace MyDeck
             var bg = ((WM.SolidColorBrush)DeckWindow.Hex(_transparent ? Defaults.KeyColor : color)).Color;
             _bgA = Math.Clamp(b.Int("bgOpacity", 100), 0, 100) / 100.0;
             _runDot = State.Current["run"]?[b.Str("id")] != null;
+            _curDev = State.Current["cur"]?[b.Str("id")] != null;   // 지금 쓰는 출력 · 입력 장치
 
             // ---- 꾸미기 ----
             string fx = b.Str("fx"); if (fx == "shine") fx = "soft";   // 반짝임은 없앰 → 부드러움으로
@@ -559,7 +574,9 @@ namespace MyDeck
             }
 
             var monName = MonitorName(A);
-            if (monName != "" && s >= 48)
+            bool hasMon = monName != "" && s >= 48;
+            double monTop = hasMon ? s * 0.15 : 0;   // 맨 위 작은 글씨 몫: 아이콘 · 이름은 그 아래 칸에서 가운데
+            if (hasMon)
             {
                 var f = Gpu.Fmt(family, (float)Math.Clamp(s * 0.095, 7, 12), 400);
                 var l = Gpu.DW.CreateTextLayout(monName, f, s - 8, 100);
@@ -587,7 +604,7 @@ namespace MyDeck
             }
 
             bool stacked = showLabel && labelPos == "below" && !_cover;
-            double isz = stacked ? s * 0.38 : s * 0.5;
+            double isz = stacked ? s * (hasMon ? 0.31 : 0.38) : s * (hasMon ? 0.42 : 0.5);
             Content ic = null; double icH = 0;
             if (!_cover)
             {
@@ -595,7 +612,7 @@ namespace MyDeck
                 {
                     var c = imgC;
                     {
-                        double box = stacked ? s * 0.46 : s * 0.66;
+                        double box = stacked ? s * (hasMon ? 0.38 : 0.46) : s * (hasMon ? 0.56 : 0.66);
                         var src = c.Anim?.frames[0] ?? c.Still;
                         double sw = src?.PixelWidth ?? 1, shh = src?.PixelHeight ?? 1, k = Math.Min(box / sw, box / shh);
                         double dw = sw * k, dh = shh * k;
@@ -628,15 +645,15 @@ namespace MyDeck
             {
                 var t = MakeLabel(s - 8);
                 var m = t.Layout.Metrics;
-                double gapY = ic != null ? s * 0.06 : 0;
+                double gapY = ic != null ? s * (hasMon ? 0.04 : 0.06) : 0;
                 double total = icH + gapY + m.Height;
-                double y0 = (s - total) / 2;
+                double y0 = monTop + Math.Max(0, (s - monTop - total) / 2);
                 if (ic != null) Put(ic, (s - icH) / 2, y0);
                 t.At = new Vector2(4, (float)(y0 + icH + gapY));
                 _content.Add(t);
                 return;
             }
-            if (ic != null) Put(ic, (s - icH) / 2, (s - icH) / 2);
+            if (ic != null) Put(ic, (s - icH) / 2, monTop + (s - monTop - icH) / 2);
             if (showLabel)
             {
                 if (labelPos == "free")
@@ -651,7 +668,7 @@ namespace MyDeck
                 {
                     var t = MakeLabel(s - 8);
                     var m = t.Layout.Metrics;
-                    double y = labelPos == "top" ? s * 0.07 : labelPos == "middle" ? (s - m.Height) / 2 : s - s * 0.07 - m.Height;
+                    double y = labelPos == "top" ? monTop + s * 0.07 : labelPos == "middle" ? monTop + (s - monTop - m.Height) / 2 : s - s * 0.07 - m.Height;
                     t.At = new Vector2(4, (float)y);
                     _content.Add(t);
                 }
@@ -1136,6 +1153,19 @@ namespace MyDeck
             if (_runDot) ctx.FillEllipse(new Ellipse(new Vector2(s - s * 0.08f - 3.5f, s * 0.08f + 3.5f), 3.5f, 3.5f), w.Solid(Gpu.C("#3fbf6a")));
             DrawBox(ctx, _edge, rr, now);
             if (_shade is { } sh) ctx.FillRectangle(rect, w.Solid(sh));
+            if (_curDev)
+            {
+                // 지금 쓰는 장치: 파란 테두리 + 안쪽 빛 + 왼쪽 위 점 (색 · 그림 · 리퀴드 위에 그려서 늘 보임)
+                var cb = Gpu.C("#4da3ff");
+                for (int i = 0; i < 4; i++)
+                {
+                    float ins = 1.25f + i * 2.2f; var gb = w.Solid(new Color4(cb.R, cb.G, cb.B, i == 0 ? 1f : 0.32f / i));
+                    ctx.DrawRoundedRectangle(new RoundedRectangle(new RectF(ins, ins, s - ins * 2, s - ins * 2), Math.Max(0, rad - ins), Math.Max(0, rad - ins)), gb, i == 0 ? 2.5f : 2.2f);
+                }
+                var dc = new Vector2(s * 0.07f + 4.5f, s * 0.07f + 4.5f);
+                ctx.FillEllipse(new Ellipse(dc, 6.5f, 6.5f), w.Solid(new Color4(0, 0, 0, 0.55f)));
+                ctx.FillEllipse(new Ellipse(dc, 4.5f, 4.5f), w.Solid(cb));
+            }
             double ro = _ring.Get(now);
             if (ro > 0.001)
             {

@@ -85,6 +85,7 @@ namespace MyDeck
                 Log.Write($"LAN 접속 불가 (폰 연결 설정 필요): {e.Message}");
             }
             Log.Write($"서버 시작 :{Port} lan={LanEnabled}");
+            BigCursor.Startup();   // 트랙패드 큰 커서가 남아 있으면 되돌림
             new Thread(Loop) { IsBackground = true, Name = "http" }.Start();
         }
 
@@ -195,6 +196,17 @@ namespace MyDeck
                 var o = rq.Headers["Origin"] ?? "";
                 if (!r.Local || !rq.IsWebSocketRequest || (o != "" && !o.StartsWith("chrome-extension://"))) { Send(ctx, 403, new JsonObject { ["error"] = "forbidden" }); return; }
                 Site.Accept(ctx).GetAwaiter().GetResult();
+                return;
+            }
+
+            // 폰 · 아이패드 트랙패드 (웹소켓): 로그인한 기기, 이 페이지에서 연 것만
+            if (r.Path == "/api/pad/ws")
+            {
+                var o = rq.Headers["Origin"];
+                var hn = r.Funnel ? rq.Headers["X-Forwarded-Host"] ?? "" : rq.UserHostName;
+                bool ok = o != null && Uri.TryCreate(o, UriKind.Absolute, out var pu) && string.Equals(pu.Authority, hn, StringComparison.OrdinalIgnoreCase);
+                if (!rq.IsWebSocketRequest || !r.Authed || !ok) { Send(ctx, 403, new JsonObject { ["error"] = "forbidden" }); return; }
+                Pad.Accept(ctx).GetAwaiter().GetResult();
                 return;
             }
 

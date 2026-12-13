@@ -148,6 +148,8 @@ namespace MyDeck
         }
 
         static readonly Dictionary<int, (int dpi, int hz)> _last = new();
+        static readonly Dictionary<int, int> _lastHz = new();
+        static readonly HashSet<int> _c0 = new();   // 0x00/0xC0(8000Hz 방식)이 되는 장치: 0x00/0x85로 안 넘어감
         static void Refresh()
         {
             JsonObject m = null, k = null;
@@ -156,7 +158,9 @@ namespace MyDeck
             {
                 bool mouse = pid < 0x0200, kbd = pid >= 0x0200 && pid < 0x0300;
                 if ((mouse && m != null) || (kbd && k != null) || (!mouse && !kbd)) continue;
-                int hz = Poll(path);
+                int hz = Poll(path, pid);
+                if (hz < 0 && _lastHz.TryGetValue(pid, out var lh)) hz = lh;   // 응답이 섞여 못 읽음: 마지막 정상 값
+                else if (hz > 0) _lastHz[pid] = hz;
                 var o = new JsonObject { ["name"] = name, ["hz"] = hz };
                 if (mouse)
                 {
@@ -177,12 +181,14 @@ namespace MyDeck
             if (_mUsed)
             {
                 try { foreach (var x in Logi.Read()) mice.Add((x.Key, x.Name, x.Dpi, x.Hz, false)); } catch { }
-                // 가장 최근에 움직인 마우스를 보여 줌. 폴링은 잰 값 먼저, 아직 못 쟀으면 제조사 값
+                // 가장 최근에 움직인 마우스를 보여 줌. 폴링은 제조사에 물은 값 먼저 (레이저 · 로지텍)
+                // 잰 값은 물을 수 없는 마우스에만: 윈도우가 뒤에 있는 프로그램엔 신호를 125Hz쯤으로 줄여 주므로 125 이하는 안 믿음
                 var cur = MouseRate.Current();
                 var v = cur is { } c ? mice.Find(x => x.key == c.key) : default;
                 if (cur is { } cc)
                 {
-                    m = new JsonObject { ["name"] = v.name ?? (cc.name.Length > 0 ? cc.name : "마우스"), ["dpi"] = v.name != null ? v.dpi : -2, ["hz"] = cc.hz > 0 ? cc.hz : v.name != null ? v.hz : -1 };
+                    int hz = v.name != null && v.hz > 0 ? v.hz : cc.hz > 125 ? cc.hz : -1;
+                    m = new JsonObject { ["name"] = v.name ?? (cc.name.Length > 0 ? cc.name : "마우스"), ["dpi"] = v.name != null ? v.dpi : -2, ["hz"] = hz };
                     if (v.sleep) m["sleep"] = true;
                 }
                 else if (mice.Count > 0) { var f0 = mice[0]; m = new JsonObject { ["name"] = f0.name, ["dpi"] = f0.dpi, ["hz"] = f0.hz }; }
@@ -193,11 +199,15 @@ namespace MyDeck
         }
 
         /// 폴링: 8000Hz까지 되는 장치는 0x00/0xC0, 아니면 0x00/0x85
-        static int Poll(string path)
+        static int Poll(string path, int pid)
         {
             var r = Cmd(path, 0x00, 0xC0, 0x01);
             if (r != null && r[1] == 2)
+            {
+                _c0.Add(pid);
                 switch (r[10]) { case 0x01: return 8000; case 0x02: return 4000; case 0x04: return 2000; case 0x08: return 1000; case 0x10: return 500; case 0x40: return 125; }
+            }
+            if (_c0.Contains(pid)) return -1;   // 8000Hz 방식 장치인데 이번엔 응답이 섞임
             r = Cmd(path, 0x00, 0x85, 0x01);
             if (r != null && r[1] == 2)
                 switch (r[9]) { case 0x01: return 1000; case 0x02: return 500; case 0x08: return 125; }

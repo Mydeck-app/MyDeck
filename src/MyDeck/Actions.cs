@@ -33,6 +33,7 @@ namespace MyDeck
                     }
                     return Input.SendHotkey(a.Str("keys"));
                 case "text": return TextAction(a);
+                case "trackpad": return "트랙패드는 폰 · 태블릿에서";
                 case "url": return OpenUrl(a);
                 case "media": return Media(a.Str("what", "playpause"));
                 case "audioOut": return Audio.SetOutput(a.Str("device"));
@@ -324,6 +325,7 @@ namespace MyDeck
                 ["semicolon"] = 0xBA, ["slash"] = 0xBF, ["backslash"] = 0xDC, ["quote"] = 0xDE, ["backquote"] = 0xC0,
                 ["bracketleft"] = 0xDB, ["bracketright"] = 0xDD, ["hangul"] = 0x15, ["hanja"] = 0x19,
                 ["numadd"] = 0x6B, ["numsub"] = 0x6D, ["nummul"] = 0x6A, ["numdiv"] = 0x6F, ["numdot"] = 0x6E,
+                ["xbutton1"] = 0x05, ["xbutton2"] = 0x06,   // 마우스 옆 버튼 (뒤로 · 앞으로)
             };
             for (int i = 0; i < 26; i++) d[((char)('a' + i)).ToString()] = 0x41 + i;
             for (int i = 0; i < 10; i++) { d[i.ToString()] = 0x30 + i; d["num" + i] = 0x60 + i; }
@@ -354,6 +356,8 @@ namespace MyDeck
 
         static INPUT Key(int vk, bool up)
         {
+            if (vk is 0x05 or 0x06)   // 마우스 옆 버튼: 키 대신 마우스 신호
+                return new INPUT { type = 0, u = new UNION { mi = new MOUSEINPUT { mouseData = vk == 0x05 ? 1u : 2u, dwFlags = up ? 0x100u : 0x80u } } };
             var f = up ? KEYUP : 0;
             if (Extended.Contains(vk)) f |= EXT;
             return new INPUT { type = 1, u = new UNION { ki = new KEYBDINPUT { wVk = (ushort)vk, wScan = (ushort)MapVirtualKeyW((uint)vk, 0), dwFlags = f } } };

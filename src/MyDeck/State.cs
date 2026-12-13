@@ -131,7 +131,8 @@ namespace MyDeck
             var mons = needDisplay ? Display.List() : new List<Display.Mon>();
             var mvs = Mv.Current();
 
-            var on = new JsonObject(); var off = new JsonObject(); var run = new JsonObject();
+            var on = new JsonObject(); var off = new JsonObject(); var run = new JsonObject(); var cur = new JsonObject();
+            static bool Has(string now, string dev) => dev != "" && now.IndexOf(dev, StringComparison.OrdinalIgnoreCase) >= 0;
             foreach (var k in keys)
             {
                 var id = k.Str("id");
@@ -151,6 +152,9 @@ namespace MyDeck
                     var pn = Proc(a.Str("process") != "" ? a.Str("process") : a.Str("path"));
                     if (pn != "" && _procs.Contains(pn)) run[id] = true;
                 }
+                // 지금 쓰는 출력 · 입력 장치 전환 버튼 → 따로 표시 (색 · 그림과 상관없이 보이게)
+                var at0 = a.Str("type");
+                if ((at0 == "audioOut" && Has(output, a.Str("device"))) || (at0 == "audioIn" && Has(input, a.Str("device")))) cur[id] = true;
                 var st = k["state"];
                 var src = st.Str("source", "none");
                 bool v;
@@ -190,7 +194,7 @@ namespace MyDeck
             var obj = new JsonObject
             {
                 ["vol"] = vol, ["micVol"] = micVol, ["rgbNow"] = Rgb.Now, ["outMuted"] = outMuted, ["micMuted"] = micMuted, ["output"] = output, ["input"] = input, ["outKind"] = outKind,
-                ["on"] = on, ["off"] = off, ["run"] = run, ["active"] = active, ["fg"] = fg,
+                ["on"] = on, ["off"] = off, ["run"] = run, ["cur"] = cur, ["active"] = active, ["fg"] = fg,
             };
             if (needDisplay) { try { obj["mon"] = Display.Snapshot(); } catch { } }
             if (needScreen) { try { obj["screen"] = MonitorActions.ScreenSnapshot(); } catch { } }

@@ -41,6 +41,7 @@ const TYPES = {
   url: { name: '웹사이트', fields: [['url', '주소', 'text', 'https://'], ['background', '브라우저를 열지 않고 요청만 보내기 (웹훅)', 'check']] },
   hotkey: { name: '단축키', fields: [['keys', '단축키', 'keys', 'ctrl+shift+m'], ['preset', '자주 쓰는 단축키', 'hotpreset']],
     hint: '연속 입력: <code>ctrl+k, ctrl+c</code><br>PC 버튼판은 포커스를 가져가지 않음 (사용 중인 창에 입력)' },
+  trackpad: { name: '트랙패드', fields: [['sens', '속도', 'select', [['0.7', '느리게'], ['1', '보통'], ['1.4', '빠르게'], ['1.9', '아주 빠르게']]]], hint: '폰 · 태블릿에서 누르면 화면 전체가 PC 트랙패드' },
   text: { name: '텍스트', fields: [['text', '입력할 내용', 'textarea', ''], ['mode', '입력 방식', 'select', [['type', '한 글자씩 입력'], ['paste', '붙여넣기']]],
     ['enter', '끝나면 Enter 누르기', 'check']] },
   media: { name: '멀티미디어', fields: [['what', '', 'select', [['playpause', '재생 / 일시정지'], ['next', '다음 곡'], ['prev', '이전 곡'],
@@ -1237,7 +1238,13 @@ function hsl2hex(h, s, l) {
   const f = t => { if (t < 0) t += 1; if (t > 1) t -= 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
   return '#' + [f(h + 1 / 3), f(h), f(h - 1 / 3)].map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 }
-function keyHTML(k, o = {}) {
+// 아이폰 '톡': 버튼 위에 거의 안 보이는 스위치를 겹쳐 손가락이 직접 누르게 (코드로 누르면 안 울림)
+// 스위치를 누른 click은 버튼까지 올라가서 원래 동작도 그대로. 누르기 · 길게 · 끌기는 pointer 이벤트라 영향 없음
+const HAP_IN = '<input class="hapin" type="checkbox" switch tabindex="-1" aria-hidden="true">';
+const hapIn = () => isIPhone && hapticOn() ? HAP_IN : '';
+const withHap = h => { const x = hapIn(); return x ? h.replace(/<\/button>\s*$/, x + '</button>') : h; };
+function keyHTML(k, o = {}) { return withHap(keyHTML0(k, o)); }
+function keyHTML0(k, o = {}) {
   const L = look(k, o.forceOn);
   const G = S.cfg.settings;
   // 화면 설정의 아이콘·폰트·그림·버튼 불투명도 (이 기기의 모든 버튼에 곱함)
@@ -1266,7 +1273,11 @@ function keyHTML(k, o = {}) {
     (lp === 'free' ? `;--lx:${k.labelX ?? 50}%;--ly:${k.labelY ?? 50}%` : '') + D.vars;
   // 모든 모니터를 같이 바꾸는 밝기·명암 버튼은 이름 앞에 '전체' (모니터별 버튼과 헷갈리지 않게)
   if (isSlider(k) && ['brightness', 'contrast'].includes(k.action.target) && (!k.action.monitor || k.action.monitor === 'all') && L.label && !String(L.label).startsWith('전체')) L.label = '전체 ' + L.label;
-  const mon = isSlider(k) && ['brightness', 'contrast'].includes(k.action.target) && k.action.monitor && k.action.monitor !== 'all' ? S.state.monNames?.[k.action.monitor] || '' : '';
+  // 맨 위 작은 글씨: 밝기 · 명암은 모니터 이름, 컴퓨터 볼륨 · 마이크 볼륨은 지금 쓰는 장치 이름
+  const mon = k.action?.type === 'stat' && ['output', 'input'].includes(k.action.show) ? (k.action.show === 'output' ? '출력 장치' : '입력 장치')
+    : isSlider(k) && ['', 'output'].includes(k.action.target || '') ? devShort(S.state.output || '')
+    : isSlider(k) && k.action.target === 'mic' ? devShort(S.state.input || '')
+    : isSlider(k) && ['brightness', 'contrast'].includes(k.action.target) && k.action.monitor && k.action.monitor !== 'all' ? S.state.monNames?.[k.action.monitor] || '' : '';
   const meter = meterOf(k);
   // 게이지 색: 그 자리 배경에서 잘 보이는 색 (글자 자동 색과 같은 계산)
   const gcol = (isSlider(k) || meter > 0) ? autoText(backdrop(k, L, clear, bgA, mo, o, [0.05, 0.95, 0.3, 0.95])).fg : '';
@@ -1295,15 +1306,16 @@ function keyHTML(k, o = {}) {
     const cc = autoOn ? cellCol : () => '';
     return `<button class="${cls} ${D.cls} statk ${rows.length <= 3 ? 'rows3' : ''}" ${attrs0(k, o)} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${fill}<span class="stats">${ttl ? `<em${cc([0.06, 0.94, 0.06, 0.18])}>${esc(ttl)}</em>` : ''}${rows.map(([n, v], i) => `<i${cc([0.06, 0.38, top + rh * i, top + rh * (i + 1)])}>${n}</i><b${cc([0.4, 0.94, top + rh * i, top + rh * (i + 1)])}>${esc(v)}</b>`).join('')}</span>${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
   }
-  const run = !o.preview && S.state.run?.[k.id] ? '<span class="run"></span>' : '';
+  const run = (!o.preview && S.state.run?.[k.id] ? '<span class="run"></span>' : '') + (!o.preview && S.state.cur?.[k.id] ? '<span class="curk"></span>' : '');
   const attrs = attrs0(k, o);
   // 리퀴드: 가장자리가 버튼 주변 배경(.klq)과 안 그림(.ico)을 바깥쪽에서 끌어와 휘어 보여 줌 (lqPlace가 필터를 붙임) + 빛을 따라가는 반사
   const fxn = k.fx || '';
   const lq = fxn === 'liquid' ? '<canvas class="klq"></canvas>' : '';
   const spec = fxn === 'liquid' || fxn === 'reveal' ? '<span class="kspec"></span>' : '';
-  return `<button class="${cls} ${D.cls}" ${attrs} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${lq}${fill}${ico ? `<span class="ico">${ico}</span>` : ''}${cover ? '<span class="kup"></span>' : ''}${spec}${showLabel ? `<span class="lbl">${esc(L.label)}</span>` : ''}${run}${mon ? `<span class="mname"${autoOn ? cellCol([0.08, 0.92, 0.02, 0.16]) : ''}>${esc(mon)}</span>` : ''}${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
+  return `<button class="${cls} ${D.cls}${mon ? ' hasmon' : ''}" ${attrs} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${lq}${fill}${ico ? `<span class="ico">${ico}</span>` : ''}${cover ? '<span class="kup"></span>' : ''}${spec}${showLabel ? `<span class="lbl">${esc(L.label)}</span>` : ''}${run}${mon ? `<span class="mname"${autoOn ? cellCol([0.08, 0.92, 0.02, 0.16]) : ''}>${esc(mon)}</span>` : ''}${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
 }
-function navKeyHTML(kind) {
+function navKeyHTML(kind) { return withHap(navKeyHTML0(kind)); }
+function navKeyHTML0(kind) {
   const showLabel = S.cfg.settings.showLabels !== false;
   if (kind === 'back') return `<button class="key back ${showLabel ? '' : 'nolabel'}" data-pos="-1" data-nav="back" style="--fg:#f0f0f0"><span class="ico">${svg('arrow-left', 1.8)}</span>${showLabel ? '<span class="lbl">뒤로</span>' : ''}</button>`;
   const prev = kind === 'prev', dim = prev ? S.sub <= 0 : S.sub >= S.subPages - 1;
@@ -1722,6 +1734,7 @@ function bindViewer(grid) {
     const nav = e.target.closest('[data-nav]');
     if (nav) {
       if (held) return;
+      haptic();
       if (nav.dataset.nav === 'back') { S.folders.pop(); S.sub = 0; return render(); }
       return flipSub(nav.dataset.nav === 'next' ? 1 : -1);
     }
@@ -1731,6 +1744,7 @@ function bindViewer(grid) {
     if (!k) return;
     if (S.state.off?.[k.id]) return toast('연결 안 됨', true);
     if (isClock(k) && !hasDouble(k) && !k.logic?.hold) return;   // 시계 · 달력은 보기만
+    haptic();
     if (hasDouble(k)) {
       if (dbl && dbl.id === k.id) { clearTimeout(dbl.t); dbl = null; return doPress(el, k, 'double'); }
       dbl = { id: k.id, t: setTimeout(() => { dbl = null; doPress(el, k, 'press'); }, 280) };
@@ -2273,6 +2287,73 @@ function bindSwipe(area) {
   }, { passive: false });
 }
 
+// ---------------- '톡' 진동 (폰) ----------------
+// 안드로이드: navigator.vibrate. 아이폰(웹엔 진동 API 없음): 숨긴 스위치(<input switch>)를 손가락 이벤트 안에서 눌러 시스템 '톡'을 냄 (iOS 18 이상)
+// 손가락 이벤트(눌림 · 뗌 · click) 안에서 불러야 울림. 타이머 안에선 아이폰은 안 울림. 기기마다 설정 › 버튼판 '진동'으로 끔
+const hapticOn = () => localStorage.getItem('deck.haptic') !== '0';
+const isIPhone = /iPhone|iPod/.test(navigator.userAgent);
+let hapEl = null;
+function haptic(ms = 8) {
+  if (!hapticOn()) return;
+  if (navigator.vibrate) { try { navigator.vibrate(ms); } catch (_) { } return; }
+  if (!isIPhone) return;
+  if (!hapEl) {
+    hapEl = document.createElement('label');
+    hapEl.setAttribute('aria-hidden', 'true');
+    hapEl.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;z-index:-1';
+    hapEl.innerHTML = '<input type="checkbox" switch tabindex="-1" style="pointer-events:none">';
+    document.body.appendChild(hapEl);
+  }
+  try { hapEl.click(); } catch (_) { }
+}
+// 아이폰: 겹친 스위치를 누른 click은 여기서 막고 그 버튼에 같은 click을 다시 보냄 (각 버튼 처리는 e.target이 버튼인 것처럼)
+// 스위치가 켜지고 꺼지는 건 그대로라 '톡'은 남
+addEventListener('click', e => {
+  const t = e.target;
+  if (t?.classList?.contains('hapin') && e.isTrusted) {
+    e.stopPropagation();
+    const host = t.parentElement;
+    if (host) host.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, detail: e.detail }));
+  }
+}, true);
+// 아이폰 스위치는 밀어도 켜지고 꺼짐(→ '톡'): 손가락을 끄는 곳(버튼판 버튼 · 트랙패드, 스크롤 없는 곳)에선 끄는 동안 스위치가 못 받게
+// 움직임을 막으면 스위치 자체 처리가 안 돌고, 손가락 처리(pointer)는 그대로. 움직였으면 뗄 때도 막음 → 톡(누르기)에서만 울림
+let hapT = null;
+const hapDragZone = t => t?.classList?.contains('hapin') && !!t.closest('.key, .tpad');
+addEventListener('touchstart', e => { const p = e.touches[0]; hapT = hapDragZone(e.target) && p ? { x: p.clientX, y: p.clientY, moved: false } : null; }, { passive: true, capture: true });
+addEventListener('touchmove', e => {
+  if (!hapT || !hapDragZone(e.target)) return;
+  const p = e.touches[0];
+  if (p && Math.hypot(p.clientX - hapT.x, p.clientY - hapT.y) > 8) hapT.moved = true;
+  if (e.cancelable) e.preventDefault();
+}, { passive: false, capture: true });
+addEventListener('touchend', e => { if (hapT?.moved && hapDragZone(e.target) && e.cancelable) e.preventDefault(); if (!e.touches.length) hapT = null; }, { passive: false, capture: true });
+// 아이폰 + 진동 켬: 누를 수 있는 것(버튼 등)에 스위치를 저절로 겹침 (새로 생기는 것도). 입력칸 · 고르기 · 슬라이더는 빼고
+const HAP_SEL = 'button, [role="button"], a[href], summary, .pitem';
+function hapCover(root) {
+  if (!isIPhone || !hapticOn()) return;
+  const list = root.matches?.(HAP_SEL) ? [root] : [];
+  if (root.querySelectorAll) list.push(...root.querySelectorAll(HAP_SEL));
+  for (const b of list) {
+    if (b.disabled || b.querySelector(':scope > .hapin') || b.closest('.hapin') || b.classList.contains('tp-b')) continue;
+    if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
+    b.insertAdjacentHTML('beforeend', HAP_IN);
+  }
+}
+if (isIPhone) {
+  const mo = new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.classList.contains('hapin')) hapCover(n); });
+  addEventListener('DOMContentLoaded', () => { hapCover(document.body); mo.observe(document.body, { childList: true, subtree: true }); });
+  if (document.body) { hapCover(document.body); mo.observe(document.body, { childList: true, subtree: true }); }
+}
+// 안드로이드 등: 버튼 · 스위치 · 고르기를 누를 때 '톡' (버튼판 보기의 버튼은 따로)
+addEventListener('click', e => {
+  if (!e.isTrusted || e.target === hapEl || hapEl?.contains(e.target) || e.target.classList?.contains('hapin')) return;
+  const t = e.target.closest('button, label, select, input[type=checkbox], input[type=radio], .sw, .bsq, .fxsq, [data-act], [data-pick]');
+  if (!t || t.closest('.tpad')) return;
+  if (!S.edit && !S.setView && t.closest('.grid .key, .grid [data-nav]')) return;
+  haptic();
+}, true);
+
 async function doPress(el, k, how, secs) {
   const a = how === 'press' ? (k.state && S.state.on?.[k.id] && k.state.action?.type && k.state.action.type !== 'none' ? k.state.action : k.action) : k.logic?.[how] || (how === 'hold' ? k.action : null);
   if (!a) return;
@@ -2280,6 +2361,7 @@ async function doPress(el, k, how, secs) {
     if (a.type === 'folder' && !k.id.startsWith('__')) { S.folders.push(k.id); S.sub = 0; return render(); }
     if (a.type === 'nav') { if (a.to === 'next') flipSub(1); else if (a.to === 'prev') flipSub(-1); else { S.page = Math.max(0, Math.min((prof()?.pages.length || 1) - 1, (+a.page || 1) - 1)); S.folders = []; render(); } return; }
     if (a.type === 'pageIndicator' || a.type === 'none') return;
+    if (a.type === 'trackpad') return openTrackpad(k);
     if (a.type === 'rgb' && a.mode === 'pick') return openColorPicker();
     if (a.type === 'timer' && how === 'press' && !secs && timerPick(a) && timerIdle(k)) return openTimerPick(el, k);
   }
@@ -2291,6 +2373,402 @@ async function doPress(el, k, how, secs) {
     if (a.type === 'profile') load();
   } catch (e) { flash(el, false); if (e.status !== 401) toast(e.data?.message || e.message || 'PC 연결 실패', true); }
   finally { el.classList.remove('busy'); }
+}
+// ---------------- 트랙패드 (폰 · 태블릿 → PC 마우스) ----------------
+// 두 가지: ⓑ 리모컨(PC 모니터를 보면서 폰은 트랙패드만) · ⓐ 화면 보기(폰에 PC 화면, 커서는 늘 가운데, 화면 끝에선 화면이 멈추고 커서만)
+// 손가락: 한 손가락 이동 · 톡 왼쪽 클릭 · 톡 뒤 바로 끌기 드래그 · 길게 누른 채 끌기 드래그
+//  두 손가락 밀기 스크롤(튕기면 관성) · 두 손가락 톡 오른쪽 클릭 · 두 손가락 좌우 튕기기 뒤로/앞으로 · (화면 보기) 벌리기/오므리기 확대
+//  세 손가락 톡 가운데 클릭 · 좌우 앱 전환 · 위 작업 보기 · 아래 바탕화면 / 네 손가락 톡 · 위 작업 보기 · 좌우 데스크톱 전환 · 아래 바탕화면
+//  두 손가락 이상 동작은 손가락을 다 뗄 때까지 이어짐 (먼저 뗀 뒤 남은 손가락은 무시, 튕김 속도는 첫 손가락이 떨어지기 전 움직임으로)
+// 아래: 내 버튼 줄(좌우로 끌면 룰렛처럼 돌고 튕기면 관성) + 왼쪽 · 오른쪽 클릭 버튼(고정, 누른 채 다른 손가락으로 끌면 드래그)
+// 손가락 움직임은 웹소켓으로 PC에 바로 (Pad.cs → SendInput). 만지는 동안 PC 커서가 커짐 (손 떼고 2.5초 뒤 원래대로)
+const NO_PAD = ['folder', 'nav', 'trackpad', 'pageIndicator', 'none'];
+function openTrackpad(k) {
+  if ($('.tpad')) return;
+  // 감도: 기기마다 저장 (트랙패드 안 '설정'에서). 처음엔 버튼 편집의 '속도'
+  const P = (() => { let j = {}; try { j = JSON.parse(localStorage.getItem('deck.pad') || '{}'); } catch (_) { } return { sens: +j.sens || Math.max(0.3, Math.min(3, +k.action?.sens || 1)), acc: j.acc ?? 1, scr: +j.scr || 2.5 }; })();
+  // 버튼 줄: 트랙패드 버튼에 고른 목록(action.padKeys, 순서대로)이 있으면 그것, 없으면 지금 페이지 버튼
+  const padOk = x => x && !NO_PAD.includes(x.action?.type) && !isSlider(x) && !String(x.id).startsWith('__');
+  const pool = (() => { const seen = new Set(), out = []; for (const pg of prof()?.pages || []) for (const x of allKeysIn(pg)) if (padOk(x) && !seen.has(x.id)) { seen.add(x.id); out.push(x); } return out; })();
+  const liveK = () => pool.find(x => x.id === k.id) || (prof()?.pages || []).flatMap(pg => allKeysIn(pg)).find(x => x.id === k.id) || k;
+  const pickMine = () => { const ids = liveK().action?.padKeys; return Array.isArray(ids) ? ids.map(id => pool.find(x => x.id === id)).filter(Boolean) : keyEntries(contOf()).map(x => x[1]).filter(padOk); };
+  let mine = pickMine();
+  const o = document.createElement('div');
+  o.className = 'tpad';
+  o.innerHTML = `<div class="tp-area"><canvas class="tp-cv"></canvas>${hapIn()}
+      <div class="tp-top"><span class="tp-dot"></span><div class="tp-rng"></div><span class="tp-sp"></span>
+        <button class="tp-v" aria-label="화면 보기">${svg('monitor', 2)}</button><button class="tp-x" aria-label="닫기">${svg('close', 2)}</button></div></div>
+    <div class="tp-bar"><div class="tp-wheel"><div class="tp-track"></div></div>
+      <div class="tp-btns"><button class="tp-b" data-b="l">${hapIn()}</button><button class="tp-b" data-b="r">${hapIn()}</button></div></div>`;
+  document.body.appendChild(o);
+  const area = $('.tp-area', o), dot = $('.tp-dot', o), cv = $('.tp-cv', o), rng = $('.tp-rng', o);
+  let closed = false;
+  const now = () => performance.now();
+
+  // ---- 연결: 끊기면 1초 뒤 다시 ----
+  let ws = null, q = [];
+  const open = () => {
+    if (closed) return;
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/pad/ws');
+    ws.binaryType = 'blob';
+    ws.onopen = () => { dot.classList.add('on'); if (q.length) { ws.send(q.join('\n')); q = []; } req = null; ws.send('M'); };   // 모니터 목록이 오면 화면 보기 · 가두기 다시
+    ws.onclose = () => { dot.classList.remove('on'); if (!closed) setTimeout(open, 1000); };
+    ws.onerror = () => { };
+    ws.onmessage = e => { if (typeof e.data === 'string') onText(e.data); else onFrame(e.data); };
+  };
+  const send = m => { if (ws?.readyState === 1) ws.send(m); else if (!'mszvar'.includes(m[0])) q.push(m); };   // 이동 · 화면 보기 · 가두기는 다시 이어질 때 새로
+  let zAt = 0;
+  const touchBig = () => { if (now() - zAt > 400) { zAt = now(); send('z'); } };   // PC 커서 크게 (만지는 동안)
+
+  // ---- 움직임: 한 장면에 한 번만 모아서 보냄 (소수점은 남겨 뒀다가 다음에) ----
+  let mx = 0, my = 0, sx = 0, sy = 0, raf = 0;
+  const flush = () => {
+    raf = 0;
+    const ix = Math.trunc(mx), iy = Math.trunc(my), jx = Math.trunc(sx), jy = Math.trunc(sy);
+    mx -= ix; my -= iy; sx -= jx; sy -= jy;
+    if (ix || iy) send(`m,${ix},${iy}`);
+    if (jx || jy) send(`s,${jx},${jy}`);
+  };
+  const later = () => { if (!raf) raf = requestAnimationFrame(flush); };
+  const scroll = (dx, dy) => { sx -= dx * P.scr; sy += dy * P.scr; later(); };   // 스크롤 배율 (손가락 1px → 휠 P.scr)   // 손가락을 따라 내용이 움직이게
+
+  // ---- 스크롤 관성: 튕기면 더 굴러가다 서서히 멈춤, 손대면 바로 멈춤 ----
+  let inert = 0;
+  const stopInertia = () => { if (inert) cancelAnimationFrame(inert); inert = 0; };
+  const startInertia = (vx, vy) => {
+    stopInertia();
+    if (Math.hypot(vx, vy) < 0.25) return;
+    let t = now();
+    const step = () => {
+      const n = now(), dt = Math.min(40, n - t); t = n;
+      scroll(vx * dt, vy * dt);
+      const f = Math.pow(0.955, dt / 16); vx *= f; vy *= f;
+      inert = Math.hypot(vx, vy) > 0.02 && !closed ? requestAnimationFrame(step) : 0;
+    };
+    inert = requestAnimationFrame(step);
+  };
+
+  // ---- 화면 보기 (ⓐ) ----
+  // PC가 계속 보내 줌 (받은 것 알려 주면 다음 장): 보이는 곳보다 넓게(여유) + 범위 전체 저화질 바탕 → 화면이 움직여도 까만 곳 없이 바로
+  let view = localStorage.getItem('deck.padView') === '1';
+  let mons = [], all = null, range = +(localStorage.getItem('deck.padRange') ?? -1), zoom = 1;
+  let cur = null;                 // PC 커서 자리
+  let frame = null, bg = null;    // 받은 그림 { img, x, y, w, h } (PC 화면 좌표)
+  let req = null;                 // 지금 PC에 달라고 한 영역
+  const R = () => (range >= 0 && mons[range]) || all;
+  const areaSize = () => ({ w: area.clientWidth, h: area.clientHeight });
+  /// 보이는 영역: 커서가 가운데, 범위 끝에선 멈춤 (범위보다 크면 가운데 맞춤)
+  const viewRect = c => {
+    const r = R(); if (!r) return null;
+    const A = areaSize(), s = Math.min(A.w / r.w, A.h / r.h) * zoom, vw = A.w / s, vh = A.h / s;
+    const px = c ? c.x : r.x + r.w / 2, py = c ? c.y : r.y + r.h / 2;
+    const vx = vw >= r.w ? r.x - (vw - r.w) / 2 : Math.max(r.x, Math.min(r.x + r.w - vw, px - vw / 2));
+    const vy = vh >= r.h ? r.y - (vh - r.h) / 2 : Math.max(r.y, Math.min(r.y + r.h - vh, py - vh / 2));
+    return { x: vx, y: vy, w: vw, h: vh, s };
+  };
+  const MARGIN = 0.45;   // 보이는 곳 양옆 · 위아래로 더 받는 몫
+  const want = force => {
+    if (!view || closed || ws?.readyState !== 1) return;
+    const r = R(), v = viewRect(cur); if (!r || !v) return;
+    const rk = `${r.x},${r.y},${r.w},${r.h}`;
+    if (!force && req && req.rk === rk && Math.abs(req.s - v.s) / v.s < 0.2) {
+      const mx = v.w * 0.1, my = v.h * 0.1;   // 받는 영역 안에 아직 여유가 있으면 그대로
+      const ok = (v.x >= req.x + mx || req.x <= r.x) && (v.x + v.w <= req.x + req.w - mx || req.x + req.w >= r.x + r.w)
+        && (v.y >= req.y + my || req.y <= r.y) && (v.y + v.h <= req.y + req.h - my || req.y + req.h >= r.y + r.h);
+      if (ok) return;
+    }
+    const x0 = Math.max(r.x, Math.floor(v.x - v.w * MARGIN)), y0 = Math.max(r.y, Math.floor(v.y - v.h * MARGIN));
+    const x1 = Math.min(r.x + r.w, Math.ceil(v.x + v.w * (1 + MARGIN))), y1 = Math.min(r.y + r.h, Math.ceil(v.y + v.h * (1 + MARGIN)));
+    if (x1 - x0 < 16 || y1 - y0 < 16) return;
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    let ow = Math.min(x1 - x0, Math.round((x1 - x0) * v.s * dpr)), oh = Math.min(y1 - y0, Math.round((y1 - y0) * v.s * dpr));
+    const k = Math.min(1, 2560 / ow, 2560 / oh); ow = Math.round(ow * k); oh = Math.round(oh * k);
+    req = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, s: v.s, rk };
+    send(`v,${x0},${y0},${x1 - x0},${y1 - y0},${ow},${oh},${r.x},${r.y},${r.w},${r.h}`);
+  };
+  /// 고른 모니터 밖으로 커서 못 나가게 (폰에서 보내는 이동만. 전체 · 화면 보기 끄기 · 닫기 · 끊김이면 풀림)
+  const sendClamp = () => { const m = view && range >= 0 && mons[range]; send(m ? `r,${m.x},${m.y},${m.w},${m.h}` : 'r'); };
+  const fitCanvas = () => {
+    const dpr = Math.min(2, devicePixelRatio || 1), A = areaSize();
+    if (cv.width !== Math.round(A.w * dpr) || cv.height !== Math.round(A.h * dpr)) { cv.width = Math.round(A.w * dpr); cv.height = Math.round(A.h * dpr); }
+    return dpr;
+  };
+  const draw = () => {
+    if (!view) return;
+    const dpr = fitCanvas(), ctx = cv.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+    const v = viewRect(cur); if (!v) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingQuality = 'high';
+    for (const f of [bg, frame]) if (f) ctx.drawImage(f.img, (f.x - v.x) * v.s, (f.y - v.y) * v.s, f.w * v.s, f.h * v.s);   // 바탕(흐림) 위에 선명한 것
+    // 커서 (사진에는 커서가 안 찍힘): 흰 화살표 + 검은 테두리
+    if (cur) {
+      const x = (cur.x - v.x) * v.s, y = (cur.y - v.y) * v.s;
+      ctx.save(); ctx.translate(x, y); ctx.scale(1.15, 1.15);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 18); ctx.lineTo(4.5, 14); ctx.lineTo(7.5, 21); ctx.lineTo(10.5, 19.6); ctx.lineTo(7.6, 13); ctx.lineTo(13, 13); ctx.closePath();
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.4; ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+  };
+  let drawQ = 0;
+  const redraw = () => { if (!drawQ) drawQ = requestAnimationFrame(() => { drawQ = 0; draw(); }); };
+  const setCur = (x, y) => { if (cur && cur.x === x && cur.y === y) return; cur = { x, y }; want(); redraw(); };
+  let fseq = 0, fshown = 0;
+  const onFrame = async blob => {
+    const hb = new Int32Array(await blob.slice(0, 28).arrayBuffer());
+    if (hb[6] === 0) send('a');               // 받았다고 (다음 장)
+    if (!view || closed) return;
+    const n = ++fseq;
+    try {
+      const img = await createImageBitmap(blob.slice(28, blob.size, 'image/jpeg'));
+      const fr = { img, x: hb[0], y: hb[1], w: hb[2], h: hb[3] };
+      if (hb[6] === 1) { bg?.img.close?.(); bg = fr; }
+      else if (n > fshown) { fshown = n; frame?.img.close?.(); frame = fr; setCur(hb[4], hb[5]); }
+      else img.close?.();                      // 늦게 풀린 옛 사진
+      redraw();
+    } catch (_) { }
+  };
+  const onText = t => {
+    if (t.startsWith('M,')) {
+      try { const j = JSON.parse(t.slice(2)); mons = j.mons || []; all = j.all; } catch (_) { }
+      if (range >= mons.length) range = -1;
+      drawRange(); sendClamp(); want(true);
+    } else if (t.startsWith('c,')) { const p = t.split(','); setCur(+p[1], +p[2]); }
+  };
+  const drawRange = () => {
+    rng.innerHTML = view && mons.length > 1 ? mons.map((m, i) => `<button data-r="${i}" class="${range === i ? 'on' : ''}">${m.n || i + 1}번</button>`).join('') + `<button data-r="-1" class="${range < 0 ? 'on' : ''}">전체</button>` : '';
+  };
+  rng.addEventListener('click', e => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    range = +b.dataset.r; zoom = 1; localStorage.setItem('deck.padRange', range); drawRange();
+    const m = mons[range]; if (m) { send(`g,${Math.round(m.x + m.w / 2)},${Math.round(m.y + m.h / 2)}`); cur = { x: m.x + m.w / 2, y: m.y + m.h / 2 }; }   // 커서도 그 모니터로
+    sendClamp(); draw(); want(true);
+  });
+  const setView = v => {
+    view = v; localStorage.setItem('deck.padView', v ? '1' : '0');
+    o.classList.toggle('viewing', v); $('.tp-v', o).classList.toggle('on', v);
+    drawRange(); sendClamp();
+    if (v) { draw(); want(true); }
+    else { send('v'); frame?.img.close?.(); bg?.img.close?.(); frame = bg = req = null; }
+  };
+  $('.tp-v', o).addEventListener('click', () => setView(!view));
+  const watchdog = setInterval(() => want(), 1000);
+  const ro = new ResizeObserver(() => { draw(); want(); }); ro.observe(area);
+
+  // ---- 손가락 처리 ----
+  const pts = new Map();
+  let G = null;            // 지금 동작 { max, t0, moved, mode: one|multi, drag, lp, tapDrag, lifted, cx, cy, hist, vel, kind, d0, dPrev }
+  let lastTapUp = 0;
+  const pairDist = () => { const a = [...pts.values()]; return a.length >= 2 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0; };
+  area.addEventListener('pointerdown', e => {
+    if (e.target.closest('.tp-top button')) return;
+    e.preventDefault(); if (e.pointerType !== 'touch') area.setPointerCapture(e.pointerId);
+    stopInertia(); touchBig();
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY, d: 0 });
+    if (!G) {
+      G = { max: 1, t0: now(), moved: 0, mode: 'one', drag: false, lifted: false, cx: 0, cy: 0, hist: [], tapDrag: now() - lastTapUp < 280 };
+      if (!G.tapDrag) G.lp = setTimeout(() => { if (G && G.mode === 'one' && G.moved < 8) { G.drag = true; send('d,l'); haptic(15); } }, 450);   // 타이머라 아이폰은 안 울림
+      return;
+    }
+    if (G.lifted) return;                    // 두 손가락 이상 동작 중 손가락을 다시 댐: 같은 동작으로 이어감
+    G.max = Math.max(G.max, pts.size);
+    if (G.mode === 'one' && !G.drag && pts.size >= 2) {   // 두 번째 손가락 (늦게 닿아도): 여러 손가락 동작으로
+      clearTimeout(G.lp); G.mode = 'multi'; G.tm = now(); G.d0 = G.dPrev = pairDist();
+      if (G.tapDrag) G.tapDrag = false;
+    } else if (G.mode === 'multi' && pts.size === 2) G.d0 = G.dPrev = pairDist();
+  });
+  area.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId); if (!p || !G) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (!dx && !dy) return;
+    const d = Math.hypot(dx, dy); p.d += d; G.moved = Math.max(G.moved, p.d);
+    touchBig();
+    if (G.mode === 'one') {
+      if (G.moved >= 8) clearTimeout(G.lp);
+      if (G.tapDrag && !G.drag && G.moved >= 8) { G.drag = true; send('d,l'); }   // 톡 하고 바로 끌기 = 드래그
+      if (pts.size > 1) return;              // 드래그 중 다른 손가락은 커서를 안 움직임
+      const a = P.sens * 1.25 * (1 + P.acc * Math.min(1.6, d / 14));   // 빠를수록 더 멀리 (천천히 = 정밀, 가속 P.acc)
+      mx += dx * a; my += dy * a; later();
+      return;
+    }
+    if (G.lifted) return;                    // 한 손가락이 먼저 떨어진 뒤: 남은 손가락은 무시
+    const n = pts.size;
+    G.cx += dx / n; G.cy += dy / n;
+    const t = now(); G.hist.push([t, G.cx, G.cy]); while (G.hist.length > 2 && t - G.hist[0][0] > 100) G.hist.shift();
+    if (G.max !== 2) return;                 // 세 · 네 손가락은 뗄 때 판정
+    // 화면 보기: 벌리기 · 오므리기 = 확대 · 축소 (처음 움직임으로 스크롤과 구분)
+    if (view && n === 2) {
+      const dd = pairDist();
+      if (!G.kind) { if (G.d0 > 0 && Math.abs(dd / G.d0 - 1) > 0.12) G.kind = 'pinch'; else if (Math.hypot(G.cx, G.cy) > 14) G.kind = 'pan'; }
+      if (G.kind === 'pinch') { if (G.dPrev > 0) zoom = Math.max(1, Math.min(8, zoom * dd / G.dPrev)); G.dPrev = dd; redraw(); want(); return; }
+      if (!G.kind) return;
+    }
+    scroll(dx / n, dy / n);
+  });
+  const up = e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (!G) return;
+    if (G.mode === 'multi' && !G.lifted) {   // 첫 손가락이 떨어짐: 이때까지 움직임으로 튕김 속도
+      G.lifted = true;
+      const h = G.hist, a = h[0], b = h[h.length - 1];
+      G.vel = a && b && b[0] - a[0] > 8 && now() - b[0] < 80 ? { x: (b[1] - a[1]) / (b[0] - a[0]), y: (b[2] - a[2]) / (b[0] - a[0]) } : { x: 0, y: 0 };
+      G.tl = now();
+    }
+    if (pts.size) return;
+    const g = G; G = null; clearTimeout(g.lp);
+    const dt = now() - g.t0;
+    if (g.mode === 'one') {
+      if (g.drag) send('u,l');
+      else if (dt < 260 && g.moved < 8) { send('c,l'); haptic(); lastTapUp = now(); }   // 톡 (톡 뒤 또 톡 = 두 번 클릭)
+      return;
+    }
+    const X = g.cx, Y = g.cy, dist = Math.hypot(X, Y), v = g.vel || { x: 0, y: 0 }, tapT = (g.tl || now()) - g.t0;
+    const horiz = Math.abs(X) > Math.abs(Y) * 1.5;
+    if (g.max === 2) {
+      if (g.kind === 'pinch') return;
+      if (dist < 12 && tapT < 350) { haptic(); return send('c,r'); }
+      if (horiz && Math.abs(v.x) > 0.8 && Math.abs(X) > 50 && tapT < 500) return send(X > 0 ? 'k,alt+left' : 'k,alt+right');   // 좌우 튕기기 = 뒤로 · 앞으로
+      return startInertia(v.x, v.y);
+    }
+    if (g.max === 3) {
+      if (dist < 30 && tapT < 400) { haptic(); return send('c,m'); }
+      if (dist < 40) return;
+      if (horiz) return send('k,alt+tab');
+      return send(Y < 0 ? 'k,win+tab' : 'k,win+d');
+    }
+    // 네 손가락 이상
+    if (dist < 40) return send('k,win+tab');
+    if (horiz) return send(X < 0 ? 'k,ctrl+win+right' : 'k,ctrl+win+left');
+    send(Y < 0 ? 'k,win+tab' : 'k,win+d');
+  };
+  area.addEventListener('pointerup', up);
+  area.addEventListener('pointercancel', up);
+
+  // ---- 클릭 버튼: 누르는 동안 눌림 (다른 손가락으로 끌면 드래그) ----
+  $$('.tp-b', o).forEach(b => {
+    const hold = new Set();
+    b.addEventListener('pointerdown', e => { e.preventDefault(); if (e.pointerType !== 'touch') b.setPointerCapture(e.pointerId); touchBig(); if (!hold.size) { send('d,' + b.dataset.b); b.classList.add('on'); haptic(); } hold.add(e.pointerId); });
+    const rel = e => { if (!hold.delete(e.pointerId) || hold.size) return; send('u,' + b.dataset.b); b.classList.remove('on'); };
+    b.addEventListener('pointerup', rel); b.addEventListener('pointercancel', rel);
+  });
+
+  // ---- 내 버튼 줄: 처음과 끝이 있는 가로 줄 (끌기 · 튕기면 관성, 끝에선 살짝 늘어났다 돌아옴, 살짝 톡 = 누르기). 맨 앞은 '설정' ----
+  const wheel = $('.tp-wheel', o), track = $('.tp-track', o);
+  let woff = 0, wspin = 0;
+  const lo = () => Math.min(0, wheel.clientWidth - track.scrollWidth);
+  const fillWheel = () => {
+    track.innerHTML = `<button class="key tp-set" data-tpset aria-label="설정">${svg('sliders', 2)}</button>` + mine.map(x => keyHTML(x, { preview: true }).replace('<button ', `<button data-tpk="${esc(x.id)}" `)).join('');
+    woff = Math.max(lo(), Math.min(0, woff)); placeWheel();
+  };
+  const placeWheel = () => { track.style.transform = `translateX(${woff}px)`; };
+  {
+    let wp = null;
+    const stopSpin = () => { if (wspin) cancelAnimationFrame(wspin); wspin = 0; };
+    wheel.addEventListener('pointerdown', e => {
+      e.preventDefault(); if (e.pointerType !== 'touch') wheel.setPointerCapture(e.pointerId); stopSpin();
+      wp = { id: e.pointerId, x: e.clientX, moved: 0, key: e.target.closest('[data-tpk], [data-tpset]'), hist: [[now(), e.clientX]] };
+    });
+    wheel.addEventListener('pointermove', e => {
+      if (!wp || e.pointerId !== wp.id) return;
+      let dx = e.clientX - wp.x; wp.x = e.clientX; wp.moved += Math.abs(dx);
+      if (woff > 0 || woff < lo()) dx *= 0.35;   // 끝을 넘으면 뻑뻑하게
+      woff += dx; placeWheel();
+      const t = now(); wp.hist.push([t, e.clientX]); while (wp.hist.length > 2 && t - wp.hist[0][0] > 100) wp.hist.shift();
+    });
+    const settle = v => {                      // 관성 + 끝에서 되돌아오기
+      let t = now();
+      const step = () => {
+        const n = now(), dt = Math.min(40, n - t); t = n;
+        const L = lo(), out = woff > 0 || woff < L;
+        if (Math.abs(v) > 0.02) { woff += v * dt; v *= Math.pow(out ? 0.55 : 0.95, dt / 16); }
+        else { v = 0; const tgt = woff > 0 ? 0 : woff < L ? L : woff; woff += (tgt - woff) * (1 - Math.pow(0.78, dt / 16)); if (Math.abs(tgt - woff) < 0.5) woff = tgt; }
+        placeWheel();
+        wspin = !closed && (v !== 0 || woff > 0 || woff < L) ? requestAnimationFrame(step) : 0;
+      };
+      wspin = requestAnimationFrame(step);
+    };
+    const wup = e => {
+      if (!wp || e.pointerId !== wp.id) return;
+      const p = wp; wp = null;
+      if (p.moved < 8) {                     // 톡 = 그 버튼 누르기
+        if (p.key?.hasAttribute('data-tpset')) { if (e.type === 'pointerup') { haptic(); togglePop(); } return settle(0); }
+        const kk = p.key && mine.find(x => x.id === p.key.dataset.tpk);
+        if (kk && e.type === 'pointerup') { haptic(); doPress(p.key, kk, 'press'); }
+        return settle(0);
+      }
+      const a = p.hist[0], b = p.hist[p.hist.length - 1];
+      const v = b[0] - a[0] > 8 && now() - b[0] < 80 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;   // px/ms
+      settle(Math.abs(v) < 0.1 ? 0 : v);
+    };
+    wheel.addEventListener('pointerup', wup); wheel.addEventListener('pointercancel', wup);
+    fillWheel();
+    new ResizeObserver(() => { woff = Math.max(lo(), Math.min(0, woff)); placeWheel(); }).observe(wheel);
+  }
+
+  // ---- 설정 (버튼 줄 맨 앞): 속도 · 가속 · 스크롤, 바꾸면 바로, 이 기기에 저장. 창 안 조작은 마우스를 안 움직임 ----
+  let pop = null;
+  const SETS = [['sens', '속도', 0.3, 3, 0.05], ['acc', '가속', 0, 2, 0.05], ['scr', '스크롤', 0.5, 6, 0.1]];
+  const closePop = () => { pop?.remove(); pop = null; };
+  const togglePop = () => {
+    if (pop) return closePop();
+    pop = document.createElement('div'); pop.className = 'tp-pop';
+    pop.innerHTML = SETS.map(([id, n, mn, mx, st]) => `<label class="tp-row"><span>${n}</span><input type="range" data-k="${id}" min="${mn}" max="${mx}" step="${st}" value="${P[id]}"><output>${(+P[id]).toFixed(1)}</output></label>`).join('')
+      + `<button class="btn tp-pick">${svg('grid', 2)}버튼 줄</button><button class="tp-pclose" aria-label="닫기">${svg('close', 2)}</button>`;
+    $('.tp-pick', pop).addEventListener('click', openPick);
+    pop.addEventListener('input', e => {
+      const r = e.target.closest('[data-k]'); if (!r) return;
+      P[r.dataset.k] = +r.value; r.nextElementSibling.textContent = (+r.value).toFixed(1);
+      localStorage.setItem('deck.pad', JSON.stringify(P));
+    });
+    $('.tp-pclose', pop).addEventListener('click', closePop);
+    o.appendChild(pop);
+  };
+  // 버튼 줄 고르기: 위 = 보이는 버튼(순서대로), 아래 = 더할 수 있는 버튼. 누르면 옮겨감. 트랙패드 버튼에 저장 (모든 기기)
+  const tile = x => keyHTML(x, { preview: true }).replace('<button ', `<button data-pk="${esc(x.id)}" `);
+  const savePick = ids => {
+    const kk = liveK(); kk.action ??= {};
+    if (ids) kk.action.padKeys = ids; else delete kk.action.padKeys;
+    push(); mine = pickMine(); fillWheel();
+  };
+  const openPick = () => {
+    const paint = () => {
+      const on = new Set(mine.map(x => x.id));
+      pop.innerHTML = `<div class="tp-ph">보이기</div><div class="tp-pg">${mine.map(tile).join('') || '<span class="dim small">없음</span>'}</div>
+        <div class="tp-ph">추가</div><div class="tp-pg">${pool.filter(x => !on.has(x.id)).map(tile).join('') || '<span class="dim small">없음</span>'}</div>
+        <div class="tp-pf"><button class="btn tp-def">기본</button><button class="btn primary tp-ok">완료</button></div>`;
+      pop.classList.add('pick');
+    };
+    pop.onclick = e => {
+      const t = e.target.closest('[data-pk]');
+      if (t) { e.stopPropagation(); const id = t.dataset.pk, ids = mine.map(x => x.id); savePick(ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]); return paint(); }
+      if (e.target.closest('.tp-def')) { savePick(null); return paint(); }
+      if (e.target.closest('.tp-ok')) closePop();
+    };
+    paint();
+  };
+  // 창 밖을 누르면 닫기만 (그 손가락은 트랙패드로 안 감)
+  o.addEventListener('pointerdown', e => {
+    if (!pop || pop.contains(e.target) || e.target.closest('[data-tpset]')) return;
+    e.stopPropagation(); e.preventDefault(); closePop();
+  }, true);
+
+  o.addEventListener('contextmenu', e => e.preventDefault());
+  // ---- 닫기: X 또는 폰 '뒤로' ----
+  const shut = () => {
+    if (closed) return;
+    closed = true; stopInertia(); clearInterval(watchdog); ro.disconnect(); closePop();
+    send('v'); send('r');
+    if (G?.drag) send('u,l');
+    $$('.tp-b.on', o).forEach(b => send('u,' + b.dataset.b));
+    try { ws?.close(); } catch (_) { }
+    frame?.img.close?.(); bg?.img.close?.();
+    o.parentNode?.removeChild(o);
+    removeEventListener('popstate', shut);
+  };
+  history.pushState({ tpad: 1 }, ''); addEventListener('popstate', shut);
+  $('.tp-x', o).addEventListener('click', () => { if (history.state?.tpad) history.back(); else shut(); });
+  setView(view);
+  open();
 }
 // ---------------- 타이머: 시간 고르기 · 끝 알림 ----------------
 const TIMER_PRESETS = [['1분', 60], ['3분', 180], ['5분', 300], ['10분', 600], ['15분', 900], ['30분', 1800], ['1시간', 3600]];
@@ -2500,7 +2978,7 @@ function renderPageBar() {
   if (!bar) return;
   const p = prof(), d = dev(), virt = d.kind === 'virtual';
   const step = (k, v) => `<span class="pbstep"><button data-step="${k}:-1" ${v <= 1 ? 'disabled' : ''}>−</button><b>${v}</b><button data-step="${k}:1" ${v >= 12 ? 'disabled' : ''}>+</button></span>`;
-  const tg = (k, on, t) => `<label class="pbtg" title="${t}"><span>${t}</span><span class="tgl"><input type="checkbox" data-dtg="${k}" ${on ? 'checked' : ''}><i></i></span></label>`;
+  const tg = (k, on, t) => `<label class="pbtg" title="${t}"><span>${t}</span><span class="tgl"><input type="checkbox" switch data-dtg="${k}" ${on ? 'checked' : ''}><i></i></span></label>`;
   const left = `<div class="pbside l">${step('cols', d.cols)}<span class="x">×</span>${step('rows', d.rows)}</div>`;
   const right = `<div class="pbside r">${tg('lock', !!d.layoutLocked, '배치 잠금')}${virt ? tg('hide', !!d.vsd?.hideEmpty, '빈 칸 숨기기') : ''}</div>`;
   bar.innerHTML = left + `<div class="pbmid">` + p.pages.map((_, i) => `<button class="pg ${!S.pinned && i === S.page ? 'on' : ''}" data-pg="${i}" title="오른쪽 클릭: 페이지 메뉴">${i + 1}</button>`).join('')
@@ -2796,6 +3274,7 @@ function libGroups() {
     { name: '단축키', icon: 'keyboard', make: () => K('', 'keyboard', { type: 'hotkey', keys: '' }) },
     { name: '단축키 전환', sub: '누를 때마다 두 단축키를 번갈아', icon: 'repeat', make: () => K('', 'keyboard', { type: 'hotkey', keys: '' }, { state: { source: 'toggle', color: '#2c4f7c', icon: '', label: '', action: { type: 'hotkey', keys: '' } } }) },
     { name: '텍스트', icon: 'text', make: () => K('', 'text', { type: 'text', text: '', mode: 'type' }) },
+    { name: '트랙패드', sub: '폰 · 태블릿', icon: 'mouse', make: () => K('트랙패드', 'mouse', { type: 'trackpad', sens: '1' }) },
     { name: '멀티미디어', icon: 'play', make: () => K('', 'play', { type: 'media', what: 'playpause' }) },
     { name: '명령 실행', icon: 'terminal', make: () => K('', 'terminal', { type: 'command', command: '', wait: true }) },
     { name: 'PC 잠금', icon: 'lock', make: () => K('잠금', 'lock', { type: 'system', what: 'lock' }) },
@@ -3518,7 +3997,7 @@ function fieldsHTML(a, path) {
   let h = def.fields.map(([k, label, kind, ph, when]) => {
     if (when && !Object.entries(when).every(([kk, vals]) => vals.includes(String(a[kk] ?? defOf(kk))))) return '';
     const p = `${path}.${k}`, v = a[k];
-    if (kind === 'check') return `<label class="check"><input type="checkbox" data-p="${p}" ${v || (v === undefined && k === 'showRunning') ? 'checked' : ''}>${label}</label>`;
+    if (kind === 'check') return `<label class="check"><input type="checkbox" switch data-p="${p}" ${v || (v === undefined && k === 'showRunning') ? 'checked' : ''}>${label}</label>`;
     if (a.type === 'slider' && kind === 'monitorselect' && !['brightness', 'contrast'].includes(a.target)) return '';
     if (a.type === 'slider' && kind === 'siteselect' && a.target !== 'site') return '';
     if (a.type === 'slider' && kind === 'slotnum' && a.target !== 'mvTile') return '';
@@ -4046,15 +4525,30 @@ function onRecKey(e) {
   recording.input.dispatchEvent(new Event('input', { bubbles: true }));
   stopRecording();
 }
+// 마우스 옆 버튼(뒤로 3 · 앞으로 4)도 녹화. ctrl 등을 누른 채 눌러도 됨
+function onRecMouse(e) {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.type !== 'mousedown') return;
+  const combo = [e.ctrlKey && 'ctrl', e.shiftKey && 'shift', e.altKey && 'alt', e.metaKey && 'win', e.button === 3 ? 'xbutton1' : 'xbutton2'].filter(Boolean).join('+');
+  recording.input.value = combo;
+  recording.input.dispatchEvent(new Event('input', { bubbles: true }));
+  stopRecording();
+}
+const REC_MOUSE = ['mousedown', 'mouseup', 'auxclick'];
 function startRecording(btn, input) {
   if (recording) return stopRecording();
   recording = { btn, input };
   btn.classList.add('rec'); btn.textContent = '키 입력 대기…';
   addEventListener('keydown', onRecKey, true);
+  REC_MOUSE.forEach(t => addEventListener(t, onRecMouse, true));
 }
+// 편집 화면에서 마우스 옆 버튼이 브라우저 '뒤로 · 앞으로'로 페이지를 떠나지 않게
+['mouseup', 'auxclick'].forEach(t => addEventListener(t, e => { if ((e.button === 3 || e.button === 4) && (S.edit || S.editorMode || S.setView)) e.preventDefault(); }, true));
 function stopRecording() {
   if (!recording) return;
   removeEventListener('keydown', onRecKey, true);
+  setTimeout(() => REC_MOUSE.forEach(t => removeEventListener(t, onRecMouse, true)), 300);   // 누른 버튼의 떼기까지 막고 나서 풂
   recording.btn.classList.remove('rec'); recording.btn.textContent = '녹화';
   const inp = recording.input;
   recording = null;
@@ -4155,7 +4649,7 @@ function openSettings() { openCfgSheet(''); }
 function cfgBody(tab) {
   const d = dev(), v = d.vsd || {}, virt = d.kind === 'virtual', p = prof(), s = S.cfg.settings;
   const row = (lab, inner, cls = '') => `<div class="cf ${cls}"><span class="cfl">${lab}</span><div class="cfc">${inner}</div></div>`;
-  const sw = (id, on) => `<label class="tgl"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
+  const sw = (id, on) => `<label class="tgl"><input type="checkbox" switch id="${id}" ${on ? 'checked' : ''}><i></i></label>`;
   const rng = (id, min, max, step, val, unit) => `<input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><output>${val}${unit}</output>`;
   // 묶음: 위에 작은 제목(오른쪽에 그 묶음 전체에 하는 버튼), 아래 카드
   const sec = (t, inner, act = '') => inner ? `<section class="cfsec">${t || act ? `<h4><span>${t}</span>${act}</h4>` : ''}<div class="cfcard">${inner}</div></section>` : '';
@@ -4164,6 +4658,7 @@ function cfgBody(tab) {
         row('이름', `<input class="inp" id="c-name" value="${esc(d.name)}">`) +
         row('칸', `<input class="inp num" type="number" id="c-cols" min="1" max="12" value="${d.cols}"><span class="x">×</span><input class="inp num" type="number" id="c-rows" min="1" max="12" value="${d.rows}">`) +
         row('배치 잠금', sw('c-lock', !!d.layoutLocked)) +
+        (matchMedia('(pointer: coarse)').matches ? row('진동', sw('c-hap', hapticOn())) : '') +
         (virt ? row('빈 칸 숨기기', sw('c-hide', v.hideEmpty)) : '')) +
       (virt && S.cfg.devices.filter(x => x.kind === 'virtual').length > 1 ? `<div class="cfoot"><button class="btn danger" id="c-del">${svg('trash')}버튼판 삭제</button></div>` : '');
   }
@@ -4320,6 +4815,7 @@ function cfgUI(host, close, anim) {
   on('#c-cols', 'change', e => dv(x => x.cols = num(e.target, 1, 12, 5)).then(done(e.target)));
   on('#c-rows', 'change', e => dv(x => x.rows = num(e.target, 1, 12, 3)).then(done(e.target)));
   on('#c-lock', 'change', e => dv(x => x.layoutLocked = e.target.checked).then(done(e.target)));
+  on('#c-hap', 'change', e => { localStorage.setItem('deck.haptic', e.target.checked ? '1' : '0'); render(); });   // 이 기기만
   on('#c-hide', 'change', e => vs({ hideEmpty: e.target.checked }).then(done(e.target)));
   on('#c-del', 'click', async () => {
     if (!confirm(`'${d.name}' 버튼판을 삭제하시겠습니까?`)) return;
