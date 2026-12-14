@@ -91,10 +91,8 @@ namespace MyDeck
             _clockT.Tick += (s, e) =>
             {
                 _clockT.Interval = TimeSpan.FromMilliseconds(1000 - DateTime.Now.Millisecond + 5);
-                if (IsDisposed || WindowState == WF.FormWindowState.Minimized) return;
-                bool any = false;
-                foreach (var k in _slots.OfType<KeyItem>()) if (Labels.IsClock(k.Data?["action"])) any |= k.RefreshState();
-                if (any) Invalidate2();
+                if (!Visible || IsDisposed || WindowState == WF.FormWindowState.Minimized) return;
+                RefreshClocks();
             };
             _clockT.Interval = TimeSpan.FromMilliseconds(1000 - DateTime.Now.Millisecond + 5);
             _clockT.Start();
@@ -105,13 +103,16 @@ namespace MyDeck
             InitDwell();
 
             _disp = Dispatcher.CurrentDispatcher;
-            Store.I.Changed += _ => _disp.BeginInvoke(new Action(() =>
+            _storeChanged = _ => _disp.BeginInvoke(new Action(() =>
             {
+                if (_clockQuit || IsDisposed) return;
                 // 배치 잠금만 바뀜: 버튼판을 통째로 다시 만들지 않음 (다시 만들기 0.3~0.4초 동안 마우스가 버벅였음)
                 if (_lightChange) { _lightChange = false; _cfg = Store.I.Get(); _dev = Model.Device(_cfg, DeviceId); return; }
                 Rebuild();
             }));
-            State.Changed += _ => _disp.BeginInvoke(new Action(OnState));
+            _stateChanged = _ => _disp.BeginInvoke(new Action(OnState));
+            Store.I.Changed += _storeChanged;
+            State.Changed += _stateChanged;
             // 크기: 저장된 크기 또는 키 크기 설정
             CreateHandle();
             Rebuild();
@@ -121,6 +122,8 @@ namespace MyDeck
             _coverTimer.Start();
         }
         readonly Dispatcher _disp;
+        readonly Action<int> _storeChanged;
+        readonly Action<JsonObject> _stateChanged;
 
         // ---------- 창 만들기 ----------
         const int WS_EX_NOACTIVATE = 0x08000000, WS_EX_APPWINDOW = 0x00040000, WS_EX_TOOLWINDOW = 0x80, WS_EX_LAYERED = 0x80000, WS_EX_TOPMOST = 0x8;
@@ -159,11 +162,31 @@ namespace MyDeck
         }
         protected override void OnFormClosed(WF.FormClosedEventArgs e)
         {
+            Store.I.Changed -= _storeChanged;
+            State.Changed -= _stateChanged;
             base.OnFormClosed(e);
             if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
             _mouseHook = IntPtr.Zero;
-            _timer.Stop(); _coverTimer.Stop(); HiRes(false);
+            _timer.Stop(); _coverTimer.Stop(); _clockT.Stop(); _saveSize.Stop();
+            _tipTimer?.Stop(); _dwellTimer?.Stop(); StopGuard(); HiRes(false);
             _clockQuit = true; _clockOn = false; _clockWake.Set();
+            _timer.Dispose(); _tip.Dispose();
+            foreach (var slot in _slots) slot.Dispose();
+            foreach (var page in _swPreviews) foreach (var slot in page.Slots) slot.Dispose();
+            foreach (var page in _slotCache.Values) foreach (var slot in page) slot.Dispose();
+            _carry?.Ghost?.Dispose();
+            _slots.Clear(); _swPreviews.Clear(); _slotCache.Clear(); _blurCache.Clear();
+            _barRt?.Dispose(); _barRt = null;
+            _solid?.Dispose(); _target?.Dispose(); _ctx?.Dispose(); _swap?.Dispose();
+            _ctx = null; _target = null; _swap = null;
+        }
+
+        void RefreshClocks()
+        {
+            bool changed = false;
+            foreach (var slot in _slots)
+                if (slot is KeyItem key && Labels.IsClock(key.Data?["action"])) changed |= key.RefreshState();
+            if (changed) Invalidate2();
         }
 
         bool _firstShown;
@@ -172,6 +195,7 @@ namespace MyDeck
             base.OnVisibleChanged(e);
             UpdateAnim();
             Invalidate2();
+            if (Visible && _firstShown) RefreshClocks();
             if (Visible && !_firstShown)
             {
                 _firstShown = true;
@@ -241,7 +265,7 @@ namespace MyDeck
         readonly WF.Timer _timer = new() { Interval = 15 };
         bool _dirty;
         double _nextGifAt = double.MaxValue;
-        internal void Invalidate2() { _dirty = true; if (!_timer.Enabled) _timer.Start(); }
+        internal void Invalidate2() { if (_clockQuit || IsDisposed) return; _dirty = true; if (!_timer.Enabled) _timer.Start(); }
         internal void NoteGif(double at) { if (at < _nextGifAt) _nextGifAt = at; }
         internal bool IsFlipping => _swiping || _swSettling || _flipX.Moving(Now);
 
@@ -269,7 +293,7 @@ namespace MyDeck
         {
             while (!_clockQuit)
             {
-                if (!_clockOn) { _clockWake.WaitOne(500); continue; }
+                if (!_clockOn) { _clockWake.WaitOne(); continue; }
                 if (DwmFlush() != 0) System.Threading.Thread.Sleep(5);
                 if (!_clockOn || _clockQuit) continue;
                 if (System.Threading.Interlocked.Exchange(ref _clockPosted, 1) != 0) continue;   // 앞 차례를 아직 못 그림 → 쌓지 않음
@@ -296,7 +320,16 @@ namespace MyDeck
         void Tick(bool fromClock)
         {
             double now = Now;
+            if (_clockQuit || IsDisposed) return;
             RunDone(now);
+            if (_clockQuit || IsDisposed) return;
+            if (!Visible || WindowState == WF.FormWindowState.Minimized)
+            {
+                ClockOn(false);
+                HiRes(false);
+                if (_done.Count == 0) _timer.Stop();
+                return;
+            }
             bool anim = AnimActive(now);
             ClockOn(anim && Visible);
             HiRes(Visible && (anim || _animOn == true && _nextGifAt != double.MaxValue));
@@ -348,7 +381,7 @@ namespace MyDeck
         {
             base.OnResize(e);
             var st = WindowState;
-            if (st != _lastState) { _lastState = st; HiddenChanged?.Invoke(); UpdateAnim(); if (st == WF.FormWindowState.Normal) FitHeight(); }
+            if (st != _lastState) { _lastState = st; HiddenChanged?.Invoke(); UpdateAnim(); if (st == WF.FormWindowState.Normal) { FitHeight(); RefreshClocks(); Invalidate2(); } }
             if (st == WF.FormWindowState.Minimized) return;
             PlaceHosts();
             PaintBarNow();   // 위 막대는 늘리지 않고 새 크기로 바로 그림
@@ -587,7 +620,7 @@ namespace MyDeck
         Vector2 CellPos(int i) => new(_area.X + _gridX + (float)((i % Cols) * _step), _area.Y + _gridY + (float)((i / Cols) * _step));
 
         // ---------- 위 막대 ----------
-        sealed class BarItem { public RectF R; public string Text; public bool Strong; public Action Click; public string Tip; public string Icon; public Color4 IconColor; public bool Tool; }
+        sealed class BarItem { public RectF R; public string Text; public bool Strong; public Action Click; public string Tip; }
         readonly List<BarItem> _barItems = new();
         string _barSig;
         BarItem _barHover, _barDown;
@@ -617,45 +650,67 @@ namespace MyDeck
             _barItems.Clear();
             var fmtN = Gpu.Fmt(UiFont, 12, 400);
             var fmtS = Gpu.Fmt(UiFont, 12, 600);
-            float x = Border + 6;
-            void Add(string text, bool strong, Action click = null, string tip = null)
+            float x = Border + 5;
+            float end = BarW - Border - 4;
+            bool tiny = end - x < 116;
+            float menuWidth = Math.Clamp(end - x, 0, 31);
+            float editWidth = tiny ? 0 : 42;
+            float limit = end - menuWidth - editWidth - 4;
+            void Add(string text, bool strong, Action click = null, string tip = null, float reserve = 0)
             {
-                float w = Gpu.TextWidth(text, strong ? fmtS : fmtN) + 12;
+                var fmt = strong ? fmtS : fmtN;
+                float room = limit - x - reserve;
+                if (room < 17) return;
+                float w = Gpu.TextWidth(text, fmt) + 12;
+                if (w > room)
+                {
+                    var name = text;
+                    while (name.Length > 0 && Gpu.TextWidth(name + "…", fmt) + 12 > room)
+                        name = name.Substring(0, name.Length - (name.Length > 1 && char.IsSurrogatePair(name, name.Length - 2) ? 2 : 1));
+                    text = name + "…";
+                    w = room;
+                }
                 _barItems.Add(new BarItem { R = new RectF(x, Border, w, BarH), Text = text, Strong = strong, Click = click, Tip = tip });
                 x += w;
             }
-            if (_arrange)
-            {
-                Add("완료", true, ExitArrange, "옮기기 끝내기");
-                Add("끌어서 이동", false);
-            }
+            if (_arrange) Add("완료", true, ExitArrange, "옮기기 끝내기");
             else
             {
-                Add(prof.Str("name", "프로필"), true, ProfileMenu, "프로필 바꾸기");
-                if (pc > 1)
+                string name = prof.Str("name", "프로필");
+                float pageWidth = pc > 1 ? Gpu.TextWidth($"‹{cur+1}/{pc}›", fmtN) + 40 : 0;
+                bool pagesFit = pc > 1 && limit - x > pageWidth + 35;
+                Add(name + " ▾", true, ProfileMenu, name + " · 프로필 전환", pagesFit ? pageWidth : 0);
+                if (pagesFit)
                 {
                     Add("‹", false, () => Flip(-1), "이전 페이지");
-                    Add($"{cur + 1}/{pc}", false);
+                    Add($"{cur+1}/{pc}", false);
                     Add("›", false, () => Flip(1), "다음 페이지");
                 }
                 foreach (var cr in crumbs) Add(cr, true);
             }
-            // 오른쪽 도구: 잠금 · 항상 위 · 편집 · 최소화
-            bool lk = LayoutLocked;
-            var tools = new (string icon, string tip, Action a, Color4 col)[]
-            {
-                (lk ? "lock" : "unlock", lk ? "배치 잠김: 눌러서 풀기" : "배치 잠그기 (꾹 눌러도 안 옮겨지게)", ToggleLock, lk ? CAccent : CDim),
-                ("pin", "항상 위에", () => IsTop = !IsTop, _topmost ? CAccent : CDim),
-                ("pencil", "편집", () => OpenEditor?.Invoke(EditorHash()), CDim),
-                ("minus", "최소화", MinimizeDeck, CDim),
-            };
-            float tx = BarW - Border - 4 - 28 * tools.Length;
-            foreach (var t in tools)
-            {
-                _barItems.Add(new BarItem { R = new RectF(tx, Border + (BarH - 26) / 2, 28, 26), Icon = t.icon, Tip = t.tip, Click = t.a, IconColor = t.col, Tool = true });
-                tx += 28;
-            }
+            if (!tiny)
+                _barItems.Add(new BarItem { R = new RectF(end - menuWidth - editWidth, Border, editWidth, BarH),
+                    Text = "편집", Strong = true, Click = () => OpenEditor?.Invoke(EditorHash()), Tip = "버튼 추가 및 편집" });
+            _barItems.Add(new BarItem { R = new RectF(end - menuWidth, Border, menuWidth, BarH),
+                Text = "•••", Strong = true, Click = DeckMenu, Tip = "배치 잠금, 항상 위, 최소화" });
             Invalidate2();
+        }
+        void DeckMenu()
+        {
+            var menu = new WF.ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true };
+            if (_arrange) menu.Items.Add("옮기기 완료", null, (s, e) => ExitArrange());
+            menu.Items.Add("버튼 편집…", null, (s, e) => OpenEditor?.Invoke(EditorHash()));
+            menu.Items.Add("프로필 전환…", null, (s, e) => _disp.BeginInvoke(new Action(ProfileMenu)));
+            if ((InFolder ? _subPages : PageCount) > 1)
+            {
+                menu.Items.Add("이전 페이지", null, (s, e) => Flip(-1));
+                menu.Items.Add("다음 페이지", null, (s, e) => Flip(1));
+            }
+            menu.Items.Add(new WF.ToolStripSeparator());
+            menu.Items.Add(new WF.ToolStripMenuItem("배치 잠금", null, (s, e) => ToggleLock()) { Checked = LayoutLocked });
+            menu.Items.Add(new WF.ToolStripMenuItem("항상 위에 표시", null, (s, e) => IsTop = !IsTop) { Checked = _topmost });
+            menu.Items.Add("최소화", null, (s, e) => MinimizeDeck());
+            ShowStrip(menu);
         }
         static string _uiFont;
         internal static string UiFont => _uiFont ??= Gpu.Family("Segoe UI Variable Text, Segoe UI, Malgun Gothic");

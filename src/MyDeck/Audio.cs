@@ -156,7 +156,18 @@ namespace MyDeck
         public static int SetVolume(int pct, bool capture = false)
         {
             pct = Math.Clamp(pct, 0, 100);
-            return WithVolume(capture, v => { var g = Guid.Empty; Check(v.SetMasterVolumeLevelScalar(pct / 100f, ref g)); return pct; });
+            return WithVolume(capture, v =>
+            {
+                var g = Guid.Empty;
+                // 출력 볼륨을 올릴 때만 음소거 해제. 입력 장치는 음소거 상태를 보존한다.
+                bool unmute = false;
+                if (!capture && pct > 0 && v.GetMute(out var muted) >= 0 && muted
+                    && v.GetMasterVolumeLevelScalar(out var previous) >= 0)
+                    unmute = pct > Math.Round(previous * 100) || pct == 100;
+                Check(v.SetMasterVolumeLevelScalar(pct / 100f, ref g));
+                if (unmute) Check(v.SetMute(false, ref g));
+                return pct;
+            });
         }
 
         public static bool GetMute(bool capture) => WithVolume(capture, v => { v.GetMute(out var m); return m; });

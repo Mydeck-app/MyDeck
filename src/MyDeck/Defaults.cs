@@ -125,7 +125,7 @@ namespace MyDeck
             main.Add(Btn(p++, "마이크", "mic", A("mic", ("mode", "toggle")),
                 new JsonObject { ["source"] = "micMuted", ["icon"] = "mic-off", ["color"] = Red, ["label"] = "마이크 꺼짐" }));
             main.Add(Btn(p++, "", "volume", A("slider", ("target", "output"), ("step", 2)),
-                new JsonObject { ["source"] = "outputMuted", ["icon"] = "volume-off", ["color"] = Red, ["label"] = "음소거" }));
+                new JsonObject { ["source"] = "outputMuted", ["icon"] = "volume-off", ["color"] = Red, ["label"] = "" }));
             main.Add(Btn(p++, "볼륨 -", "volume-down", A("volume", ("mode", "down"), ("amount", 2)), repeat: true));
             main.Add(Btn(p++, "볼륨 +", "volume-up", A("volume", ("mode", "up"), ("amount", 2)), repeat: true));
             if (!hasPc)

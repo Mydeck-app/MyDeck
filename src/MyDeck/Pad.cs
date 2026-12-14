@@ -35,10 +35,12 @@ namespace MyDeck
             bool l = false, r = false, m = false;   // 이 연결이 누르고 있는 버튼 (끊기면 떼 줌)
             var sendLock = new SemaphoreSlim(1, 1);
             int[] want = null; var wantSig = new SemaphoreSlim(0); bool shotLogged = false;
-            var ackSig = new SemaphoreSlim(0);
+            var ackSig = new SemaphoreSlim(0, 1);
             var fc = new Flow();
             bool vidOk = false, keyReq = true;
-            int mseq = 0; var curSig = new SemaphoreSlim(0);   // 폰이 보낸 이동 번호: 커서 자리와 같이 돌려줘서 폰이 맞춰 봄
+            var cursor = new ViewCursor();
+            var curSig = new SemaphoreSlim(0, 1);
+            void WakeCursor() { if (curSig.CurrentCount == 0) curSig.Release(); }
             var vid = new ScreenCap.Vid();
             Rectangle? clamp = null;
             var cts = new CancellationTokenSource();
@@ -52,7 +54,7 @@ namespace MyDeck
             // 영상(H.264)이 되면 영상, 아니면 JPEG. 폰이 받았다는 답(a)이 오는 시간으로 망 속도를 보고 화질 · 크기를 맞춤
             var shooter = Task.Run(async () =>
             {
-                var last = DateTime.MinValue; int[] sentW = null, bgW = null; long sentVer = -2, bgVer = -2; var bgAt = DateTime.MinValue; PT sentCur = default;
+                var last = DateTime.MinValue; int[] sentW = null, bgW = null; long sentVer = -2, bgVer = -2; var bgAt = DateTime.MinValue;
                 int encW = 0, encH = 0; bool vidLogged = false;
                 while (!cts.IsCancellationRequested)
                 {
@@ -65,19 +67,21 @@ namespace MyDeck
                         if (!got) fc.Lost();
                         continue;
                     }
-                    var wait = 16 - (DateTime.Now - last).TotalMilliseconds;   // 초당 60장까지
+                    int reqW = Math.Clamp(w[4], 16, 2560), reqH = Math.Clamp(w[5], 16, 2560);
+                    int fps = fc.FrameRate(reqW * reqH, video);
+                    var wait = 1000.0 / fps - (DateTime.Now - last).TotalMilliseconds;
                     if (wait > 0) { try { await Task.Delay((int)Math.Ceiling(wait), cts.Token); } catch { break; } }
+                    if (!ReferenceEquals(w, Volatile.Read(ref want))) continue;
                     last = DateTime.Now;
                     try
                     {
                         var view = new Rectangle(w[0], w[1], Math.Clamp(w[2], 16, 16384), Math.Clamp(w[3], 16, 16384));
                         var rng = new Rectangle(w[6], w[7], Math.Clamp(w[8], 16, 32768), Math.Clamp(w[9], 16, 32768));
                         long ver = ScreenCap.Update(Rectangle.Union(view, rng));
-                        int reqW = Math.Clamp(w[4], 16, 2560), reqH = Math.Clamp(w[5], 16, 2560);
-                        double sc = fc.Scale(reqW * reqH, video);
+                        double sc = fc.Scale(reqW * reqH, video, fps);
                         int ow = Math.Max(16, (int)(reqW * sc)), oh = Math.Max(16, (int)(reqH * sc));
                         if (video) { ow = Math.Max(64, (ow + 8) / 16 * 16); oh = Math.Max(64, (oh + 8) / 16 * 16); }
-                        bool sizeSame = video ? (ow == encW && oh == encH) : true;
+                        bool sizeSame = ow == encW && oh == encH;
                         bool same = ver >= 0 && ver == sentVer && ReferenceEquals(w, sentW) && sizeSame && !(video && keyReq);
                         // 바탕(범위 전체 저화질): 범위가 바뀌면 바로, 화면이 바뀌었으면 1초마다 (느린 망이면 3초)
                         double bgGap = fc.Kbps < 1500 ? 3000 : 1000;
@@ -88,18 +92,15 @@ namespace MyDeck
                             await SendAsync(bg, WebSocketMessageType.Binary);
                             bgW = w; bgVer = ver; bgAt = DateTime.Now;
                         }
-                        if (same)
-                        {
-                            GetCursorPos(out var cp);
-                            if (cp.X != sentCur.X || cp.Y != sentCur.Y) { sentCur = cp; await SendAsync(Encoding.ASCII.GetBytes($"c,{cp.X},{cp.Y},{Volatile.Read(ref mseq)}"), WebSocketMessageType.Text); }
-                            continue;
-                        }
+                        if (same) continue;
                         byte[] pic = null; bool picKey = false;
                         if (video && ver >= 0)
                         {
                             bool force = keyReq; keyReq = false;
                             var t0 = Environment.TickCount64;
-                            var h264 = ScreenCap.Video(vid, view, ow, oh, fc.Kbps, force, out bool key);
+                            // 압축기는 60fps 기준이므로 낮은 전송 빈도에서도 한 장당 충분한 비트를 준다.
+                            int encoderRate = Math.Min(24000, fc.Kbps * 60 / fps);
+                            var h264 = ScreenCap.Video(vid, view, ow, oh, encoderRate, force, out bool key);
                             if (h264 != null)
                             {
                                 encW = ow; encH = oh;
@@ -113,26 +114,27 @@ namespace MyDeck
                         {
                             if (video && vid.Off) await SendAsync(Encoding.ASCII.GetBytes("V,0"), WebSocketMessageType.Text);   // 폰: 영상 끔
                             pic = Shot(view, ow, oh, 0, fc.JpegQ, ver >= 0);
+                            encW = ow; encH = oh;
                         }
                         if (!shotLogged) { shotLogged = true; Log.Write("트랙패드 화면 보기 시작 (" + (ver >= 0 ? "그래픽카드" : "GDI") + ")"); }
                         fc.Sent(pic.Length, picKey);
                         if (fc.Stat() is string st) Log.Write("트랙패드 화면 보기: " + (pic.Length > 0 && video && !vid.Off ? "영상 " : "JPEG ") + st);
                         await SendAsync(pic, WebSocketMessageType.Binary);
-                        sentW = w; sentVer = ver; GetCursorPos(out sentCur);
+                        sentW = w; sentVer = ver;
                     }
                     catch (Exception e) { Log.Write("트랙패드 화면 사진 실패: " + e.Message); try { await Task.Delay(500, cts.Token); } catch { break; } }
                 }
             });
-            // 커서 알림 일꾼: 폰이 움직이면 곧바로 실제 커서 자리를 돌려줌 (화면 그림과 따로, 받기는 막지 않음)
+            // 영상과 무관하게 한 곳에서만 좌표와 이동 번호를 함께 전송한다.
             var curTask = Task.Run(async () =>
             {
                 PT lastP = default; int lastS = -1;
                 while (!cts.IsCancellationRequested)
                 {
-                    try { await curSig.WaitAsync(cts.Token); } catch { break; }
-                    while (curSig.CurrentCount > 0) curSig.Wait(0);   // 몰린 건 하나로
-                    if (Volatile.Read(ref want) == null) continue;
-                    GetCursorPos(out var cp); int sq = Volatile.Read(ref mseq);
+                    try { await curSig.WaitAsync(Volatile.Read(ref want) == null ? Timeout.Infinite : 50, cts.Token); }
+                    catch { break; }
+                    if (Volatile.Read(ref want) == null) { lastS = -1; continue; }
+                    var (cp, sq) = cursor.Snapshot();
                     if (cp.X == lastP.X && cp.Y == lastP.Y && sq == lastS) continue;
                     lastP = cp; lastS = sq;
                     try { await SendAsync(Encoding.ASCII.GetBytes($"c,{cp.X},{cp.Y},{sq}"), WebSocketMessageType.Text); } catch { }
@@ -155,8 +157,13 @@ namespace MyDeck
                             switch (p[0])
                             {
                                 case "m":
-                                    Move(Int(p, 1), Int(p, 2), clamp);
-                                    if (p.Length > 3) { Volatile.Write(ref mseq, Int(p, 3, int.MaxValue)); curSig.Release(); }
+                                    int dx = Int(p, 1), dy = Int(p, 2);
+                                    if (Volatile.Read(ref want) != null)
+                                    {
+                                        cursor.Move(dx, dy, Int(p, 3, int.MaxValue), clamp);
+                                        WakeCursor();
+                                    }
+                                    else if (dx != 0 || dy != 0) Send(new MI { dx = dx, dy = dy, flags = 0x0001 });
                                     break;
                                 case "s": Wheel(Int(p, 1), Int(p, 2)); break;
                                 case "d": Btn(p[1], false); Set(p[1], true); break;
@@ -165,19 +172,24 @@ namespace MyDeck
                                 case "k": if (p.Length > 1) Input.SendHotkey(p[1]); break;
                                 case "t": if (p.Length > 1) Input.TypeText(Uri.UnescapeDataString(p[1])); break;   // 폰 키보드로 친 글자 (\b 지우기 · \n 엔터)
                                 case "z": BigCursor.Touch(); break;
-                                case "g": SetCur(Int(p, 1, 100000), Int(p, 2, 100000)); break;
-                                case "M": await SendAsync(Encoding.UTF8.GetBytes("M," + Mons()), WebSocketMessageType.Text); break;
+                                case "g":
+                                    cursor.Jump(Int(p, 1, 100000), Int(p, 2, 100000), Int(p, 3, int.MaxValue));
+                                    WakeCursor(); break;
+                                case "M": cursor.UpdateScreens(); await SendAsync(Encoding.UTF8.GetBytes("M," + Mons()), WebSocketMessageType.Text); break;
                                 case "v":
                                     if (p.Length >= 11)
                                     {
                                         bool vo = p.Length >= 12 && p[11] == "1";
                                         if (vo && !Volatile.Read(ref vidOk)) keyReq = true;
                                         Volatile.Write(ref vidOk, vo);
-                                        Volatile.Write(ref want, Enumerable.Range(1, 10).Select(i => Int(p, i, 100000)).ToArray()); wantSig.Release();
+                                        bool startView = Volatile.Read(ref want) == null;
+                                        if (startView) cursor.Begin(Int(p, 12, int.MaxValue));
+                                        Volatile.Write(ref want, Enumerable.Range(1, 10).Select(i => Int(p, i, 100000)).ToArray());
+                                        if (startView) { if (wantSig.CurrentCount == 0) wantSig.Release(); WakeCursor(); }
                                     }
-                                    else Volatile.Write(ref want, null);
+                                    else { Volatile.Write(ref want, null); WakeCursor(); }
                                     break;
-                                case "a": fc.Ack(); ackSig.Release(); break;
+                                case "a": fc.Ack(); if (ackSig.CurrentCount == 0) ackSig.Release(); break;
                                 case "K": keyReq = true; break;   // 폰 영상 풀기 실패: 키 프레임부터 다시
                                 case "r": clamp = p.Length >= 5 ? new Rectangle(Int(p, 1, 100000), Int(p, 2, 100000), Math.Max(1, Int(p, 3, 100000)), Math.Max(1, Int(p, 4, 100000))) : null; break;
                                 case "p": await SendAsync(Encoding.ASCII.GetBytes("p," + (p.Length > 1 ? p[1] : "")), WebSocketMessageType.Text); break;   // 지연 재기
@@ -222,8 +234,8 @@ namespace MyDeck
             long _downAt, _upAt = Environment.TickCount64, _tierAt, _overAt, _winAt = Environment.TickCount64, _statAt = Environment.TickCount64;
             int _over, _sinceUp, _winBytes, _statN; double _thr = -1, _statD;
             double _tier = 1;
-            public int Kbps { get; private set; } = 6000;
-            public long JpegQ => Kbps >= 6000 ? 70 : Kbps >= 3000 ? 62 : Kbps >= 1500 ? 55 : 45;
+            public int Kbps { get; private set; } = 8000;
+            public long JpegQ => Kbps >= 6000 ? 85 : Kbps >= 3000 ? 77 : Kbps >= 1500 ? 68 : 55;
             static readonly double[] Tiers = { 1, 0.75, 0.56, 0.42 };
 
             public bool CanSend(bool video)
@@ -253,14 +265,15 @@ namespace MyDeck
                     if (k) return;
                     _rttMin = Math.Min(_rttMin, d); _rttMinNext = Math.Min(_rttMinNext, d);
                     if (now - _rttAt > 6000 && _rttMinNext < 1e8) { _rttMin = _rttMinNext; _rttMinNext = 1e9; _rttAt = now; }   // 6초마다 다시 (경로가 바뀌어도 따라감)
-                    double limit = _rttMin + Math.Max(0.1, _rttMin);
-                    if (d > limit)
+                    // 작은 변경만 전송할 때는 왕복 지연만으로 대역폭 부족을 판단하지 않는다.
+                    double limit = _rttMin + Math.Max(0.12, _rttMin);
+                    if (d > limit && (_thr >= Kbps * 0.35 || b > 12000 || d > limit + 0.25))
                     {
-                        if (now - _overAt > 400) _over = 0;   // 이어서 늦을 때만 셈
+                        if (now - _overAt > 500) _over = 0;
                         _overAt = now;
                         if (++_over >= 4) { _over = 0; Down(0.85); }
                     }
-                    else if (d < _rttMin + 0.04 && ++_sinceUp >= 20 && now - _upAt > 1000 && now - _downAt > 3000)
+                    else if (d <= limit && ++_sinceUp >= 16 && now - _upAt > 1000 && now - _downAt > 3000)
                     { Kbps = Math.Min(20000, (int)(Kbps * 1.15)); _upAt = now; _sinceUp = 0; }
                 }
             }
@@ -284,17 +297,23 @@ namespace MyDeck
                     return r;
                 }
             }
-            /// 요청 크기에서 얼마나 줄일지 (비트레이트에 맞춰, 자주 안 바뀌게 단계로)
-            public double Scale(int px, bool video)
+            // 글자 선명도를 우선해 전송 빈도부터 줄이고 부족할 때만 해상도를 낮춘다.
+            static double BitsPerPixel(bool video) => video ? 0.055 : 1.1;
+            public int FrameRate(int px, bool video)
+            {
+                int fps = (int)(Kbps * 1000.0 / (px * BitsPerPixel(video)));
+                return video ? Math.Clamp(fps, 14, 60) : Math.Clamp(fps, 5, 20);
+            }
+
+            public double Scale(int px, bool video, int fps)
             {
                 lock (_lk)
                 {
-                    double bpp = video ? 0.04 : 0.9;   // 화소당 비트 (JPEG은 훨씬 큼)
-                    double want = Math.Sqrt(Math.Min(1, Kbps * 1000.0 / (px * 60 * bpp)));
+                    double want = Math.Sqrt(Kbps * 1000.0 / (px * fps * BitsPerPixel(video)));
                     long now = Environment.TickCount64;
                     int i = Array.IndexOf(Tiers, _tier);
                     if (i < Tiers.Length - 1 && want < _tier * 0.8 && now - _tierAt > 2000) { _tier = Tiers[i + 1]; _tierAt = now; }
-                    else if (i > 0 && want > Tiers[i - 1] * 1.05 && now - _tierAt > 3000) { _tier = Tiers[i - 1]; _tierAt = now; }
+                    else if (i > 0 && want >= Tiers[i - 1] * 0.96 && now - _tierAt > 3000) { _tier = Tiers[i - 1]; _tierAt = now; }
                     return _tier;
                 }
             }
@@ -314,7 +333,7 @@ namespace MyDeck
             }
             var sorted = new JsonArray(a.OrderBy(x => x["n"]!.GetValue<int>()).Select(x => x!.DeepClone()).ToArray());
             var v = System.Windows.Forms.SystemInformation.VirtualScreen;
-            return new JsonObject { ["mons"] = sorted, ["all"] = new JsonObject { ["x"] = v.X, ["y"] = v.Y, ["w"] = v.Width, ["h"] = v.Height } }.ToJsonString();
+            return new JsonObject { ["mons"] = sorted, ["cursorSeq"] = true, ["all"] = new JsonObject { ["x"] = v.X, ["y"] = v.Y, ["w"] = v.Width, ["h"] = v.Height } }.ToJsonString();
         }
 
         static readonly ImageCodecInfo Jpg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
@@ -339,31 +358,88 @@ namespace MyDeck
                 using var ms = new MemoryStream();
                 GetCursorPos(out var cp);
                 foreach (var v in new[] { r.X, r.Y, r.Width, r.Height, cp.X, cp.Y, kind }) ms.Write(BitConverter.GetBytes(v));
-                var ep = new EncoderParameters(1); ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, q);
+                using var ep = new EncoderParameters(1); ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, q);
                 outBmp.Save(ms, Jpg, ep);
                 return ms.ToArray();
             }
             finally { outBmp.Dispose(); }
         }
 
-        /// 커서 이동. 가둠(c)이 있으면: 벽 쪽으로 미는 건 버리고, 넘어갔으면 안으로 되돌림 (폰에서 온 이동만)
-        static void Move(int dx, int dy, Rectangle? c)
+        // 입력 도우미는 비동기다. 명령 직후의 GetCursorPos는 이전 이동 위치일 수 있다.
+        sealed class ViewCursor
         {
-            if (dx == 0 && dy == 0) return;
-            if (c is Rectangle b)
+            readonly object _gate = new();
+            Rectangle[] _screens = Array.Empty<Rectangle>();
+            PT _pos;
+            int _seq;
+            long _lastMove = -1000;
+
+            public void UpdateScreens() => _screens = System.Windows.Forms.Screen.AllScreens.Select(s => s.Bounds).ToArray();
+
+            public void Begin(int seq)
             {
-                GetCursorPos(out var p);
-                if ((dx < 0 && p.X <= b.Left) || (dx > 0 && p.X >= b.Right - 1)) dx = 0;
-                if ((dy < 0 && p.Y <= b.Top) || (dy > 0 && p.Y >= b.Bottom - 1)) dy = 0;
-                if (dx == 0 && dy == 0) return;
-                Send(new MI { dx = dx, dy = dy, flags = 0x0001 });
-                GetCursorPos(out var q);
-                int x = Math.Clamp(q.X, b.Left, b.Right - 1), y = Math.Clamp(q.Y, b.Top, b.Bottom - 1);
-                if (x != q.X || y != q.Y) SetCur(x, y);
-                return;
+                lock (_gate)
+                {
+                    _seq = Math.Max(_seq, seq);
+                    _lastMove = -1000;
+                    SyncIdle();
+                }
             }
-            Send(new MI { dx = dx, dy = dy, flags = 0x0001 });
+
+            void SyncIdle()
+            {
+                if (Environment.TickCount64 - _lastMove >= 100 && GetCursorPos(out var actual)) _pos = actual;
+            }
+
+            public (PT pos, int seq) Snapshot()
+            {
+                lock (_gate) { SyncIdle(); return (_pos, _seq); }
+            }
+
+            static PT Bound(PT p, Rectangle b) => new PT {
+                X = Math.Clamp(p.X, b.Left, b.Right - 1),
+                Y = Math.Clamp(p.Y, b.Top, b.Bottom - 1)
+            };
+
+            // 모니터 높이가 다르면 가상 바탕화면 안에도 커서가 갈 수 없는 빈 곳이 있다.
+            PT OnScreen(PT p)
+            {
+                PT best = p; long distance = long.MaxValue;
+                foreach (var screen in _screens)
+                {
+                    if (screen.Contains(p.X, p.Y)) return p;
+                    var q = Bound(p, screen);
+                    long x = p.X - q.X, y = p.Y - q.Y, d = x * x + y * y;
+                    if (d < distance) { best = q; distance = d; }
+                }
+                return best;
+            }
+
+            void Apply(PT next, int seq)
+            {
+                _pos = OnScreen(next);
+                _seq = Math.Max(_seq, seq);
+                SetCur(_pos.X, _pos.Y);
+                _lastMove = Environment.TickCount64;
+            }
+
+            public void Jump(int x, int y, int seq)
+            {
+                lock (_gate) Apply(new PT { X = x, Y = y }, seq);
+            }
+
+            public void Move(int dx, int dy, int seq, Rectangle? range)
+            {
+                lock (_gate)
+                {
+                    SyncIdle();
+                    PT p = range.HasValue ? Bound(_pos, range.Value) : _pos;
+                    p.X += dx; p.Y += dy;
+                    Apply(range.HasValue ? Bound(p, range.Value) : p, seq);
+                }
+            }
         }
+
         static void Wheel(int dx, int dy)
         {
             if (dy != 0) Send(new MI { data = dy, flags = 0x0800 });   // 세로 (+ 위로)

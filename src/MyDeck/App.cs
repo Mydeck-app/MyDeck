@@ -125,6 +125,7 @@ namespace MyDeck
                 d?.ToggleDeck();
             }));
             BuildTray();
+            if (server.StartError == null && Environment.GetCommandLineArgs().Contains("--editor")) OpenEditor();
 
             if (server.StartError != null)
                 MessageBox.Show($"서버 시작 실패\n{server.StartError}\n\n포트 {server.Port}를 다른 프로그램이 사용 중일 수 있음", "My Deck", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -195,6 +196,10 @@ namespace MyDeck
             }
         }
 
+        // 포커스를 받지 않는 버튼판이 활성 편집창을 덮지 않게 한다.
+        internal static IntPtr ActiveEditor => _me?._editor is { IsActive: true, IsVisible: true } editor
+            ? new System.Windows.Interop.WindowInteropHelper(editor).Handle : IntPtr.Zero;
+
         void OpenEditor(string hash = null)
         {
             if (Server.I.StartError != null) { MessageBox.Show("서버 꺼짐 · 편집 화면 열기 실패", "My Deck"); return; }
@@ -206,7 +211,7 @@ namespace MyDeck
             }
             else _editor.Go(hash);
             if (_editor.WindowState == WindowState.Minimized) _editor.WindowState = WindowState.Normal;
-            _editor.Activate();
+            _editor.ShowInFront();
         }
 
         void BuildTray()

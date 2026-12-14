@@ -89,6 +89,7 @@ namespace MyDeck
         void StartGuard()
         {
             if (_topmost || !IsHandleCreated) return;
+            if (App.ActiveEditor != IntPtr.Zero) return;
             _guardFg = GetForegroundWindow();
             if (_guard == null)
             {
@@ -119,6 +120,12 @@ namespace MyDeck
         void BringUp()
         {
             if (_topmost || !IsHandleCreated) return;
+            if (App.ActiveEditor is var editor && editor != IntPtr.Zero)
+            {
+                StopGuard();
+                SetWindowPos(Handle, editor, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                return;
+            }
             SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             SetWindowPos(Handle, new IntPtr(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }

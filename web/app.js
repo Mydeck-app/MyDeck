@@ -391,6 +391,7 @@ function edit(mutate, { inspector = true } = {}) {
   mutate(S.cfg);
   stampDecor(S.cfg);
   S.dirty = true;
+  saveStatus('저장 중');
   renderGrid();
   if (inspector) drawInspector(true);
   clearTimeout(pushTimer);
@@ -404,7 +405,9 @@ async function push() {
   try {
     const r = await api('/api/config', { config: body, baseVersion: S.cfg.version });
     S.cfg.version = r.version;
+    if (!S.dirty) saveStatus('저장됨');
   } catch (e) {
+    saveStatus('저장 실패');
     if (e.status === 409) { toast('다른 기기에서 변경됨 · 새로 불러옴 (방금 수정한 내용은 다시 적용 필요)', true); S.pushing = false; await load(); return; }
     if (e.status !== 401) toast(e.message, true);
   } finally { S.pushing = false; }
@@ -638,7 +641,7 @@ const clampN = (v, a, b, d = 0) => { const n = +v; return Number.isFinite(n) ? M
 //  그림의 평평한 가운데는 원래 <img>를 그대로 보여 줌(움짤이 그대로 움직이게) → 셰이더는 그 자리에 배경만 깔고 가장자리로 갈수록 그림을 이어 받음.
 const LQ_BEV = 0.19, LQ_STR = 0.14, LQ_LIT = 1;   // 기본값 = 사용자가 맞춘 값 (PC 버튼판 19 · 14 · 100)
 const LQ_FS = `precision highp float;
-uniform sampler2D bg, tx; uniform vec2 res; uniform vec4 rc, bgM, imM, bgClip; uniform vec3 base;
+uniform sampler2D bg, tx; uniform vec2 texel; uniform float detail; uniform vec2 res; uniform vec4 rc, bgM, imM, bgClip; uniform vec3 base;
 uniform float rad, hasImg, hasBg, bgo, io, bev, str, lit, edge, hole;
 float sdf(vec2 p){ vec2 h = rc.zw * .5; vec2 q = abs(p - rc.xy - h) - h + rad; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - rad; }
 vec3 back(vec2 p){
@@ -653,7 +656,16 @@ vec3 back(vec2 p){
 vec3 scene(vec2 p){
   vec3 b = back(p);
   if (hasImg < .5) return b;
-  vec4 c = texture2D(tx, clamp(p * imM.xy + imM.zw, .001, .999));
+  vec2 uv = clamp(p * imM.xy + imM.zw, 0., 1.);
+  vec4 c = texture2D(tx, uv);
+  // 확대된 정지 사진의 평평한 중앙에서만 약하게 선명도를 보정한다.
+  if (detail > 0. && sdf(p) < -rc.z * bev && c.a > .99) {
+    vec2 dx = vec2(texel.x, 0.), dy = vec2(0., texel.y);
+    vec4 avg = .25 * (texture2D(tx, uv + dx) + texture2D(tx, uv - dx)
+                    + texture2D(tx, uv + dy) + texture2D(tx, uv - dy));
+    float fade = smoothstep(0., .08 * rc.z, -sdf(p) - rc.z * bev);
+    c.rgb = clamp(c.rgb + clamp(c.rgb - avg.rgb, -.12, .12) * detail * fade * step(.99, avg.a), 0., c.a);
+  }
   float w = rc.z * bev, o = io * (hole > .5 ? 1. - smoothstep(w * .75, w, -sdf(p)) : 1.);
   vec3 inside = b * (1. - c.a * o) + c.rgb * o;
   return mix(inside, b, smoothstep(-rc.z * bev * .2, rc.z * bev * .6, sdf(p)));
@@ -703,12 +715,14 @@ function lqGL() {
     const pr = gl.createProgram();
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }'));
     gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, LQ_FS));
-    gl.linkProgram(pr); gl.useProgram(pr);
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    gl.useProgram(pr);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    const U = {}; for (const n of ['bg', 'tx', 'res', 'rc', 'bgM', 'imM', 'bgClip', 'base', 'rad', 'hasImg', 'hasBg', 'bgo', 'io', 'bev', 'str', 'lit', 'edge', 'hole']) U[n] = gl.getUniformLocation(pr, n);
+    const U = {}; for (const n of ['bg', 'tx', 'texel', 'detail', 'res', 'rc', 'bgM', 'imM', 'bgClip', 'base', 'rad', 'hasImg', 'hasBg', 'bgo', 'io', 'bev', 'str', 'lit', 'edge', 'hole']) U[n] = gl.getUniformLocation(pr, n);
     gl.uniform1i(U.bg, 0); gl.uniform1i(U.tx, 1);
     const empty = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, empty);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
@@ -717,32 +731,59 @@ function lqGL() {
   return LQG;
 }
 const lqAnim = src => /\.(gif|webp|apng)(\?|$)/i.test(src || '');
-/// 그림 → 텍스처 (움직이는 그림은 부를 때마다 지금 장면으로 다시 올림)
+// 최근에 사용한 배경과 아이콘을 유지한다. 현재 그리는 두 텍스처는 함께 남겨 둔다.
+function lqRecent(map, key) {
+  const value = map.get(key);
+  if (value) { map.delete(key); map.set(key, value); }
+  return value;
+}
+function lqStore(key, value, pixels) {
+  const { gl, tex } = LQG;
+  value.pixels = pixels;
+  tex.set(key, value);
+  LQG.pixels = (LQG.pixels || 0) + pixels;
+  while (tex.size > 2 && (tex.size > 80 || LQG.pixels > 24 * 1024 * 1024)) {
+    const [old, entry] = tex.entries().next().value;
+    tex.delete(old);
+    LQG.pixels -= entry.pixels;
+    gl.deleteTexture(entry.t);
+  }
+}
 function lqTex(src, el) {
   const { gl, tex } = LQG;
-  let t = tex.get(src);
-  if (t && !t.anim) return t;
+  let t = lqRecent(tex, src);
+  // 한 번 갱신하는 동안 같은 움직이는 배경은 한 번만 업로드한다.
+  if (t && (!t.anim || (lqBatch && t.batch === lqBatch))) return t;
   if (!el?.complete || !el.naturalWidth) return null;
   if (!t) {
     t = { t: gl.createTexture(), w: el.naturalWidth, h: el.naturalHeight, anim: lqAnim(src) };
     gl.bindTexture(gl.TEXTURE_2D, t.t);
     for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
-    if (tex.size > 80) { for (const v of tex.values()) gl.deleteTexture(v.t); tex.clear(); }
-    tex.set(src, t);
+
   } else gl.bindTexture(gl.TEXTURE_2D, t.t);
-  try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el); } catch { return null; }
+  try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el); }
+  catch { if (!tex.has(src)) gl.deleteTexture(t.t); return null; }
+  t.batch = lqBatch;
+  if (!tex.has(src)) lqStore(src, t, t.w * t.h);
   return t;
 }
 /// 배경 그림 (주소별로 한 번 불러 둠, 다 불러오면 리퀴드 버튼을 다시 그림)
 function lqBgImg(src) {
-  let im = LQG.imgs.get(src);
-  if (!im) { im = new Image(); im.onload = () => lqPlace(document); im.src = src; LQG.imgs.set(src, im); }
+  const images = LQG.imgs;
+  let im = lqRecent(images, src);
+  if (!im) {
+    im = new Image(); im.onload = () => lqPlace(document); im.src = src; images.set(src, im);
+    if (images.size > 24) {
+      const [old, image] = images.entries().next().value;
+      image.onload = null; images.delete(old);
+    }
+  }
   return im;
 }
 /// 리퀴드 흐림: 배경을 한 번 흐리게 만들어 둠 (작게 줄여 흐린 뒤 늘려 씀 → 셰이더는 그대로 한 번 읽음)
 function lqBlurTex(src, im, bt, r) {
   const { gl, tex } = LQG, key = src + '#b' + r;
-  let t = tex.get(key);
+  let t = lqRecent(tex, key);
   if (t) return t;
   const sc = Math.min(1, 6 / r), cw = Math.max(2, Math.ceil(bt.w * sc)), ch = Math.max(2, Math.ceil(bt.h * sc)), pad = Math.ceil(r * sc * 2);
   const c = document.createElement('canvas'); c.width = cw; c.height = ch;
@@ -752,8 +793,8 @@ function lqBlurTex(src, im, bt, r) {
   t = { t: gl.createTexture(), w: bt.w, h: bt.h };
   gl.bindTexture(gl.TEXTURE_2D, t.t);
   for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
-  try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); } catch { return null; }
-  tex.set(key, t);
+  try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); } catch { gl.deleteTexture(t.t); return null; }
+  lqStore(key, t, cw * ch);
   return t;
 }
 const lqHoles = new Map();
@@ -778,13 +819,19 @@ let lqBase = null;
 /// 리퀴드 버튼 하나를 셰이더로 그림
 function lqKey(k, fast = false) {
   const cv = k.querySelector(':scope > canvas.klq'), G = lqGL();
-  if (!cv || !G) return;
+  if (!cv) return;
+  if (!G) { k.classList.add('lqfallback'); return; }
   const { gl, U } = G;
   // fast(넘기는 중): 크기·스타일·자리는 처음 읽은 값을 그대로 씀 (매 장면 버튼마다 다시 계산하면 폰에서 프레임이 떨어짐)
   const c0 = fast && k._lqc;
   const W = c0 ? c0.W : k.offsetWidth, H = c0 ? c0.H : k.offsetHeight;
   if (W < 8 || H < 8) return;
-  const dpr = fast ? 1 : Math.min(devicePixelRatio || 1, 2), w = Math.round(W * dpr), h = Math.round(H * dpr);   // 넘기는 동안은 가볍게
+  // 사진은 화면의 실제 픽셀에 맞춘다. 빈 유리와 전환 중인 배경은 낮은 비용으로 유지한다.
+  const img = k.classList.contains('cover') ? k.querySelector('.ico img') : null;
+  const photo = img && !lqAnim(img.currentSrc || img.src);
+  const limit = photo ? Math.min(4, 768 / Math.max(W, H)) : 2;
+  const dpr = Math.min(devicePixelRatio || 1, fast ? (photo ? 2 : 1) : limit, 768 / Math.max(W, H));
+  const w = Math.round(W * dpr), h = Math.round(H * dpr);
   if (G.cv.width !== w || G.cv.height !== h) { G.cv.width = w; G.cv.height = h; }
   gl.viewport(0, 0, w, h);
   let ks = c0?.ks;
@@ -831,15 +878,12 @@ function lqKey(k, fast = false) {
     }
   }
   if (!c0 && !bt) k._lqc = { W, H, ks };
-  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, bt ? bt.t : G.empty);
+  // 아이콘을 올릴 때 배경 텍스처 바인딩을 덮어쓰지 않도록 두 입력은 마지막에 함께 지정한다.
   gl.uniform1f(U.hasBg, bt ? 1 : 0);
   // 버튼 속 그림 (꽉 채우기 + 확대·옮기기, CSS와 같은 계산)
   // 움직이는 그림(GIF 등)은 WebGL에 첫 장면만 들어가서 셰이더에 넣지 않고 원래 img 한 장으로 보여 줌
-  const img = k.classList.contains('cover') ? k.querySelector('.ico img') : null;
   let it = null;
-  if (img && lqAnim(img.currentSrc || img.src)) { k.classList.remove('lqimg'); }
-  else
-  if (img) {
+  if (photo) {
     const src = img.currentSrc || img.src;
     it = lqTex(src, img);
     if (!it && !img._lqWait) { img._lqWait = true; img.addEventListener('load', () => lqKey(k), { once: true }); }
@@ -848,10 +892,13 @@ function lqKey(k, fast = false) {
       const c = Math.max(W / it.w, H / it.h), iw = it.w * c, ih = it.h * c;
       const left = (W - iw) / 2 + ixn * W / 100 / iz, top = (H - ih) / 2 + iyn * W / 100 / iz;
       gl.uniform4f(U.imM, 1 / (dpr * iz * iw), 1 / (dpr * iz * ih), (W / 2 - W / (2 * iz) - left) / iw, (H / 2 - H / (2 * iz) - top) / ih);
-      gl.uniform1f(U.io, parseFloat(ks.getPropertyValue('--io')) || 1);
+      gl.uniform1f(U.io, num('--io', 1));
+      gl.uniform2f(U.texel, 1 / it.w, 1 / it.h);
+      gl.uniform1f(U.detail, fast || bt?.anim ? 0 : Math.min(.44, Math.max(0, c * iz * dpr - 1) * .48));
     }
   }
   // 그림은 셰이더 한 곳에서만 그림 (원래 img는 숨김). 예전엔 가운데만 img로 얹었더니 휜 가장자리와 겹쳐 두 장으로 보였음
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, bt ? bt.t : G.empty);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, it ? it.t : G.empty);
   gl.uniform1f(U.hasImg, it ? 1 : 0); gl.uniform1f(U.hole, 0);
   k.classList.toggle('lqimg', !!it);
@@ -860,11 +907,14 @@ function lqKey(k, fast = false) {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const g = cv.getContext('2d');
   g.clearRect(0, 0, w, h); g.drawImage(G.cv, 0, 0);
-  k._lqAnim = !!bt?.anim;
+  if (bt?.anim && cv.isConnected) {
+    lqMoving.add(cv);
+    if (!lqTimer && !document.hidden) lqTimer = setInterval(lqUpdateMoving, 40);
+  } else lqMoving.delete(cv);
 }
 /// root 안의 리퀴드 버튼을 다시 그림 (버튼판 크기·배경이 바뀌었을 때, 새로 그린 버튼)
 function lqPlace(root, fast = false) {
-  if (!root || !lqGL()) return;
+  if (!root) return;
   for (const cv of root.querySelectorAll('canvas.klq')) {
     if (fast) { const r = cv.getBoundingClientRect(); if (r.right < 0 || r.left > innerWidth) continue; }   // 화면 밖 버튼은 건너뜀
     lqKey(cv.parentElement, fast);
@@ -906,19 +956,32 @@ new MutationObserver(ms => {
     if (n.matches?.('canvas.klq')) lqPending.add(n.parentElement);
     n.querySelectorAll?.('canvas.klq').forEach(c => lqPending.add(c.parentElement));
   }
-  if (lqPending.size && !lqRaf) lqRaf = requestAnimationFrame(() => { lqRaf = 0; const ks = lqPending; lqPending = new Set(); ks.forEach(k => k.isConnected && lqKey(k)); });
+  if (lqPending.size && !lqRaf) lqRaf = requestAnimationFrame(() => { lqRaf = 0; const ks = lqPending; lqPending = new Set(); ks.forEach(k => k?.isConnected && lqKey(k)); });
 }).observe(document.documentElement, { childList: true, subtree: true });
 // 움직이는 그림: 셰이더가 지금 장면으로 다시 그림 (초당 25번, 화면에 보이는 버튼만)
-setInterval(() => {
-  if (document.hidden || !LQG) return;
-  for (const cv of document.querySelectorAll('canvas.klq')) {
+const lqMoving = new Set();
+let lqTimer = 0, lqBatch = null;
+function lqUpdateMoving() {
+  lqBatch = {};
+  try { lqDrawVisible(); }
+  finally { lqBatch = null; }
+  if (!lqMoving.size || document.hidden) { clearInterval(lqTimer); lqTimer = 0; }
+}
+function lqDrawVisible() {
+  for (const cv of lqMoving) {
+    if (!cv.isConnected) { lqMoving.delete(cv); continue; }
+    if (document.hidden) continue;
     const k = cv.parentElement;
-    if (!k._lqAnim) continue;
     const r = cv.getBoundingClientRect();
     if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
     lqKey(k);
   }
-}, 40);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { clearInterval(lqTimer); lqTimer = 0; }
+  else if (lqMoving.size && !lqTimer) lqTimer = setInterval(lqUpdateMoving, 40);
+});
+const reflective = new Set(['metal', 'ice', 'gem', 'gel', 'lens', 'glass', 'glassin', 'acrylic', 'soft', 'bevel', 'frost', 'fluent', 'mica', 'liquid']);
 function decorVars(k, L, bgA) {
   const fx = k.fx === 'shine' ? 'soft' : k.fx || '', v = [], bs = [], bsi = [], cls = [];   // 반짝임은 없앰 → 부드러움으로
   // 전체 투명도는 바탕(색·효과·테두리·그림자)에만. 아이콘·글씨는 그대로 또렷하게
@@ -928,6 +991,7 @@ function decorVars(k, L, bgA) {
   if (k.radius !== undefined && k.radius !== '') v.push(`--r:calc(var(--tile, 90px) * ${clampN(k.radius, 0, 50, 9)} / 100)`);
   if (ko < 1) { v.push(`--ko:${ko}`); cls.push('ko'); }
   if (fx) cls.push('fx-' + fx);
+  if (reflective.has(fx)) cls.push('reflective');
   // 유리: 왼쪽 위에서 비추는 부드러운 빛 + 아래쪽 그늘 + 가장자리 빛 (줄무늬 없이)
   if (fx === 'glass') {
     v.push('--fxbg:radial-gradient(130% 90% at 15% 0%, rgba(255,255,255,.30), rgba(255,255,255,.06) 45%, rgba(255,255,255,0) 60%), linear-gradient(180deg, rgba(255,255,255,0) 55%, rgba(0,0,0,.14))');
@@ -950,7 +1014,7 @@ function decorVars(k, L, bgA) {
   }
   // 금속: 빛 띠가 위아래로 지나가는 매끈한 금속 + 윗변 반사 + 얇은 테
   if (fx === 'metal') {
-    v.push('--fxbg:linear-gradient(180deg, rgba(255,255,255,.38) 0%, rgba(255,255,255,.10) 28%, rgba(0,0,0,.10) 47%, rgba(0,0,0,.16) 55%, rgba(255,255,255,.10) 75%, rgba(0,0,0,.22) 100%)');
+    v.push('--fxbg:linear-gradient(180deg, #ffffff61, #ffffff0a 19%, #ffffff2e 26%, #0000001f 49%, #00000030 54%, #ffffff21 76%, #ffffff0a 86%, #00000042)');
     bsi.push('inset 0 1px 0 rgba(255,255,255,.75)', 'inset 0 -1px 0 rgba(0,0,0,.5)', 'inset 0 0 0 1px rgba(0,0,0,.4)', 'inset 0 0 0 2px rgba(255,255,255,.12)');
   }
   // 유리 속: 그림 위 유리 반사(비스듬히 끊긴 빛) + 아래 되비침 + 두꺼운 유리 테 + 위아래 안쪽 그늘
@@ -975,12 +1039,12 @@ function decorVars(k, L, bgA) {
   }
   // 아크릴 판: 두꺼운 투명판 (왼쪽 위 밝은 옆면, 오른쪽 아래 어두운 옆면) + 비스듬한 빛 한 줄
   if (fx === 'acrylic') {
-    v.push('--fxbg:linear-gradient(125deg, rgba(255,255,255,0) 40%, rgba(255,255,255,.18) 41%, rgba(255,255,255,.05) 55%, rgba(255,255,255,0) 56%)');
+    v.push('--fxbg:linear-gradient(125deg, #ffffff29, transparent 23% 34%, #ffffff30 35%, #ffffff08 51%, transparent 52%, #ffffff1c 58%, transparent 59%, #0000001f)');
     bsi.push('inset 0 0 0 1px rgba(255,255,255,.3)', 'inset 3px 3px 0 rgba(255,255,255,.12)', 'inset -3px -3px 0 rgba(0,0,0,.18)');
   }
   // 보석: 모서리 두 곳 반짝 + 윗면 빛 + 밝은 테·어두운 테
   if (fx === 'gem') {
-    v.push('--fxbg:radial-gradient(18% 18% at 18% 16%, rgba(255,255,255,.75), rgba(255,255,255,0) 70%), radial-gradient(12% 12% at 84% 82%, rgba(255,255,255,.45), rgba(255,255,255,0) 70%), linear-gradient(160deg, rgba(255,255,255,.2), rgba(255,255,255,0) 40%)');
+    v.push('--fxbg:radial-gradient(18% 18% at 18% 16%, rgba(255,255,255,.75), rgba(255,255,255,0) 70%), radial-gradient(12% 12% at 84% 82%, rgba(255,255,255,.45), rgba(255,255,255,0) 70%), linear-gradient(160deg, #ffffff47, #ffffff0f 27%, #00000017 27.5%, transparent 49%, #ffffff21 73%, #0000002e 73.5%, #0000000a)');
     bsi.push('inset 0 0 0 1.5px rgba(255,255,255,.5)', 'inset 0 0 0 3px rgba(0,0,0,.25)', 'inset 0 0 22px rgba(255,255,255,.14)');
   }
   // ---- 37번 새 효과 ----
@@ -1259,6 +1323,7 @@ function keyHTML0(k, o = {}) {
   const off = !o.preview && S.state.off?.[k.id];
   const cls = ['key', showLabel ? '' : 'nolabel', L.image ? 'img' : '', cover ? 'cover' : '', showLabel && (lp || cover) ? 'lp-' + (lp || 'bottom') : '',
     clear ? 'clear' : '', o.sel ? 'selk' : '', isSlider(k) ? 'slider' : '', off ? 'off' : '', G.fontBold ? 'b' : '',
+    lp === 'free' && k.labelY >= 70 && !L.image && !k.imageY && !k.imageZoom && audioDeviceKey(k) ? 'raised-device' : '',
     k._pinned ? 'pinned' : ''].join(' ');
   const D = decorVars({ ...k, keyOpacity: 100 * mo('key') }, L, bgA);   // 버튼 투명도는 버튼판 설정 하나로
   const cA = L.color && bgA < 1 && /^#[0-9a-f]{6}$/i.test(L.color) ? `rgba(${parseInt(L.color.slice(1, 3), 16)},${parseInt(L.color.slice(3, 5), 16)},${parseInt(L.color.slice(5, 7), 16)},${bgA})` : L.color;
@@ -1306,12 +1371,14 @@ function keyHTML0(k, o = {}) {
     const cc = autoOn ? cellCol : () => '';
     return `<button class="${cls} ${D.cls} statk ${rows.length <= 3 ? 'rows3' : ''}" ${attrs0(k, o)} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${fill}<span class="stats">${ttl ? `<em${cc([0.06, 0.94, 0.06, 0.18])}>${esc(ttl)}</em>` : ''}${rows.map(([n, v], i) => `<i${cc([0.06, 0.38, top + rh * i, top + rh * (i + 1)])}>${n}</i><b${cc([0.4, 0.94, top + rh * i, top + rh * (i + 1)])}>${esc(v)}</b>`).join('')}</span>${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
   }
-  const run = (!o.preview && S.state.run?.[k.id] ? '<span class="run"></span>' : '') + (!o.preview && S.state.cur?.[k.id] ? '<span class="curk"></span>' : '');
+  const current = o.preview ? o.devicePreview : S.state.cur?.[k.id];
+  const run = (!o.preview && S.state.run?.[k.id] ? '<span class="run"></span>' : '') +
+    (current ? `<span class="curk" style="--device-ring:${hex6(k.deviceRingColor, '#4da3ff')}"></span>` : '');
   const attrs = attrs0(k, o);
   // 리퀴드: 가장자리가 버튼 주변 배경(.klq)과 안 그림(.ico)을 바깥쪽에서 끌어와 휘어 보여 줌 (lqPlace가 필터를 붙임) + 빛을 따라가는 반사
   const fxn = k.fx || '';
   const lq = fxn === 'liquid' ? '<canvas class="klq"></canvas>' : '';
-  const spec = fxn === 'liquid' || fxn === 'reveal' ? '<span class="kspec"></span>' : '';
+  const spec = fxn === 'reveal' ? '<span class="kspec"></span>' : reflective.has(fxn) ? '<span class="reflection"></span>' : '';
   return `<button class="${cls} ${D.cls}${mon ? ' hasmon' : ''}" ${attrs} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${lq}${fill}${ico ? `<span class="ico">${ico}</span>` : ''}${cover ? '<span class="kup"></span>' : ''}${spec}${showLabel ? `<span class="lbl">${esc(L.label)}</span>` : ''}${run}${mon ? `<span class="mname"${autoOn ? cellCol([0.08, 0.92, 0.02, 0.16]) : ''}>${esc(mon)}</span>` : ''}${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
 }
 function navKeyHTML(kind) { return withHap(navKeyHTML0(kind)); }
@@ -1336,18 +1403,18 @@ function render() {
   document.title = S.editorMode ? 'MyDeck 편집' : 'MyDeck';
   $('.ctx')?.remove();
   if (S.setView) renderSetPage(); else if (S.edit) renderEditor(); else renderViewer();
-  if (S.tabbed) { $('#app').insertAdjacentHTML('beforeend', tabbarHTML()); bindTabbar(); }
+  if (S.tabbed && !$('#app > .tabbar')) { $('#app').insertAdjacentHTML('beforeend', tabbarHTML()); bindTabbar(); }
   setOnline(S.online);
-  watchDeckSize();
+  if (!S.edit || S.setView) watchDeckSize();
 }
 /// 버튼판 자리 크기가 바뀌면(아래 탭이 붙거나, 오프라인 줄, 화면 높이 등) 칸 크기 다시 맞춤.
 /// 전에는 아래 탭을 붙이기 전에 칸 크기를 재서, 폰에서 버튼이 탭 높이만큼 커져 위아래가 잘렸음
 let deckRO;
 function watchDeckSize() {
-  const area = $('.deck');
-  if (!area || !window.ResizeObserver) return;
   deckRO?.disconnect();
-  deckRO = new ResizeObserver(() => { const g = $('.deck > .grid'); if (g) sizeGrid(g, area); });
+  const area = $('.deck') || $('.ed .canvas');
+  if (!area || !window.ResizeObserver) return;
+  deckRO = new ResizeObserver(() => { const g = $('.grid', area); if (g && area.isConnected) sizeGrid(g, area); });
   deckRO.observe(area);
 }
 /// 아이폰 홈 화면 앱: 화면 높이가 상태 표시줄만큼 짧게 잡혀 아래가 비는 경우가 있음 → 실제 화면 높이로 채움
@@ -1399,12 +1466,16 @@ function sizeGrid(grid, area) {
   const d = dev(), cols = d.cols, rows = d.rows;
   // 폰 편집 화면은 아래로 스크롤되니까 너비에만 맞춤
   // 폰·아이패드 편집 화면은 전체가 스크롤: 아래 설정 칸 윗부분이 보이게 버튼판 높이를 줄임
-  const edH = S.edit ? ($('.ed')?.clientHeight || 0) : 0;
-  const W = area.clientWidth - (S.edit ? 32 : 24), H = S.edit && (narrow() || TOUCH) ? edH - (narrow() ? 150 : 230) : area.clientHeight - (S.edit ? 80 : 24);
-  const gapR = 4 / 76;   // 칸 사이 간격: 칸 크기의 약 5%
-  let t = Math.floor(Math.min(W / (cols + (cols - 1) * gapR), (H > 120 ? H : 9999) / (rows + (rows - 1) * gapR)));
-  if (S.edit) t = Math.min(t, 96);
-  t = Math.max(40, t);
+  const edH = S.edit ? (S.studioLayout === 'stacked' ? area.clientHeight : $('.ed')?.clientHeight || 0) : 0;
+  const compact = S.edit && narrow();
+  const W = area.clientWidth - (S.edit && !compact ? 28 : 24);
+  const controls = S.edit ? ($('.crumbs', area)?.offsetHeight || 0) + ($('.pagebar', area)?.offsetHeight || 0) + 34 : 24;
+  const H = (S.edit ? edH : area.clientHeight) - controls - (compact ? 70 : S.bgAdj ? 18 : 0);
+  const gapR = 4 / 76;
+  let t = Math.floor(Math.min(W / (cols + (cols-1)*gapR), (H > 120 ? H : 9999) / (rows + (rows-1)*gapR)));
+  if (S.edit) t = Math.min(t, compact ? 112 : 176);
+  t = Math.max(S.edit ? 24 : 40, t);
+  if (S.edit) t = Math.min(t, Math.max(12, Math.floor((W - (cols-1)*Math.max(2, Math.round(t*gapR))) / cols)));
   grid.style.setProperty('--cols', cols);
   let th = t;
   const gap = Math.max(2, Math.round(t * gapR));
@@ -1439,7 +1510,8 @@ function gridHTML(list) {
     if (c.kind === 'back' || c.kind === 'prev' || c.kind === 'next') return navKeyHTML(c.kind);
     if (c.kind === 'key') return keyHTML(c.key, { pos: c.pos, sel: S.edit && S.sel === c.pos, drag: false });
     const hidden = !S.edit && (dev().kind !== 'virtual' || dev().vsd?.hideEmpty);
-    return `<div class="key slot ${hidden ? 'hidden' : ''} ${S.edit && S.sel === c.pos ? 'selk' : ''}" data-pos="${c.pos}"></div>`;
+    const cls = `key slot ${hidden ? 'hidden' : ''} ${S.edit && S.sel === c.pos ? 'selk' : ''}`;
+    return S.edit ? `<button class="${cls}" data-pos="${c.pos}" aria-label="${c.pos + 1}번 빈 칸에 동작 추가"></button>` : `<div class="${cls}" data-pos="${c.pos}"></div>`;
   }).join('');
 }
 /// 배경: 프로필이 '하나로'(bgMode one)면 모든 장·폴더가 같은 배경(넘겨도 가만히), 아니면 페이지마다
@@ -1564,7 +1636,7 @@ function bgAdjDraw(grid) {
   $('.bga-z', o).addEventListener('input', e => { fit = { ...fit, z: +e.target.value / 100 }; show(); });
   $('.bga-z', o).addEventListener('change', save);
   $('.bga-reset', o).onclick = () => { fit = { z: 1, x: 50, y: 50 }; show(); save(); };
-  $('.bga-done', o).onclick = () => { S.bgAdj = false; o.remove(); };
+  $('.bga-done', o).onclick = () => { S.bgAdj = false; o.remove(); sizeGrid(grid, grid.parentElement); };
 }
 /// 편집 화면에서 페이지가 비어 있으면: 첫 칸이 깜빡이고 동작 목록이 그쪽으로 살짝 밀림 (끌어다 놓으라는 뜻, 글 대신)
 function markEmptyHint(grid) {
@@ -1592,7 +1664,7 @@ function renderPager() {
 addEventListener('resize', () => {
   if (!S.cfg) return;
   if (S.tabbed !== useTabbar()) return render();
-  if (S.edit && S.edNarrow !== undefined && S.edNarrow !== narrow()) return render();
+  if (S.edit && !S.setView && (S.edNarrow !== narrow() || S.studioLayout !== studioLayout())) return render();
   const g = $('.grid'); if (g) sizeGrid(g, g.parentElement);
 });
 
@@ -1630,6 +1702,42 @@ function setLocalLevel(k, v, el) {
   sendLevel(a, v);
 }
 
+// 스크롤한 포인터에서 뒤늦게 오는 click만 차단한다. 다음 누름은 별도로 판단한다.
+let pressGesture = null;
+(() => {
+  const capture = { capture: true, passive: true };
+  const lastScroll = new WeakMap();
+  addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    const draggingScroll = e.pointerType !== 'mouse' &&
+      e.composedPath().some(node => performance.now() - lastScroll.get(node) < 80);
+    pressGesture = { id: e.pointerId, target: e.target, x: e.clientX, y: e.clientY, moved: draggingScroll };
+  }, capture);
+  const track = e => {
+    const p = pressGesture;
+    if (!p || p.id !== e.pointerId || p.ended != null) return;
+    if (e.type === 'pointercancel' || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 8) p.moved = true;
+    if (e.type !== 'pointermove') {
+      p.ended = performance.now();
+      p.target = null;
+    }
+  };
+  for (const type of ['pointermove', 'pointerup', 'pointercancel']) addEventListener(type, track, capture);
+  addEventListener('scroll', e => {
+    lastScroll.set(e.target, performance.now());
+    if (pressGesture?.target && e.target.contains?.(pressGesture.target)) pressGesture.moved = true;
+  }, capture);
+  addEventListener('wheel', () => {
+    if (pressGesture?.target) pressGesture.moved = true;
+  }, capture);
+  addEventListener('click', e => {
+    const p = pressGesture;
+    if (!e.isTrusted || !e.detail || !p?.moved || p.ended == null || performance.now() - p.ended > 500) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+})();
+
 let rep = null, suppressUntil = 0;
 function stopRepeat() { if (!rep) return; clearTimeout(rep.t); if (rep.fired) suppressUntil = Date.now() + 400; rep = null; dragging = false; }
 for (const ev of ['pointerup', 'pointercancel', 'blur']) addEventListener(ev, stopRepeat, true);
@@ -1663,7 +1771,7 @@ function bindViewer(grid) {
       if (!movable(k)) return;
       const x0 = e.clientX, y0 = e.clientY;
       const mv = ev => { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) { stop(); startKeyDrag(el, x0, y0); } };
-      const up = () => { stop(); quickEdit(el, +el.dataset.pos); };
+      const up = () => { stop(); if (!pressGesture?.moved) quickEdit(el, +el.dataset.pos); };
       const stop = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', stop); };
       addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', stop);
       return;
@@ -1701,6 +1809,11 @@ function bindViewer(grid) {
   grid.addEventListener('pointermove', e => {
     // 꾹 누르기 도중 손가락이 움직이면 옮기기 모드 취소 (넘기기·슬라이더)
     if (p0) { p0.lx = e.clientX; p0.ly = e.clientY; if (Math.hypot(e.clientX - p0.x, e.clientY - p0.y) > 8) { clearTimeout(arrT); p0 = null; } }
+    if (!sl && pressGesture?.target && pressGesture.moved) {
+      clearTimeout(holdT);
+      stopRepeat();
+      e.target.closest('.key')?.classList.remove('down');
+    }
     if (!sl || sl.off) return;
     const dy = sl.y - e.clientY, dx = e.clientX - sl.x;
     if (!sl.moved) {
@@ -1821,7 +1934,7 @@ function drawTopActs() {
   box.innerHTML = S.arrange
     ? `<span class="dim arrhint">끌어서 이동</span><button class="btn primary" data-act="arrdone">완료</button>`
     : `${connHTML()}<button class="tool ${lk ? 'on' : ''}" data-act="lock" title="${lk ? '배치 잠김: 눌러서 풀기' : '배치 잠그기 (꾹 눌러도 안 옮겨지게)'}">${svg(lk ? 'lock' : 'unlock')}</button>
-       ${useTabbar() ? '' : `<button class="tool" data-act="edit" title="편집">${svg('pencil')}</button>`}`;
+       ${useTabbar() ? '' : `<button class="tool" data-act="edit" title="편집">${svg('pencil')}편집</button>`}`;
   $('[data-act=arrdone]', box)?.addEventListener('click', exitArrange);
   $('[data-act=lock]', box)?.addEventListener('click', toggleLock);
   $('[data-act=edit]', box)?.addEventListener('click', () => { S.edit = true; S.arrange = false; S.profId = prof().id; S.sel = null; render(); });
@@ -1964,7 +2077,7 @@ function startKeyDrag(el, x, y) {
     const fin = () => { ghost.remove(); $$('.key.lifting').forEach(n => n.classList.remove('lifting')); for (const c of slots) c.el.style.translate = ''; };
     // 편집 화면: 서랍(오른쪽 목록)에 놓으면 서랍에 넣기
     if (S.edit && e?.type === 'pointerup' && here() && document.elementFromPoint(e.clientX, e.clientY)?.closest('.lib')) { fin(); return keyToDrawer(from); }
-    if (to < 0 || (here() && to === from)) {
+    if (e?.type === 'pointercancel' || to < 0 || (here() && to === from)) {
       to = -1; reflow();
       ghost.style.transition = 'transform .15s ease-out';
       if (here()) ghost.style.transform = 'none';
@@ -2069,17 +2182,20 @@ function pageHTMLAt(i, sub) {
 let swipeMouse = null, swipeMouseBound = false;
 /// 리퀴드·리빌: 마우스(폰은 누른 자리)를 빛이 따라감. 가만히 있으면 아무것도 안 함
 (() => {
-  let cur = null, raf = 0, last = null;
+  let cur = null, raf = 0, last = null, release = 0;
   const put = () => {
     raf = 0;
     if (!last) return;
     const { el, x, y } = last, r = el.getBoundingClientRect();
-    el.style.setProperty('--mx', ((x - r.left) / r.width * 100).toFixed(1) + '%');
-    el.style.setProperty('--my', ((y - r.top) / r.height * 100).toFixed(1) + '%');
+    if (!r.width || !r.height) return;
+    const pct = v => Math.round(Math.max(0, Math.min(1, v)) * 50) * 2 + '%';
+    el.style.setProperty('--mx', pct((x - r.left) / r.width));
+    el.style.setProperty('--my', pct((y - r.top) / r.height));
   };
   const off = () => { if (cur) { cur.classList.remove('lit'); cur.style.removeProperty('--mx'); cur.style.removeProperty('--my'); } cur = null; last = null; };
   const on = e => {
-    const el = e.target.closest?.('.key.fx-liquid, .key.fx-reveal');
+    const el = e.target.closest?.('.key.reflective:not(.off), .key.fx-reveal:not(.off)');
+    if (release) { clearTimeout(release); release = 0; }
     if (el !== cur) { off(); cur = el; el?.classList.add('lit'); }
     if (!el) return;
     last = { el, x: e.clientX, y: e.clientY };
@@ -2087,8 +2203,10 @@ let swipeMouse = null, swipeMouseBound = false;
   };
   addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons) on(e); }, { passive: true });
   addEventListener('pointerdown', on, { passive: true });
-  addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') setTimeout(off, 350); }, { passive: true });
+  addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') { clearTimeout(release); release = setTimeout(off, 350); } }, { passive: true });
   document.addEventListener('pointerleave', off);
+  addEventListener('pointercancel', off);
+  addEventListener('blur', off);
   // 토널: 누른 자리에서 물결
   addEventListener('pointerdown', e => {
     const el = e.target.closest?.('.key.fx-tonal');
@@ -2121,7 +2239,11 @@ const rubber = (d, dim = 600) => Math.sign(d) * (1 - 1 / (Math.abs(d) * 0.55 / d
 /// 스크롤 끝에서 더 끌면 고무줄처럼 늘어나고 놓으면 튕겨 돌아옴 (설정·목록·편집 화면). 손가락·마우스 휠 모두
 (() => {
   const SEL = '.setpage, .cfmain, .overlay .cfgbox:not(.wide), .lib .list, .ed-narrow .ed, body.touch .ed, .sheet:not(:has(.cfgbox.wide))';
-  const scOf = el => el?.closest?.(SEL);
+  const scOf = el => {
+    let sc = el?.closest?.(SEL);
+    while (sc && sc.scrollHeight <= sc.clientHeight + 1) sc = sc.parentElement?.closest(SEL);
+    return sc;
+  };
   const atTop = sc => sc.scrollTop <= 0, atEnd = sc => sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 1;
   const back = sc => { sc.style.transition = 'translate .45s cubic-bezier(.2,1.5,.4,1)'; sc.style.translate = ''; setTimeout(() => { if (!sc._rb) sc.style.transition = ''; }, 460); };
   let t = null;
@@ -2142,7 +2264,6 @@ const rubber = (d, dim = 600) => Math.sign(d) * (1 - 1 / (Math.abs(d) * 0.55 / d
   // 마우스 휠: 끝에서 더 굴리면 조금 밀렸다가 멈추면 돌아옴
   addEventListener('wheel', e => {
     const sc = scOf(e.target); if (!sc || e.ctrlKey) return;
-    if (sc.scrollHeight <= sc.clientHeight + 1) return;
     if (!((e.deltaY < 0 && atTop(sc)) || (e.deltaY > 0 && atEnd(sc)))) return;
     sc._wo = Math.max(-1, Math.min(1, (sc._wo || 0) - e.deltaY / 900));
     sc._rb = true; sc.style.transition = 'translate .08s linear'; sc.style.translate = `0 ${rubber(sc._wo * 600, sc.clientHeight)}px`;
@@ -2154,6 +2275,7 @@ function bindSwipe(area) {
   let t = null;   // 진행 중인 터치·마우스 끌기
   const reset = () => {
     if (t) {
+      if (t.raf) cancelAnimationFrame(t.raf);
       t.stopAnim?.();
       for (const g of t.ghosts || []) g?.remove(); t.unpin?.();
       if (t.lq && t.grid?.isConnected) { t.grid._lqdx = 0; lqPlace(t.grid); }
@@ -2279,6 +2401,7 @@ function bindSwipe(area) {
   area.addEventListener('touchend', e => { if (t && !t.mouse) end(e); });
   area.addEventListener('touchcancel', e => { if (t && !t.mouse) end(e); });
   area.addEventListener('wheel', e => {
+    if (area.matches('.canvas') && area.closest('.ed-narrow, body.touch')) return;
     if (e.target.closest('.key.slider')) return; if (Math.abs(e.deltaY) < 20) return; e.preventDefault();
     const d = e.deltaY > 0 ? 1 : -1, before = pagesInfo().cur;
     flipSub(d);
@@ -2319,7 +2442,7 @@ addEventListener('click', e => {
 // 아이폰 스위치는 밀어도 켜지고 꺼짐(→ '톡'): 손가락을 끄는 곳(버튼판 버튼 · 트랙패드, 스크롤 없는 곳)에선 끄는 동안 스위치가 못 받게
 // 움직임을 막으면 스위치 자체 처리가 안 돌고, 손가락 처리(pointer)는 그대로. 움직였으면 뗄 때도 막음 → 톡(누르기)에서만 울림
 let hapT = null;
-const hapDragZone = t => t?.classList?.contains('hapin') && !!t.closest('.key, .tpad');
+const hapDragZone = t => t?.classList?.contains('hapin') && !!t.closest('.key, .tpad') && !t.closest('.ed .canvas');
 addEventListener('touchstart', e => { const p = e.touches[0]; hapT = hapDragZone(e.target) && p ? { x: p.clientX, y: p.clientY, moved: false } : null; }, { passive: true, capture: true });
 addEventListener('touchmove', e => {
   if (!hapT || !hapDragZone(e.target)) return;
@@ -2412,7 +2535,7 @@ function openTrackpad(k) {
     if (closed) return;
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/pad/ws');
     ws.binaryType = 'arraybuffer';   // 받은 순서 그대로 (영상은 순서가 중요)
-    ws.onopen = () => { dot.classList.add('on'); if (q.length) { ws.send(q.join('\n')); q = []; } req = null; decReset(); pend = []; srv = null; ws.send('M'); };   // 모니터 목록이 오면 화면 보기 · 가두기 다시
+    ws.onopen = () => { dot.classList.add('on'); if (q.length) { ws.send(q.join('\n')); q = []; } req = null; decReset(); pend = []; srv = cur = null; mseq = minSeq = 0; seqMode = false; ws.send('M'); };   // 모니터 목록이 오면 화면 보기 · 가두기 다시
     ws.onclose = () => { dot.classList.remove('on'); if (!closed) setTimeout(open, 1000); };
     ws.onerror = () => { };
     ws.onmessage = e => { if (typeof e.data === 'string') onText(e.data); else onFrame(e.data); };
@@ -2427,7 +2550,7 @@ function openTrackpad(k) {
     raf = 0;
     const ix = Math.trunc(mx), iy = Math.trunc(my), jx = Math.trunc(sx), jy = Math.trunc(sy);
     mx -= ix; my -= iy; sx -= jx; sy -= jy;
-    if (ix || iy) {
+    if ((ix || iy) && ws?.readyState === 1) {
       mseq++; send(`m,${ix},${iy},${mseq}`);
       if (seqMode && view) { pend.push({ s: mseq, dx: ix, dy: iy }); if (pend.length > 300) pend.shift(); predict(); }   // 커서를 폰에서 먼저 옮김
     }
@@ -2457,13 +2580,24 @@ function openTrackpad(k) {
   let view = localStorage.getItem('deck.padView') === '1';
   let mons = [], all = null, range = +(localStorage.getItem('deck.padRange') ?? -1), zoom = 1;
   let cur = null;                 // PC 커서 자리 (보이는 것: PC가 알려 준 자리 + 아직 답 못 받은 이동)
-  let mseq = 0, pend = [], srv = null, seqMode = false;   // 보낸 이동 번호 · 답 못 받은 이동 · PC가 마지막으로 알려 준 {x, y, s}
+  let mseq = 0, minSeq = 0, pend = [], srv = null, seqMode = false;   // 보낸 이동 번호 · 답 못 받은 이동 · PC가 마지막으로 알려 준 {x, y, s}
+  // 이동마다 경계를 적용해야 가장자리에서 바로 반대로 움직일 수 있다.
+  const cursorPoint = (x, y) => {
+    let best = { x, y }, distance = Infinity;
+    for (const m of range >= 0 && mons[range] ? [mons[range]] : mons) {
+      const px = Math.max(m.x, Math.min(m.x + m.w - 1, x));
+      const py = Math.max(m.y, Math.min(m.y + m.h - 1, y));
+      const d = (px - x) ** 2 + (py - y) ** 2;
+      if (d < distance) { best = { x: px, y: py }; distance = d; }
+      if (!d) break;
+    }
+    return best;
+  };
   const predict = () => {
     if (!srv) return;
-    let x = srv.x, y = srv.y;
-    for (const p of pend) { x += p.dx; y += p.dy; }
-    const r = R(); if (r) { x = Math.max(r.x, Math.min(r.x + r.w - 1, x)); y = Math.max(r.y, Math.min(r.y + r.h - 1, y)); }
-    setCur(x, y);
+    let p = cursorPoint(srv.x, srv.y);
+    for (const move of pend) p = cursorPoint(p.x + move.dx, p.y + move.dy);
+    setCur(p.x, p.y);
   };
   let frame = null, bg = null;    // 받은 그림 { img, x, y, w, h } (PC 화면 좌표)
   let req = null;                 // 지금 PC에 달라고 한 영역
@@ -2478,11 +2612,13 @@ function openTrackpad(k) {
     const vy = vh >= r.h ? r.y - (vh - r.h) / 2 : Math.max(r.y, Math.min(r.y + r.h - vh, py - vh / 2));
     return { x: vx, y: vy, w: vw, h: vh, s };
   };
-  const MARGIN = 0.45;   // 보이는 곳 양옆 · 위아래로 더 받는 몫
+  const padDpr = () => Math.min(3.5, devicePixelRatio || 1, Math.sqrt(5000000 / Math.max(1, area.clientWidth * area.clientHeight)));
+  const MARGIN = 0.24;   // 보이는 곳 양옆 · 위아래로 더 받는 몫
   const want = force => {
     if (!view || closed || ws?.readyState !== 1) return;
     const r = R(), v = viewRect(cur); if (!r || !v) return;
-    const rk = `${r.x},${r.y},${r.w},${r.h}`;
+    const dpr = padDpr();
+    const rk = `${r.x},${r.y},${r.w},${r.h},${dpr}`;
     if (!force && req && req.rk === rk && Math.abs(req.s - v.s) / v.s < 0.2) {
       const mx = v.w * 0.1, my = v.h * 0.1;   // 받는 영역 안에 아직 여유가 있으면 그대로
       const ok = (v.x >= req.x + mx || req.x <= r.x) && (v.x + v.w <= req.x + req.w - mx || req.x + req.w >= r.x + r.w)
@@ -2492,16 +2628,15 @@ function openTrackpad(k) {
     const x0 = Math.max(r.x, Math.floor(v.x - v.w * MARGIN)), y0 = Math.max(r.y, Math.floor(v.y - v.h * MARGIN));
     const x1 = Math.min(r.x + r.w, Math.ceil(v.x + v.w * (1 + MARGIN))), y1 = Math.min(r.y + r.h, Math.ceil(v.y + v.h * (1 + MARGIN)));
     if (x1 - x0 < 16 || y1 - y0 < 16) return;
-    const dpr = Math.min(2, devicePixelRatio || 1);
     let ow = Math.min(x1 - x0, Math.round((x1 - x0) * v.s * dpr)), oh = Math.min(y1 - y0, Math.round((y1 - y0) * v.s * dpr));
-    const k = Math.min(1, 2560 / ow, 2560 / oh); ow = Math.round(ow * k); oh = Math.round(oh * k);
+    const k = Math.min(1, 2560 / ow, 2560 / oh, Math.sqrt(3686400 / Math.max(1, ow * oh))); ow = Math.round(ow * k); oh = Math.round(oh * k);
     req = { x: x0, y: y0, w: x1 - x0, h: y1 - y0, s: v.s, rk };
-    send(`v,${x0},${y0},${x1 - x0},${y1 - y0},${ow},${oh},${r.x},${r.y},${r.w},${r.h},${vidCap && !vidOff ? 1 : 0}`);
+    send(`v,${x0},${y0},${x1 - x0},${y1 - y0},${ow},${oh},${r.x},${r.y},${r.w},${r.h},${vidCap && !vidOff ? 1 : 0},${minSeq}`);
   };
   /// 고른 모니터 밖으로 커서 못 나가게 (폰에서 보내는 이동만. 전체 · 화면 보기 끄기 · 닫기 · 끊김이면 풀림)
   const sendClamp = () => { const m = view && range >= 0 && mons[range]; send(m ? `r,${m.x},${m.y},${m.w},${m.h}` : 'r'); };
   const fitCanvas = () => {
-    const dpr = Math.min(2, devicePixelRatio || 1), A = areaSize();
+    const dpr = padDpr(), A = areaSize();
     if (cv.width !== Math.round(A.w * dpr) || cv.height !== Math.round(A.h * dpr)) { cv.width = Math.round(A.w * dpr); cv.height = Math.round(A.h * dpr); }
     return dpr;
   };
@@ -2573,13 +2708,16 @@ function openTrackpad(k) {
   };
   const onText = t => {
     if (t.startsWith('M,')) {
-      try { const j = JSON.parse(t.slice(2)); mons = j.mons || []; all = j.all; } catch (_) { }
+      try { const j = JSON.parse(t.slice(2)); mons = j.mons || []; all = j.all; seqMode = !!j.cursorSeq; } catch (_) { }
       if (range >= mons.length) range = -1;
       drawRange(); sendClamp(); want(true);
     } else if (t.startsWith('c,')) {
+      if (!view) return;
       const p = t.split(',');
       if (p.length > 3) {   // 이 이동 번호까지 반영된 자리 → 그 뒤 이동만 더해서 보임
-        seqMode = true; srv = { x: +p[1], y: +p[2], s: +p[3] };
+        const s = +p[3];
+        if (s < minSeq || (srv && s < srv.s)) return;
+        seqMode = true; srv = { x: +p[1], y: +p[2], s };
         pend = pend.filter(m => m.s > srv.s); predict();
       } else setCur(+p[1], +p[2]);
     }
@@ -2591,10 +2729,18 @@ function openTrackpad(k) {
   rng.addEventListener('click', e => {
     const b = e.target.closest('[data-r]'); if (!b) return;
     range = +b.dataset.r; zoom = 1; localStorage.setItem('deck.padRange', range); drawRange();
-    const m = mons[range]; if (m) { send(`g,${Math.round(m.x + m.w / 2)},${Math.round(m.y + m.h / 2)}`); cur = { x: m.x + m.w / 2, y: m.y + m.h / 2 }; pend = []; if (seqMode) srv = { ...cur, s: mseq }; }   // 커서도 그 모니터로
+    const m = mons[range];
+    if (m) {
+      minSeq = ++mseq;
+      cur = { x: Math.round(m.x + m.w / 2), y: Math.round(m.y + m.h / 2) };
+      pend = []; srv = { ...cur, s: minSeq };
+      send(`g,${cur.x},${cur.y},${minSeq}`);
+    }
     sendClamp(); draw(); want(true);
   });
   const setView = v => {
+    pend = []; srv = null;
+    if (v && ws?.readyState === 1) minSeq = ++mseq;
     view = v; localStorage.setItem('deck.padView', v ? '1' : '0');
     o.classList.toggle('viewing', v); $('.tp-v', o).classList.toggle('on', v);
     drawRange(); sendClamp();
@@ -2627,7 +2773,7 @@ function openTrackpad(k) {
   kin.addEventListener('focus', () => kbB.classList.add('on'));
   kin.addEventListener('blur', () => { kbB.classList.remove('on'); kReset(); });
   const watchdog = setInterval(() => want(), 1000);
-  const ro = new ResizeObserver(() => { draw(); want(); }); ro.observe(area);
+  const ro = new ResizeObserver(() => { draw(); want(true); }); ro.observe(area);
 
   // ---- 손가락 처리 ----
   const pts = new Map();
@@ -2700,7 +2846,7 @@ function openTrackpad(k) {
     const X = g.cx, Y = g.cy, dist = Math.hypot(X, Y), v = g.vel || { x: 0, y: 0 }, tapT = (g.tl || now()) - g.t0;
     const horiz = Math.abs(X) > Math.abs(Y) * 1.5;
     if (g.max === 2) {
-      if (g.kind === 'pinch') return;
+      if (g.kind === 'pinch') return want(true);
       if (dist < 12 && tapT < 350) { haptic(); return send('c,r'); }
       if (horiz && Math.abs(v.x) > 0.8 && Math.abs(X) > 50 && tapT < 500) return send(X > 0 ? 'k,alt+left' : 'k,alt+right');   // 좌우 튕기기 = 뒤로 · 앞으로
       return startInertia(v.x, v.y);
@@ -2926,70 +3072,85 @@ function flash(el, ok) {
 }
 
 // ---------------- 편집 화면 ----------------
+const motionScroll = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+function showProperties() {
+  if (!narrow()) return;
+  requestAnimationFrame(() => {
+    const ed = $('.ed'), panel = ed && $(ed.classList.contains('editing-key') ? '.insp' : '.lib', ed);
+    if (!panel) return;
+    ed.scrollBy({top: panel.getBoundingClientRect().top - ed.getBoundingClientRect().top - 8, behavior: motionScroll()});
+  });
+}
+function saveStatus(label) {
+  const el = $('.studio .save-status');
+  if (!el) return;
+  el.textContent = label; el.dataset.state = label;
+  if (label === '저장됨') studioMotion(el, 0, 3);
+}
+function menuPoint(el) {
+  const rect = el.getBoundingClientRect();
+  return { clientX: rect.left, clientY: rect.bottom + 5 };
+}
+function studioMotion(el, x = 0, y = 0) {
+  if (!el?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.animate([{ opacity: .35, transform: `translate(${x}px,${y}px)` }, { opacity: 1, transform: 'none' }],
+    { duration: 210, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+function studioLayout() {
+  if (narrow()) return '';
+  if (innerHeight >= 880 && innerHeight >= innerWidth * .78 && dev().cols >= dev().rows * 1.45) return 'stacked';
+  return innerWidth >= 1500 ? 'panoramic' : '';
+}
 function renderEditor() {
   const d = dev(), p = prof();
+  if (S.sel !== null && !cells().some(c => c.pos === S.sel && !c.key?._pinned && !c.key?.id?.startsWith('__'))) S.sel = null;
   const narrowEd = narrow();
-  const libOn = !narrowEd;   // 넓은 화면: 오른쪽에 동작 목록 (끌어다 놓기)
-  S.edNarrow = narrowEd;
-  // 버튼판 1줄, 프로필 1줄: 전부 옆으로 나열 (기본 프로필은 작은 점)
-  const chip = (kind, x, on, dot) => `<button class="pchip ${on ? 'on' : ''}" data-${kind}="${esc(x.id)}">${dot ? '<i class="pdot"></i>' : ''}${esc(x.name)}</button>`;
-  // 버튼판 = 지금 프로필(묶음)에 들어 있는 기기만
-  const inSet = new Set(setBoards(p).map(b => b.device));
-  const devRow = `<div class="prow" id="e-devs">${S.cfg.devices.filter(x => inSet.has(x.id) || x.id === S.devId).map(x => chip('dev', x, x.id === S.devId)).join('')}
-      <button class="tool" data-act="dev" title="버튼판 목록">${svg('grid')}</button></div>`;
-  const profRow = `<div class="prow" id="e-profs">${profsOf(S.devId).map(x => chip('prof', x, x.id === p.id, x.id === d.profile)).join('')}
-      <button class="pchip add" data-prof="__add" title="새 프로필">${svg('plus')}</button>
-      <button class="tool" data-act="prof" title="프로필 설정">${svg('layers')}</button>${narrowEd && useTabbar() ? `<button class="tool" data-act="lib" title="버튼 만들기">${svg('plus')}</button>` : ''}</div>`;
-  const actions = `
-      ${narrowEd ? `<button class="tool" data-act="lib" title="버튼 만들기">${svg('plus')}</button>` : ''}
-      <button class="tool" data-act="settings" title="전체 설정">${svg('sliders')}</button>
-      ${S.editorMode ? '' : `<button class="btn primary" data-act="done">완료</button>`}`;
-  // 넓은 화면 위 줄: 버튼판 ▾ · 프로필 ▾ … 설정 (고르는 목록은 눌러서 펼침)
-  const dd = (act, ic, name, title) => `<button class="dd" data-act="${act}" title="${title}">${svg(ic)}<span>${esc(name)}</span>${svg('arrow-down')}</button>`;
-  const wideTop = `<div class="top etop">${dd('devdd', devIcon(d), d.name, '버튼판')}${dd('profdd', 'layers', p.name, '프로필')}<span class="sp"></span>
-      <button class="btn ${S.preview ? 'on' : ''}" data-act="preview">${svg('eye')}미리 보기</button><button class="btn" data-act="settings">${svg('sliders')}설정</button>${S.editorMode ? '' : `<button class="btn primary" data-act="done">완료</button>`}</div>`;
-  // 좁은 화면(폰)은 기기·프로필 두 줄 (편집·완료·설정은 아래 탭). 좁은 PC 편집 창은 위에 한 줄 더
-  $('#app').innerHTML = (narrowEd
-    ? `${useTabbar() ? '' : `<div class="top"><span class="chip strong">편집</span><span class="sp"></span>${actions}</div>`}<div class="top sub">${devRow}</div><div class="top sub">${profRow}</div>`
-    : wideTop) + `
+  const libOn = !narrowEd;
+  S.edNarrow = narrowEd; S.studioLayout = studioLayout();
+  const pick = (act, icon, title, value) => `<button class="studio-pick" data-act="${act}" aria-haspopup="true">
+    ${svg(icon)}<span><small>${title}</small><b>${esc(value)}</b></span>${svg('arrow-down')}</button>`;
+  $('#app').innerHTML = `<header class="top etop studio">
+    <div class="wordmark"><i></i>MyDeck</div>
+    ${pick('devdd', devIcon(d), '버튼판', d.name)}
+    ${pick('profdd', 'layers', '프로필', p.name)}
+    <span class="sp"></span>
+    <span class="save-status" role="status">${S.dirty || S.pushing ? '저장 중' : '자동 저장'}</span>
+    ${narrowEd ? '' : `<button class="btn" data-act="preview" aria-pressed="${!!S.preview}">${svg('eye')}<span>${S.preview ? '편집으로' : '미리 보기'}</span></button>`}
+    ${useTabbar() ? '' : `<button class="btn" data-act="settings">${svg('sliders')}설정</button>`}
+    ${S.editorMode || useTabbar() ? '' : '<button class="btn primary" data-act="done">완료</button>'}
+  </header>
     <div class="offline" hidden>PC 연결 끊김 · 다시 연결 중…</div>
-    <div class="ed ${libOn ? 'wlib' : ''}">
+    <div class="ed ${libOn ? 'wlib' : ''} ${S.studioLayout}">
       <div class="canvas"><div class="crumbs"></div><div class="grid"></div><div class="pagebar"></div></div>
       <div class="insp"></div>
-      ${libOn ? '<div class="lib"></div>' : ''}
+      <div class="lib"></div>
     </div>`;
   // 미리 보기: 편집 칸(빈 칸 +, 아래 설정, 오른쪽 목록)을 숨기고 버튼판만
-  document.body.classList.toggle('preview', !!S.preview && !narrowEd);
-  $('[data-act=preview]')?.addEventListener('click', e => { S.preview = !S.preview; S.sel = null; e.currentTarget.classList.toggle('on', S.preview); document.body.classList.toggle('preview', S.preview); renderGrid(); drawInspector(); });
+  if (narrowEd) S.preview = false;
+  document.body.classList.toggle('preview', !!S.preview);
+  $('[data-act=preview]')?.addEventListener('click', e => {
+    S.preview = !S.preview;
+    const btn = e.currentTarget;
+    btn.setAttribute('aria-pressed', String(S.preview));
+    $('span', btn).textContent = S.preview ? '편집으로' : '미리 보기';
+    document.body.classList.toggle('preview', S.preview);
+    renderGrid();
+    studioMotion($('.ed .grid'), 0, 6);
+  });
   const menuAt = (btn, items) => { const r = btn.getBoundingClientRect(); ctxMenu({ clientX: r.left, clientY: r.bottom + 4 }, items); };
   $('[data-act=devdd]')?.addEventListener('click', e => devMenu(e.currentTarget));
   $('[data-act=profdd]')?.addEventListener('click', e => menuAt(e.currentTarget, [
-    ...profsOf(S.devId).map(x => [x.name + (x.id === d.profile ? ' · 기본' : '') + (x.id === p.id ? '  ✓' : ''), () => { if (x.id === S.profId) return; S.profId = x.id; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render(); }]),
+    ...profsOf(S.devId).map(x => [x.name + (x.id === d.profile ? ' · 기본' : '') + (x.id === p.id ? '  ✓' : ''), () => { if (x.id === S.profId) return; S.profId = x.id; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render(); goProfile(x.id); }]),
     null, ['+ 새 프로필', addProfile], ['프로필 설정', openProfileSettings]]));
-  $('#e-devs') && ($('#e-devs').onclick = e => {
-    const v = e.target.closest('[data-dev]')?.dataset.dev;
-    if (!v || v === S.devId) return;
-    if (v === '__add') return addVirtualDevice();
-    const sb = setBoards(prof()).find(b => b.device === v);   // 같은 프로필의 그 기기 버튼판
-    S.devId = v; S.profId = sb?.id || S.state.active?.[S.devId] || dev().profile; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render();
-  });
-  $('#e-profs') && ($('#e-profs').onclick = e => {
-    const v = e.target.closest('[data-prof]')?.dataset.prof;
-    if (!v || v === S.profId) return;
-    if (v === '__add') return addProfile();
-    S.profId = v; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render();
-    goProfile(v);   // 편집 창에서 고른 프로필을 실제 화면에도 바로 (예전엔 편집 대상만 바뀌었음)
-  });
-  $('[data-act=dev]')?.addEventListener('click', e => devMenu(e.currentTarget));
-  $('[data-act=prof]')?.addEventListener('click', () => openProfileSettings());
   $('[data-act=settings]')?.addEventListener('click', () => openSettings());
   $('[data-act=done]')?.addEventListener('click', () => { S.edit = false; S.sel = null; S.pinned = false; S.preview = false; document.body.classList.remove('preview'); render(); });
-  $('[data-act=lib]')?.addEventListener('click', () => openLibSheet());
-  renderCrumbs();
+  // 페이지나 폴더가 바뀌어 편집 화면만 다시 그려도 하단 탐색을 유지한다.
+  if (useTabbar()) { $('#app').insertAdjacentHTML('beforeend', tabbarHTML()); bindTabbar(); }
   renderGrid();
   bindEditorGrid($('.grid'));
   bindSwipe($('.canvas'));
   const lb = $('.ed .lib'); if (lb) drawLib(lb);
+  watchDeckSize();
   drawInspector();
   loadLib();
 }
@@ -3005,6 +3166,9 @@ function devMenu(btn) {
       <button class="tool" data-ren title="이름 고치기">${svg('pencil')}</button>
       ${x.kind === 'virtual' && virts > 1 ? `<button class="tool" data-del title="삭제">${svg('trash')}</button>` : ''}</div>`).join('');
   document.body.appendChild(m);
+  m.insertAdjacentHTML('beforeend', `<hr><button data-board-settings>버튼판 배치 설정</button><button data-board-new>+ PC 버튼판 추가</button>`);
+  $('[data-board-settings]', m).onclick = () => { close(); openDeviceSettings(); };
+  $('[data-board-new]', m).onclick = () => { close(); addVirtualDevice(); };
   const r = btn.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8) + 'px';
   const close = () => { m.remove(); removeEventListener('pointerdown', off, true); };
@@ -3012,7 +3176,7 @@ function devMenu(btn) {
   setTimeout(() => addEventListener('pointerdown', off, true), 0);
   $$('.dmrow', m).forEach(row => {
     const id = row.dataset.did, x = devById(id);
-    $('[data-go]', row).onclick = () => { close(); if (id === S.devId) return; S.devId = id; S.profId = S.state.active?.[S.devId] || dev().profile; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render(); };
+    $('[data-go]', row).onclick = () => { close(); if (id === S.devId) return; const peer = setBoards(prof()).find(b => b.device === id); S.devId = id; S.profId = peer?.id || S.state.active?.[S.devId] || dev().profile; S.page = 0; S.folders = []; S.sel = null; S.pinned = false; render(); };
     $('[data-ren]', row).onclick = () => {
       const nm = $('[data-go] span', row);
       nm.outerHTML = `<input class="inp dmin" value="${esc(x.name)}" spellcheck="false">`;
@@ -3040,8 +3204,22 @@ function renderCrumbs() {
   let h = S.pinned ? `<span class="cur">고정 키 (모든 페이지의 빈 칸에 표시)</span>` : `<button data-crumb="-1">${S.page + 1}페이지</button>`;
   if (!S.pinned) chain.forEach((k, i) => { h += `<span class="dim">›</span>` + (i === chain.length - 1 ? `<span class="cur">${esc(k.label || '폴더')}${k.auto ? ' (자동)' : ''}</span>` : `<button data-crumb="${i}">${esc(k.label || '폴더')}</button>`); });
   if (S.subPages > 1) h += `<span class="sp"></span><span class="dim">${S.sub + 1} / ${S.subPages} · 옆으로 넘기기</span>`;
+  if (!S.pinned && !chain.length) {
+    h = `<button class="page-tools" data-page-tools title="페이지 관리" aria-haspopup="menu">${S.page+1}페이지 ${svg('arrow-down')}</button>
+      <div class="bg-tools">
+        <button data-bg-file title="배경 이미지 선택">${svg('image')}배경</button>
+        ${pageBg() ? '<button data-bg-fit title="배경 위치와 크기 조절">위치·크기</button>' : ''}
+        ${prof().pages.length > 1 ? `<label title="모든 페이지에 같은 배경 사용"><input type="checkbox" data-bg-share ${bgOne() ? 'checked' : ''}>배경 공유</label>` : ''}
+      </div>`;
+  }
+  h += `<button class="layout-link" data-layout title="버튼판 배치">${svg('grid')}배치 ${dev().cols} × ${dev().rows}</button>`;
   if (S.placing) h = `<span class="placing">${svg('arrow-down')}놓을 빈 칸 선택</span><span class="sp"></span><button data-noplace>취소</button>`;
   box.innerHTML = h;
+  $('[data-layout]', box)?.addEventListener('click', openDeviceSettings);
+  $('[data-bg-file]', box)?.addEventListener('click', () => chooseBackground(S.page));
+  $('[data-bg-fit]', box)?.addEventListener('click', () => adjustBackground(S.page));
+  $('[data-bg-share]', box)?.addEventListener('change', e => edit(cfg => setBgMode(prof(cfg), e.target.checked, S.page), { inspector:false }));
+  $('[data-page-tools]', box)?.addEventListener('click', e => pageMenu(menuPoint(e.currentTarget), S.page));
   $('[data-noplace]', box)?.addEventListener('click', () => { S.placing = null; renderCrumbs(); });
   $$('[data-crumb]', box).forEach(b => b.onclick = () => { S.folders = S.folders.slice(0, +b.dataset.crumb + 1); S.sel = null; S.sub = 0; renderEditor(); });
   const pb = $('[data-crumb="-1"]', box);
@@ -3051,29 +3229,35 @@ function renderCrumbs() {
 function renderPageBar() {
   const bar = $('.pagebar');
   if (!bar) return;
-  const p = prof(), d = dev(), virt = d.kind === 'virtual';
-  const step = (k, v) => `<span class="pbstep"><button data-step="${k}:-1" ${v <= 1 ? 'disabled' : ''}>−</button><b>${v}</b><button data-step="${k}:1" ${v >= 12 ? 'disabled' : ''}>+</button></span>`;
-  const tg = (k, on, t) => `<label class="pbtg" title="${t}"><span>${t}</span><span class="tgl"><input type="checkbox" switch data-dtg="${k}" ${on ? 'checked' : ''}><i></i></span></label>`;
-  const left = `<div class="pbside l">${step('cols', d.cols)}<span class="x">×</span>${step('rows', d.rows)}</div>`;
-  const right = `<div class="pbside r">${tg('lock', !!d.layoutLocked, '배치 잠금')}${virt ? tg('hide', !!d.vsd?.hideEmpty, '빈 칸 숨기기') : ''}</div>`;
-  bar.innerHTML = left + `<div class="pbmid">` + p.pages.map((_, i) => `<button class="pg ${!S.pinned && i === S.page ? 'on' : ''}" data-pg="${i}" title="오른쪽 클릭: 페이지 메뉴">${i + 1}</button>`).join('')
-    + (p.pages.length < 10 ? `<button class="pg add" data-pgadd title="페이지 추가">+</button>` : '')
-    + `<button class="pg pin ${S.pinned ? 'on' : ''}" data-pgpin title="모든 페이지에 나오는 고정 키">고정</button></div>` + right;
-  // 칸 수·스위치: 바로 바뀌어 보이고 저장
-  $$('[data-step]', bar).forEach(b => b.onclick = () => {
-    const [k, dlt] = b.dataset.step.split(':');
-    edit(cfg => { const x = devById(S.devId, cfg); if (x) x[k] = Math.min(12, Math.max(1, (x[k] || 1) + +dlt)); }, { inspector: false });
-  });
-  $$('[data-dtg]', bar).forEach(c => c.onchange = () => {
-    const on = c.checked;
-    edit(cfg => { const x = devById(S.devId, cfg); if (!x) return; if (c.dataset.dtg === 'lock') x.layoutLocked = on; else (x.vsd ??= {}).hideEmpty = on; }, { inspector: false });
-  });
+  const p = prof();
+  bar.innerHTML = `<div class="pbmid">` + p.pages.map((_, i) => `<button class="pg ${!S.pinned && i === S.page ? 'on' : ''}" data-pg="${i}" aria-label="${i+1}페이지">${i+1}</button>`).join('')
+    + (p.pages.length < 10 ? '<button class="pg add" data-pgadd aria-label="페이지 추가" title="페이지 추가">+</button>' : '')
+    + `<button class="pg pin ${S.pinned ? 'on' : ''}" data-pgpin title="모든 페이지의 빈 칸에 표시">고정 키</button></div>`;
+  if (!S.pinned && !inFolder() && p.pages.length < 10) {
+    $('.pbmid', bar).insertAdjacentHTML('beforeend', `<button class="pg duplicate" data-duplicate title="현재 페이지 복제" aria-label="현재 페이지 복제">${svg('copy')}</button>`);
+    $('[data-duplicate]', bar).onclick = () => duplicatePage(S.page);
+  }
   $$('[data-pg]', bar).forEach(b => {
-    b.onclick = () => { S.page = +b.dataset.pg; S.folders = []; S.pinned = false; S.sel = null; renderEditor(); };
+    b.onclick = () => {
+      const dir = Math.sign(+b.dataset.pg - S.page);
+      S.page = +b.dataset.pg; S.folders = []; S.pinned = false; S.sel = null; renderEditor();
+      if (dir) studioMotion($('.ed .grid'), dir * 18);
+    };
     b.oncontextmenu = e => { e.preventDefault(); pageMenu(e, +b.dataset.pg); };
-    b.ondragover = e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); b.classList.add('over'); } };
+    b.draggable = p.pages.length > 1 && !document.body.classList.contains('touch');
+    b.ondragstart = e => e.dataTransfer.setData('application/x-mydeck-page', b.dataset.pg);
+    b.ondragover = e => {
+      if ([...e.dataTransfer.types].some(t => t === 'Files' || t === 'application/x-mydeck-page')) {
+        e.preventDefault(); b.classList.add('over');
+      }
+    };
     b.ondragleave = () => b.classList.remove('over');
-    b.ondrop = e => { b.classList.remove('over'); const f = imgFile(e.dataTransfer); if (f) { e.preventDefault(); setPageBg(+b.dataset.pg, f); } };
+    b.ondrop = e => {
+      b.classList.remove('over'); e.preventDefault();
+      const from = e.dataTransfer.getData('application/x-mydeck-page');
+      if (from !== '') return movePage(+from, +b.dataset.pg);
+      const f = imgFile(e.dataTransfer); if (f) setPageBg(+b.dataset.pg, f);
+    };
   });
   $('[data-pgadd]', bar)?.addEventListener('click', addPage);
   $('[data-pgpin]', bar).onclick = () => { S.pinned = !S.pinned; S.folders = []; S.sel = null; renderEditor(); };
@@ -3105,9 +3289,15 @@ async function setPageBg(i, file) {
     toast(unhid ? '배경 적용됨 (배경 불투명도 100%)' : '배경 적용됨');
   } catch (err) { toast(err.message, true); }
 }
+const chooseBackground = i => pickFile('image/*', f => setPageBg(i, f));
+function adjustBackground(i) {
+  if (!bgOne()) S.page = i;
+  S.bgAdj = true; renderGrid();
+  studioMotion($('.bga-bar input'), 0, 5);
+}
 const bgItems = i => [
-  ['배경 이미지…', () => pickFile('image/*', f => setPageBg(i, f))],
-  ['배경 위치·크기', () => { if (!bgOne()) S.page = i; S.bgAdj = true; renderGrid(); }, bgOne() ? !prof().background : !prof().pages[i]?.background],
+  ['배경 이미지…', () => chooseBackground(i)],
+  ['배경 위치·크기', () => adjustBackground(i), bgOne() ? !prof().background : !prof().pages[i]?.background],
   ['배경 빼기', () => edit(cfg => { const p = prof(cfg); if (bgOne(p)) p.background = ''; else p.pages[i].background = ''; }, { inspector: false }),
     bgOne() ? !prof().background : !prof().pages[i]?.background],
   [(bgOne() ? '✓ ' : '') + '모든 페이지 같은 배경', () => edit(cfg => { const p = prof(cfg); setBgMode(p, !bgOne(p), i); }, { inspector: false })],
@@ -3120,16 +3310,31 @@ function setBgMode(p, one, i) {
 const bgHere = () => !S.pinned && (bgOne() || !inFolder());
 const imgFile = dt => [...(dt?.files || [])].find(f => f.type.startsWith('image/'));
 
+function changePageOrder(i, to, copy) {
+  const pages = prof().pages;
+  if (!Number.isInteger(i) || !pages[i] || (copy ? pages.length >= 10 : !pages[to] || i === to)) return;
+  S.sel = null; S.pinned = false; S.folders = []; S.sub = 0; S.bgAdj = false;
+  edit(cfg => {
+    const list = prof(cfg).pages;
+    const page = copy ? reId(clone(list[i])) : list.splice(i, 1)[0];
+    if (copy) page.id = 'pg' + newId();
+    list.splice(to, 0, page); S.page = to;
+  });
+  studioMotion($('.ed .pg.on'), Math.sign(i - to) * 14);
+}
+const duplicatePage = i => changePageOrder(i, i + 1, true);
+const movePage = (i, to) => changePageOrder(i, to, false);
 function pageMenu(e, i) {
   const p = prof();
+  const direct = i === S.page && !inFolder() && !S.pinned;
+  const bg = bgItems(i);
   ctxMenu(e, [
-    ...bgItems(i),
-    null,
-    ['페이지 복제', () => { edit(cfg => { const pp = prof(cfg); if (pp.pages.length >= 10) return; const c = reId(clone(pp.pages[i])); c.id = 'pg' + newId(); pp.pages.splice(i + 1, 0, c); S.page = i + 1; }, { inspector: false }); renderEditor(); }, p.pages.length >= 10],
-    ['왼쪽으로', () => { edit(cfg => { const pp = prof(cfg).pages; [pp[i - 1], pp[i]] = [pp[i], pp[i - 1]]; S.page = i - 1; }, { inspector: false }); renderEditor(); }, i === 0],
-    ['오른쪽으로', () => { edit(cfg => { const pp = prof(cfg).pages; [pp[i + 1], pp[i]] = [pp[i], pp[i + 1]]; S.page = i + 1; }, { inspector: false }); renderEditor(); }, i >= p.pages.length - 1],
-    null,
-    ['페이지 삭제', () => { if (!confirm(`${i + 1}페이지와 안의 키를 삭제하시겠습니까?`)) return; edit(cfg => { const pp = prof(cfg); pp.pages.splice(i, 1); if (!pp.pages.length) pp.pages.push({ id: 'pg' + newId(), keys: {} }); S.page = Math.max(0, i - 1); }, { inspector: false }); renderEditor(); }],
+    ...(direct ? (pageBg() ? [bg[2]] : []) : [...bg, null]),
+    ...(!direct ? [['페이지 복제', () => duplicatePage(i), p.pages.length >= 10]] : []),
+    ...(i > 0 ? [['왼쪽으로', () => movePage(i, i-1)]] : []),
+    ...(i < p.pages.length-1 ? [['오른쪽으로', () => movePage(i, i+1)]] : []),
+    ...(p.pages.length > 1 ? [null] : []),
+    ['페이지 삭제', () => { if (!confirm(`${i + 1}페이지와 안의 키를 삭제하시겠습니까?`)) return; S.sel = null; S.folders = []; S.sub = 0; S.pinned = false; edit(cfg => { const pp = prof(cfg); pp.pages.splice(i, 1); if (!pp.pages.length) pp.pages.push({ id: 'pg' + newId(), keys: {} }); S.page = Math.max(0, i - 1); }, { inspector: false }); renderEditor(); }],
   ]);
 }
 
@@ -3137,6 +3342,10 @@ function pageMenu(e, i) {
 function reId(x) { if (x.id) x.id = newId(); for (const k of Object.values(x.keys || {})) reId(k); return x; }
 
 function bindEditorGrid(grid) {
+  // 집어 올린 뒤에만 브라우저의 세로 스크롤보다 버튼 이동을 우선한다.
+  grid.addEventListener('touchmove', e => {
+    if (e.cancelable && (S.carrying || e.target.closest('.picked'))) e.preventDefault();
+  }, { passive: false });
   // 꾹 누르면(터치 0.35초 · 마우스 0.28초) 집어 올림 → 그다음 움직이면 옮기기. 그 전에 움직이면 안 옮겨짐 (실수로 옮겨지던 것)
   // 터치로 집어 올린 채 가만히 있으면 메뉴 (복사 · 삭제 등)
   grid.addEventListener('pointerdown', e => {
@@ -3147,8 +3356,9 @@ function bindEditorGrid(grid) {
     const canMove = el.matches('.key[data-id]') && movable(keyAt(+el.dataset.pos));
     const x0 = e.clientX, y0 = e.clientY;
     let lifted = false;
-    const liftT = canMove ? setTimeout(() => { lifted = true; el.classList.add('picked'); navigator.vibrate?.(12); }, touch ? 350 : 280) : 0;
-    const menuT = touch ? setTimeout(() => { done(); el.classList.remove('picked'); suppressUntil = Date.now() + 600; navigator.vibrate?.(15); keyMenu({ clientX: x0, clientY: y0 }, +el.dataset.pos); }, 700) : 0;
+    const gesture = pressGesture;
+    const liftT = canMove ? setTimeout(() => { if (gesture?.moved) return; lifted = true; el.classList.add('picked'); navigator.vibrate?.(12); }, touch ? 350 : 280) : 0;
+    const menuT = touch ? setTimeout(() => { done(); el.classList.remove('picked'); if (gesture?.moved) return; suppressUntil = Date.now() + 600; navigator.vibrate?.(15); keyMenu({ clientX: x0, clientY: y0 }, +el.dataset.pos); }, 700) : 0;
     const mv = ev => {
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) <= (lifted ? 4 : 8)) return;
       done();
@@ -3180,8 +3390,13 @@ function bindEditorGrid(grid) {
     // 칸을 다시 그리지 않고 선택 표시만 바꿈 (두 번 클릭이 같은 칸에 닿게)
     $$('.selk', grid).forEach(n => n.classList.remove('selk'));
     el.classList.add('selk');
-    if (!same) { S.logicTab = 'press'; S.stateTab = 1; drawInspector(); }
-    if (!k && narrow()) openLibSheet();
+    const inspector = $('.ed .insp');
+    if (!same) {
+      inspector._effectsReturn = null;
+      S.logicTab = 'press'; S.stateTab = 1; drawInspector();
+    } else if (inspector._effectsReturn) resumeKeyEditor(inspector);
+    if (narrow()) showProperties();
+    else if (!k) studioMotion($('.lib .search'), 0, 5);
   });
   grid.addEventListener('dblclick', e => {
     const el = (e.target.closest('.key[data-id]') ? e.target : document.elementFromPoint(e.clientX, e.clientY))?.closest('.key[data-id]');
@@ -3332,8 +3547,8 @@ async function loadLib() {
   if (mo.status === 'fulfilled') S.lib.mons = mo.value.monitors || [];
   if (rg.status === 'fulfilled') S.lib.rgb = rg.value;
   if (inf.status === 'fulfilled') S.lib.info = inf.value;
-  const l = $('.ed .lib'); if (l) drawLib(l);
-  if (S.sel !== null) drawInspector(true);
+  redrawLib();
+  if (S.sel !== null && !$('.insp :focus')) drawInspector(true);
 }
 const devShort = n => { const m = /\((?:\d+-\s*)?(.+)\)\s*$/.exec(n); return (m ? m[1] : n).slice(0, 18); };
 
@@ -3343,10 +3558,10 @@ function libGroups() {
   const K = (label, icon, action, extra = {}) => ({ label, icon, action, ...extra });
   const g = [];
   g.push(['시스템', [
-    { name: '열기', icon: 'window', make: () => K('', 'window', { type: 'program', path: '', args: '', hold: 'none', showRunning: true }) },
+    { name: '프로그램 열기', sub: '앱이나 파일을 실행합니다', icon: 'window', make: () => K('', 'window', { type: 'program', path: '', args: '', hold: 'none', showRunning: true }) },
     { name: '프로그램 닫기', icon: 'close', make: () => K('닫기', 'close', { type: 'close', process: '' }) },
     { name: '웹사이트', icon: 'globe', make: () => K('', 'globe', { type: 'url', url: '' }) },
-    { name: '단축키', icon: 'keyboard', make: () => K('', 'keyboard', { type: 'hotkey', keys: '' }) },
+    { name: '단축키', sub: '키 조합을 한 번에 입력합니다', icon: 'keyboard', make: () => K('', 'keyboard', { type: 'hotkey', keys: '' }) },
     { name: '단축키 전환', sub: '누를 때마다 두 단축키를 번갈아', icon: 'repeat', make: () => K('', 'keyboard', { type: 'hotkey', keys: '' }, { state: { source: 'toggle', color: '#2c4f7c', icon: '', label: '', action: { type: 'hotkey', keys: '' } } }) },
     { name: '텍스트', icon: 'text', make: () => K('', 'text', { type: 'text', text: '', mode: 'type' }) },
     { name: '트랙패드', sub: '폰 · 태블릿', icon: 'mouse', make: () => K('트랙패드', 'mouse', { type: 'trackpad', sens: '1' }) },
@@ -3516,12 +3731,12 @@ function libGroups() {
     { name: '가상 버튼판 보이기·숨기기', icon: 'grid', make: () => K('버튼판', 'grid', { type: 'deck', device: '' }) },
   ]]);
   g.push(['소리', [
-    { name: '컴퓨터 볼륨 슬라이더', icon: 'volume', make: () => K('', 'volume', { type: 'slider', target: 'output', step: 2 }, { state: { source: 'outputMuted', icon: 'volume-off', color: '#9b2c2c', label: '음소거' } }) },
+    { name: '컴퓨터 볼륨 슬라이더', icon: 'volume', make: () => K('', 'volume', { type: 'slider', target: 'output', step: 2 }, { state: { source: 'outputMuted', icon: 'volume-off', color: '#9b2c2c', label: '' } }) },
     { name: '볼륨 +', icon: 'volume-up', make: () => K('볼륨 +', 'volume-up', { type: 'volume', mode: 'up', amount: 2 }, { repeat: true }) },
     { name: '볼륨 -', icon: 'volume-down', make: () => K('볼륨 -', 'volume-down', { type: 'volume', mode: 'down', amount: 2 }, { repeat: true }) },
     { name: '음소거', icon: 'volume-off', make: () => K('음소거', 'volume', { type: 'volume', mode: 'mute' }, { state: { source: 'outputMuted', icon: 'volume-off', color: '#9b2c2c', label: '' } }) },
     { name: '마이크 켜기/끄기', icon: 'mic', make: () => K('마이크', 'mic', { type: 'mic', mode: 'toggle' }, { state: { source: 'micMuted', icon: 'mic-off', color: '#9b2c2c', label: '마이크 꺼짐' } }) },
-    { name: '마이크 볼륨 슬라이더', icon: 'mic', make: () => K('마이크', 'mic', { type: 'slider', target: 'mic', step: 2 }) },
+    { name: '마이크 볼륨 슬라이더', icon: 'mic', make: () => K('', 'mic', { type: 'slider', target: 'mic', step: 2 }) },
     ...L.out.map(n => ({ name: devShort(n), sub: '출력 장치', icon: 'headphones', make: () => K(devShort(n), 'headphones', { type: 'audioOut', device: n }, { state: { source: 'outputDevice', device: n, color: '#2c4f7c', icon: '', label: '' } }) })),
     { name: '프로그램 음소거', sub: '그 프로그램 소리만', icon: 'volume-off', make: () => K('', 'volume-off', { type: 'appVol', process: '', mode: 'mute', amount: 10 }) },
     { name: '프로그램 볼륨 +', sub: '그 프로그램 소리만', icon: 'volume-up', make: () => K('', 'volume-up', { type: 'appVol', process: '', mode: 'up', amount: 10 }, { repeat: true }) },
@@ -3588,14 +3803,34 @@ function libGroups() {
 const libItem = id => { const [gi, ii] = id.split('.').map(Number); return libGroups()[gi]?.[1][ii]; };
 
 let libQuery = '', libClosed = new Set(JSON.parse(localStorage.getItem('deck.libClosed') || '[]'));
+function addFromLibrary(place, id) {
+  const empty = cells().filter(c => c.kind === 'empty' && c.pos >= 0);
+  const target = empty.find(c => c.pos === S.sel) || empty[0];
+  if (!target && (!inFolder() || cap() < 2)) return toast('빈 칸이 없어요. 페이지 아래 +로 추가할 수 있어요.', true);
+  const pos = target?.pos ?? firstFreeIn(contOf(), 1);
+  if (!target && cap() > 1) S.sub = Math.floor((pos-1)/(cap()-1));
+  place(id, pos);
+  showProperties();
+  const key = $(`.ed .key[data-pos="${pos}"]`);
+  if (key && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+    key.animate([{scale:'.84',opacity:.4},{scale:'1.045',offset:.68},{scale:'1',opacity:1}],{duration:260,easing:'ease-out'});
+}
+function placementHint() {
+  const slots = cells().filter(c => c.kind === 'empty' && c.pos >= 0);
+  const target = slots.find(c => c.pos === S.sel) || slots[0];
+  return target ? `${target.pos+1}번 칸` : inFolder() ? '폴더에 추가' : '빈 칸 없음';
+}
 function drawLib(box) {
-  const q = libQuery.trim().toLowerCase();
+  const q = libQuery.trim().toLowerCase().replaceAll('음량','볼륨');
   const groups = libGroups().map(([name, items]) => [name, items.filter(it => !q || (it.name + ' ' + (it.sub || '') + ' ' + name).toLowerCase().includes(q))]).filter(([, it]) => it.length);
   const dws = drawerOf().filter(d => !q || [d.label, TYPES[d.action?.type]?.name].join(' ').toLowerCase().includes(q));
   // 이 칸 전체가 서랍. 내가 만든 버튼은 맨 위 '내가 만든 버튼' 항목에 목록으로
   const MINE = '내가 만든 버튼';
+  if (!q && !localStorage.getItem('deck.libClosed') && !libClosed.size)
+    libClosed = new Set(groups.slice(1).map(([name]) => name));
   const dwIcon = d => { const L = look(d); return L.image ? `<span class="ib img"><img src="${esc(L.image)}" alt="" draggable="false"></span>` : `<span class="ib" ${d.color ? `style="background:${esc(d.color)}"` : ''}>${L.icon ? svg(L.icon) : ''}</span>`; };
-  const drawerHTML = `<div class="drawer"><button class="btn primary make" data-make>${svg('plus')}버튼 만들기</button></div>
+  const drawerHTML = `<div class="drawer"><button class="btn make" data-make>${svg('plus')} 재사용할 버튼 만들기</button></div>
+    ${!groups.length && !dws.length ? '<div class="no-actions">검색 결과가 없어요. 다른 이름으로 찾아보세요.</div>' : ''}
     ${dws.length ? `<div class="cat mine ${libClosed.has(MINE) && !q ? 'closed' : ''}">
       <button data-cat="${MINE}">${svg('arrow-down')}${MINE}</button>
       <div class="items">${dws.map(d => `<div class="item" draggable="true" data-dw="${esc(d.id)}">
@@ -3603,45 +3838,57 @@ function drawLib(box) {
         <button class="dmore" data-dwmenu="${esc(d.id)}" title="고치기·복제·지우기">${svg('pencil')}</button></div>`).join('')}</div></div>` : ''}`;
   // 찾기 칸은 한 번만 만들고 목록만 다시 그림 (칸을 새로 만들면 한글 조합이 끊겨 'ㅊㅣ'처럼 풀림)
   if (!$('.search input', box)) {
-    box.innerHTML = `<div class="search"><input class="inp" placeholder="버튼·동작 찾기" value="${esc(libQuery)}" spellcheck="false"></div><div class="list"></div>`;
+    box.innerHTML = `<div class="search">
+      <div class="lib-title"><b>동작 추가</b></div>
+      <p class="studio-help">${placementHint()}</p>
+      <label>${svg('search')}<input class="inp" type="search" aria-label="동작 검색" placeholder="앱, 단축키, 음량 검색" value="${esc(libQuery)}" spellcheck="false"></label></div><div class="list"></div>`;
     const inp = $('input', box);
-    inp.oninput = () => { libQuery = inp.value; drawLib(box); };
+    inp.oninput = () => { libQuery = inp.value; drawLib(box); $('.list', box).scrollTop = 0; };
   }
   $('.list', box).innerHTML = `${drawerHTML}${groups.map(([name, items]) => `<div class="cat ${libClosed.has(name) && !q ? 'closed' : ''}">
-      <button data-cat="${esc(name)}">${svg('arrow-down')}${esc(name)}</button>
+      <button data-cat="${esc(name)}">${svg('arrow-down')}${esc(name)}<small>${items.length}</small></button>
       <div class="items">${items.map(it => `<div class="item" draggable="true" data-lib="${it.id}">
         <span class="ib ${it.color ? 'c' : ''}" ${it.color ? `style="background:${it.color}"` : ''}>${it.icon ? svg(it.icon) : ''}</span>
         <span>${esc(it.name)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span></div>`).join('')}</div></div>`).join('')}`;
-  $$('[data-cat]', box).forEach(b => b.onclick = () => { const n = b.dataset.cat; libClosed.has(n) ? libClosed.delete(n) : libClosed.add(n); localStorage.setItem('deck.libClosed', JSON.stringify([...libClosed])); b.parentElement.classList.toggle('closed'); });
+  $$('[data-cat]', box).forEach(b => {
+    const cat = b.parentElement;
+    b.setAttribute('aria-expanded', String(!cat.classList.contains('closed')));
+    b.onclick = () => {
+      const closed = cat.classList.toggle('closed');
+      b.setAttribute('aria-expanded', String(!closed));
+      if (!closed) studioMotion($('.items', cat), 0, -6);
+      if (q) return;
+      if (closed) libClosed.add(b.dataset.cat); else libClosed.delete(b.dataset.cat);
+      localStorage.setItem('deck.libClosed', JSON.stringify([...libClosed]));
+    };
+  });
+  $$('[data-lib], [data-dw]', box).forEach(el => {
+    el.tabIndex = 0; el.setAttribute('role', 'button');
+    el.onkeydown = e => { if (e.target === el && ['Enter',' '].includes(e.key)) { e.preventDefault(); el.click(); } };
+  });
   $$('[data-lib]', box).forEach(el => {
     el.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'lib:' + el.dataset.lib));
-    el.addEventListener('click', () => {
-      if (!narrow()) return;   // PC: 끌어다 놓기로만 넣음 (폰은 끌기가 안 돼서 누르면 넣기)
-      const c = contOf();
-      let pos = S.sel !== null && !c.keys?.[S.sel] && S.sel >= 0 ? S.sel : firstFreeIn(c, inFolder() ? 1 : 0);
-      if (pos >= cap() && !inFolder()) return toast('빈 칸 없음 · 페이지 추가 필요', true);
-      placeLib(el.dataset.lib, pos);
-      $$('.overlay.libsheet').forEach(x => x.remove());
-    });
+    el.addEventListener('click', () => addFromLibrary(placeLib, el.dataset.lib));
   });
   // 서랍
-  $('[data-make]', box).onclick = () => { $$('.overlay.libsheet').forEach(x => x.remove()); openMaker(); };
+  $('[data-make]', box).onclick = () => openMaker();
   $$('[data-dw]', box).forEach(el => {
     el.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', 'drawer:' + el.dataset.dw));
     el.addEventListener('click', e => {
-      if (e.target.closest('[data-dwmenu]') || !narrow()) return;
-      const c = contOf(), id = el.dataset.dw;
-      // 빈 칸을 골라 둔 상태면 거기에, 폰은 놓을 칸 고르기, PC는 첫 빈 칸에
-      if (S.sel !== null && S.sel >= 0 && !c.keys?.[S.sel]) { placeDrawer(id, S.sel); $$('.overlay.libsheet').forEach(x => x.remove()); return; }
-      if (narrow()) return startPlacing(id);
-      const pos = firstFreeIn(c, inFolder() ? 1 : 0);
-      if (pos >= cap() && !inFolder()) return toast('빈 칸 없음 · 페이지 추가 필요', true);
-      placeDrawer(id, pos);
+      if (!e.target.closest('[data-dwmenu]')) addFromLibrary(placeDrawer, el.dataset.dw);
     });
-    el.addEventListener('dblclick', () => openMaker(el.dataset.dw));
   });
   $$('[data-dwmenu]', box).forEach(b => b.onclick = e => { e.stopPropagation(); drawerMenu(e, b.dataset.dwmenu); });
   // 칸의 버튼을 서랍으로 끌어 저장
+  box.onpointerover = e => {
+    if (!e.target.closest('[data-lib], [data-dw]') || e.pointerType !== 'mouse') return;
+    const grid = $('.ed .grid');
+    const slot = grid?.querySelector('.key.slot.selk') || grid?.querySelector('.key.slot');
+    slot?.classList.add('next-slot');
+  };
+  box.onpointerout = e => {
+    if (!e.relatedTarget?.closest?.('[data-lib], [data-dw]')) $('.ed .next-slot')?.classList.remove('next-slot');
+  };
   const zone = box;
   zone.ondragover = e => { if ([...e.dataTransfer.types].includes('text/plain')) { e.preventDefault(); zone.classList.add('over'); } };
   zone.ondragleave = e => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); };
@@ -3663,11 +3910,6 @@ function placeLib(id, pos) {
   S.actFor = needsInput(k.action) ? k.id : null;
   renderGrid(); drawInspector();
   if (k.action?.type === 'url' && k.action.url) autoSiteIcon(k.id, k.action.url);
-}
-function openLibSheet() {
-  const o = sheet('<div class="lib"></div>');
-  o.classList.add('libsheet');
-  drawLib($('.lib', o));
 }
 /// 아래에서 올라오는 창. 버튼 만들기 창(.keep) 위에는 겹쳐서 뜸
 /// 패치노트 (CHANGELOG.md): ## 버전 → 제목, - → 줄. 설정 위에 겹쳐 열고, 위 막대의 '뒤로'로 설정으로 돌아감
@@ -3741,11 +3983,11 @@ function keyToDrawer(pos) {
   toast('내가 만든 버튼에 추가됨');
   redrawLib();
 }
-function redrawLib() { const l = $('.ed .lib') || $('.overlay.libsheet .lib'); if (l) drawLib(l); }
+function redrawLib() { const l = $('.ed .lib'); if (l) drawLib(l); }
 /// 빈 칸 고르기 모드 (폰: 서랍 버튼을 누른 뒤 놓을 칸을 누름)
 function startPlacing(id) {
   S.placing = id;
-  $$('.overlay.libsheet').forEach(x => x.remove());
+  if (narrow()) $('.ed')?.scrollTo({top:0, behavior:motionScroll()});
   renderCrumbs();
   toast('놓을 빈 칸 선택');
 }
@@ -3769,6 +4011,7 @@ function drawerMenu(e, id) {
 // 1단계: 무엇을 할지 고르기 → 서랍에 새 버튼이 생기고 2단계: 설정(하는 일·모양·고급) → "서랍에 넣기"
 function openMaker(editId) {
   closeMaker(true);
+  S.stateTab = 1;
   const o = sheet('<div class="maker"></div>', () => closeMaker());
   o.classList.add('keep', 'makersheet');
   if (editId) { S.dw = editId; S.dwNew = false; drawMakerEdit(); }
@@ -3901,6 +4144,7 @@ const hasImageDrag = dt => [...(dt?.types || [])].some(t => t === 'Files' || t =
 function setImageOnSel(url) {
   const k = selKey();
   if (!k) return;
+  if (S.stateTab === 2 && k.state) return setKey('state.image', url, true);
   if (k.imageOpacity === undefined) setKey('imageOpacity', 100);
   if (k.imageFit === undefined) setKey('imageFit', S.cfg.settings.imageFit || 'cover');
   setKey('image', url, true);
@@ -3924,7 +4168,9 @@ function setKey(path, v, redraw = false) {
   edit(cfg => {
     const k = dw ? drawerItem(dw, cfg) : contOf(cfg).keys?.[pos];
     if (!k) return;
+    const followDevice = k.state?.device === k.action?.device;
     if (v === undefined) delP(k, path); else setP(k, path, v);
+    if (path === 'action.device' && audioDeviceKey(k) && k.state?.source === (k.action.type === 'audioOut' ? 'outputDevice' : 'inputDevice') && followDevice) k.state.device = v;
     if (path === 'image') delete k.imgAuto;   // 직접 고른 그림은 사이트 아이콘으로 안 덮음
     if (path === 'action.url' && k.action?.type === 'url') siteFor = k;
     if (DECOR_F.includes(path)) setDeckDecor(cfg, k);
@@ -3955,10 +4201,16 @@ function setKeyRaw(path, v) {
 }
 let libT;
 function redrawLibSoon() { clearTimeout(libT); libT = setTimeout(redrawLib, 400); }
-function refreshPreview() { const k = selKey(), pv = $('#pv'); if (k && pv) { pv.innerHTML = keyHTML(k, { preview: true, forceOn: S.stateTab === 2 && !!k.state }); imgFrame(); } }
-/// 미리보기: 그림의 원본 비율 상자 (버튼 밖으로 잘린 부분까지) — 끌 수 있는 물체라는 표시
+const audioDeviceKey = k => ['audioIn', 'audioOut'].includes(k.action?.type);
+function refreshPreview() {
+  const k = selKey(), pv = S.dw ? $('.makersheet #pv') : $('.ed #pv');
+  if (!k || !pv) return;
+  const on = S.stateTab === 2 && !!k.state;
+  pv.innerHTML = keyHTML(k, { preview: true, forceOn: on, devicePreview: audioDeviceKey(k) && (!k.state || on) });
+  imgFrame();
+}
 function imgFrame() {
-  const box = $('.ibox.pan'); if (!box) return;
+  const box = S.dw ? $('.makersheet .ibox.pan') : $('.ed .ibox.pan'); if (!box) return;
   const img = $('#pv .key .ico img', box); let f = $('.ifr', box);
   if (!img) { f?.remove(); return; }
   if (!img.naturalWidth) { img.addEventListener('load', imgFrame, { once: true }); return; }
@@ -3979,21 +4231,32 @@ function iconPicker(path, cur) {
 }
 /// 배경색: 버튼 모양 네모 상자들. 누르면 바로 적용. 맨 끝 상자 = 직접 고르기
 /// 효과 칸(누르면 바로) + 세부 조절 + 테두리·빛 색 + 그라데이션 + 모두 적용
+function applyPreset(profile, id) {
+  const decor = profile.decor ||= {};
+  for (const [f, value] of Object.entries(FX_PRESET[id] || {})) {
+    if (value === undefined) delete decor[f]; else decor[f] = value;
+  }
+}
+function effectTiles(k, attr, cur) {
+  return FX_LIST.map(([id, name]) => {
+    const pk = { ...k, ...FX_PRESET[id], label: '', hideLabel: true };
+    const tile = keyHTML0(pk, { preview: true, forceOn: false })
+      .replace('<button ', `<button type="button" aria-label="${name}" aria-pressed="${id === cur}" `);
+    return `<div class="fxsq ${id === cur ? 'on' : ''}" ${attr}="${id}" title="${name}">${tile}<span class="fx-name">${name}</span></div>`;
+  }).join('');
+}
 function fxPanel(k) {
   const rng = (p, t, min, max, val, unit = '') => `<div><span class="lab">${t} <span id="v-${p}">${val}${unit}</span></span><input type="range" min="${min}" max="${max}" step="1" data-p="${p}" data-num data-unit="${unit}" value="${val}"></div>`;
   const cur = k.fx === 'shine' ? 'soft' : k.fx || '';
-  const mini = id => {
-    const pk = { ...k, ...FX_PRESET[id], label: '', image: k.image, hideLabel: true };
-    return `<div class="fxsq ${cur === id ? 'on' : ''}" data-fx="${id}" title="${FX_LIST.find(x => x[0] === id)[1]}" style="--tile:46px">${keyHTML(pk, { preview: true })}</div>`;
-  };
   const glow = cur === 'glow' || cur === 'neon', bw = +k.border || 0;
-  return `<div class="row fxrow"><span class="lab">효과 · 모든 버튼</span><div class="fxs">${FX_LIST.map(([id]) => mini(id)).join('')}</div></div>
+  return `<div class="row fxrow"><div class="fxs">${effectTiles(k, 'data-fx', cur)}</div></div>
     <div class="fxgrid">
       ${cur === 'liquid'   // 리퀴드는 흐림·그림자 대신 유리 모양 (시안과 같은 세 값)
         ? rng('lqBev', '두께', 8, 40, k.lqBev ?? Math.round(LQ_BEV * 100)) + rng('lqStr', '휘는 세기', 0, 200, k.lqStr ?? Math.round(LQ_STR * 100)) + rng('lqLit', '테두리 빛', 0, 100, k.lqLit ?? Math.round(LQ_LIT * 100)) + rng('lqBlur', '흐림', 0, 40, k.lqBlur ?? 0)
         : rng('blur', '흐림', 0, 40, k.blur ?? 0) + rng('shadow', glow ? '빛 세기' : '그림자', 0, 100, k.shadow ?? 0)}
       ${rng('radius', '둥글기', 0, 50, k.radius ?? 9)}
       ${rng('border', '테두리', 0, 8, bw)}
+      ${rng('bgOpacity', '배경 불투명도', 0, 100, k.bgOpacity ?? 100, '%')}
     </div>
     <div class="row"><span class="lab">${glow && bw === 0 ? '빛 색' : '테두리 색'}</span>${colorSquares('borderColor', k.borderColor, { special: 'auto', palette: TEXT_PALETTE })}</div>
 `;
@@ -4146,35 +4409,44 @@ function defaultAction(t) {
   })[t] || { type: 'none' });
 }
 
+function resumeKeyEditor(box) {
+  const previous = box._effectsReturn;
+  box._effectsReturn = null;
+  drawInspector();
+  box.scrollTop = previous?.scroll || 0;
+  $('[data-return]', box)?.focus({ preventScroll: true });
+}
+
 function drawInspector(keepScroll) {
   const box = S.dw ? $('.makersheet .dw-insp') : $('.ed .insp');
   if (!box) return;
   const st = keepScroll ? box.scrollTop : 0;
-  // 아무것도 안 골랐으면 가장 왼쪽 위 버튼 (설정 칸은 늘 보임)
-  if (!S.dw && S.sel === null) {
-    const first = keyEntries(contOf()).find(([p, kk]) => p >= 0 && !kk._pinned && !kk.id?.startsWith('__'));
-    S.sel = first ? first[0] : inFolder() ? 1 : 0;
-    $$('.ed .grid .selk').forEach(n => n.classList.remove('selk'));
-    $(`.ed .grid [data-pos="${S.sel}"]`)?.classList.add('selk');
-  }
   const k = selKey();
-  if (!S.dw && S.sel === null) {
-    box.innerHTML = `<div class="pane"><div class="empty-note">새 버튼: <b>+ 버튼 만들기</b> → <b>내가 만든 버튼</b>에서 칸으로 끌어다 놓기<br>
-      버튼 선택: 여기서 수정 · 오른쪽 클릭: 복사·붙여넣기·삭제·내가 만든 버튼에 넣기 · 폴더: 두 번 클릭 · 이미지를 칸에 끌어다 놓기: 버튼 이미지로 적용</div></div>`;
-    return;
-  }
-  if (!k) {
-    box.innerHTML = `<div class="pane"><h2>빈 칸 <span class="dim">· ${S.sel + 1}번</span></h2>
-      <div class="empty-note"><b>내가 만든 버튼</b>이나 동작 목록에서 끌어다 놓기 또는 선택</div>
-      <div class="foot"><button class="btn" data-empty="folder">폴더 만들기</button><button class="btn" data-empty="macro">멀티 액션</button>
-        <button class="btn" data-empty="paste" ${S.clip ? '' : 'disabled'}>붙여넣기</button>${narrow() ? '<button class="btn primary" data-empty="lib">동작 고르기</button>' : ''}</div></div>`;
-    $$('[data-empty]', box).forEach(b => b.onclick = e => {
-      const w = b.dataset.empty;
-      if (w === 'lib') return openLibSheet();
-      if (w === 'paste') { const c2 = reId(clone(S.clip)); edit(cfg => contOf(cfg).keys[S.sel] = c2); return; }
-      keyMenu({ clientX: e.clientX, clientY: e.clientY }, S.sel);
-    });
-    return;
+  if (!S.dw) {
+    const ed = box.closest('.ed');
+    ed.classList.toggle('editing-key', !!k);
+    const hint = $('.lib .studio-help', ed);
+    if (hint) hint.textContent = placementHint();
+    if (!k || box._effectsReturn?.id !== k.id || !S.studioLayout) box._effectsReturn = null;
+    if (!k || box._effectsReturn) {
+      box.innerHTML = '';
+      if (S.studioLayout) {
+        const sample = k || keyEntries(contOf()).map(([,v]) => v).find(v => v.image || v.icon);
+        const seed = { id:'sample', icon:sample?.icon || 'star', image:sample?.image || '', color:sample?.color || '#294da8', ...prof().decor };
+        const cur = seed.fx === 'shine' ? 'soft' : seed.fx || '';
+        const back = k ? `<div class="property-head"><button class="return-lib" data-resume>${svg('arrow-left')}버튼 편집으로</button>
+          <b class="key-type">${esc(keyName(k))}</b></div>` : '';
+        box.innerHTML = `<div class="pane deck-finishes">${back}<h2>전체 버튼 효과</h2><div class="fxs">${effectTiles(seed, 'data-style', cur)}</div></div>`;
+        $('[data-resume]', box)?.addEventListener('click', () => resumeKeyEditor(box));
+        box.scrollTop = st;
+        $$('[data-style]', box).forEach(b => b.onclick = () => edit(cfg => applyPreset(prof(cfg), b.dataset.style)));
+      }
+      return;
+    }
+    if (S.panelKey !== k.id) {
+      S.panelKey = k.id;
+      S.panel = 'action'; S.logicTab = 'press'; S.stateTab = 1; S.fontOpen = false; S.advOpen = false;
+    }
   }
   const a = k.action || { type: 'none' };
   const logic = !!k.logic;
@@ -4183,66 +4455,130 @@ function drawInspector(keepScroll) {
   const stv = S.stateTab === 2 && two;
   const lp = stv ? 'state.' : '';
   const linked = !S.dw && k.src && drawerItem(k.src);
+  const act = !S.dw && S.panel !== 'look';
+  const device = audioDeviceKey(k);
+  const deviceState = ['inputDevice', 'outputDevice'].includes(k.state?.source);
+  const stateName = deviceState ? '선택됨' : ({ micMuted:'꺼짐', outputMuted:'음소거', siteMuted:'음소거', appRunning:'실행 중', toggle:'켜짐' }[k.state?.source] || '활성');
+  const colors = two ? `<div class="state-pair">
+    ${[1,2].map(n => {
+      const path = n === 1 ? 'color' : 'state.color';
+      const name = n === 1 ? '기본' : stateName;
+      const color = hex6(getP(k, path), hex6(k.color, '#262626'));
+      return `<div class="state-cell ${n === S.stateTab ? 'chosen' : ''}">
+        <button data-st="${n}" aria-pressed="${n === S.stateTab}" aria-label="상태 ${n} ${name} 미리보기"><small>${n}</small> ${name}</button>
+        ${colorBox(`data-p="${path}" aria-label="상태 ${n} 배경색" title="${name} 배경색"`, color)}
+      </div>`;
+    }).join('')}</div>` : '';
+  const ringColor = hex6(k.deviceRingColor, '#4da3ff');
+  const ringField = device ? `<div class="device-ring">
+    <span>선택 장치 테두리</span>
+    <label style="--rim:${ringColor}"><span>${ringColor.toUpperCase()}</span>
+      <input type="color" aria-label="선택 장치 테두리 색" data-p="deviceRingColor" value="${ringColor}"></label>
+    <button data-ring-reset title="기본 파란색으로" aria-label="테두리 색 초기화">${svg('refresh')}</button>
+  </div>` : '';
   const lookHead = `
     <div class="ihead">
-      <div class="ibox pan" data-imgdrop><div id="pv"></div><button class="menu-btn" data-iconmenu title="아이콘·이미지">${svg('arrow-down')}</button></div>
-      <div>
-        <div class="row"><div class="inline">
-          ${S.dw ? `<input class="inp" data-p="${lp}label" maxlength="40" value="${esc(getP(k, lp + 'label') ?? '')}" placeholder="${stv ? '상태 1과 같음' : '이름'}">` : '<span class="sp"></span>'}
-          <button class="btn tog ${S.fontOpen ? 'on' : ''}" data-font title="글자">T</button>${!S.dw && narrow() ? `<button class="btn tog danger" data-delkey title="삭제">${svg('trash')}</button>` : ''}</div>
-</div>
-        ${S.fontOpen && !stv ? `<div class="row">
+      <div class="ibox pan" data-imgdrop><div id="pv"></div><button class="menu-btn" data-iconmenu aria-label="아이콘·이미지" title="아이콘·이미지">${svg('image')}</button></div>
+      <div class="name-block">
+        <div class="inline">
+          ${S.dw || !linked ? `<input class="inp" aria-label="버튼 이름" data-p="${lp}label" maxlength="40" value="${esc(getP(k, lp + 'label') ?? '')}" placeholder="${stv ? '기본 이름 사용' : '버튼 이름'}">` : `<b>${esc(keyName(k))}</b>`}
+          ${!act ? `<button class="btn tog ${S.fontOpen ? 'on' : ''}" data-font title="글자" aria-expanded="${!!S.fontOpen}">글자</button>` : ''}
+        </div>
+        ${two ? colors : `<label class="single-tint">배경색 ${colorBox('data-p="color" aria-label="배경색"', hex6(k.color, '#262626'))}</label>`}
+      </div>
+    </div>
+    ${ringField}`;
+  const fontOptions = `${!act && S.fontOpen ? `<div class="row">
           <div class="row"><span class="lab">위치</span><select class="inp" data-p="labelPos">${[['below', '아이콘 아래'], ['top', '위'], ['middle', '가운데'], ['bottom', '아래'], ['free', '직접']].map(([v, t]) => `<option value="${v}" ${(k.labelPos || 'below') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
           <div class="row" style="margin-top:8px"><span class="lab">글자색</span>${colorSquares('labelColor', k.labelColor, { special: 'auto', palette: TEXT_PALETTE })}</div>
           <label class="check"><input type="checkbox" data-p="hideLabel" ${k.hideLabel ? 'checked' : ''}>이름 숨기기</label></div>` : ''}
-        ${bgSquares(lp + 'color', getP(k, lp + 'color') ?? '', stv)}
-        ${stv ? '' : fxPanel(k)}
-      </div>
-    </div>`;
-  const imageBlock = `
-    ${k.image ? `<div class="row"><span class="lab">맞추기</span><select class="inp" data-p="imageFit"><option value="cover" ${k.imageFit === 'cover' ? 'selected' : ''}>버튼에 꽉 채우기</option><option value="contain" ${k.imageFit !== 'cover' ? 'selected' : ''}>아이콘 자리에 작게</option></select></div>
-      <div class="row imgz"><span class="lab">크기 <span id="v-imageZoom">${Math.max(k.imageFit === 'cover' ? 100 : IMG_ZMIN, +k.imageZoom || 100)}%</span></span><input type="range" min="${k.imageFit === 'cover' ? 100 : IMG_ZMIN}" max="${IMG_ZMAX}" step="5" data-p="imageZoom" data-num data-unit="%" value="${Math.max(k.imageFit === 'cover' ? 100 : IMG_ZMIN, +k.imageZoom || 100)}"></div>
-      ` : ''}`;
-  // 놓인 버튼: 꼭 적어야 하는 값(경로·주소 등)이 비었을 때만 '하는 일'을 보여 줌
-  const act = !S.dw && needsInput(a);
-  const kname = keyName(k);
-  const head = S.dw ? '' : `<h2 class="kname"><span>${esc(kname)}</span>${linked ? `<button class="tool" data-k="dwedit" title="내가 만든 버튼에서 고치기">${svg('pencil')}</button>` : ''}</h2>`;
-  box.innerHTML = `<div class="pane">
-    ${head}
-    ${two ? `<div class="tabs2"><button class="${!stv ? 'on' : ''}" data-st="1">상태 1 (평소)</button><button class="${stv ? 'on' : ''}" data-st="2">상태 2 (켜짐)</button></div>` : ''}
-    ${stv && !S.dw ? lookHead : stv ? `${lookHead}
-      <h3>켜짐이 되는 때</h3>
+`;
+  const stateRules = two && (S.dw || (act && !linked)) ? `<h3>상태 2로 바뀌는 조건</h3>
       <div class="row"><select class="inp" data-src>${SOURCES.slice(1).map(([v, t]) => `<option value="${v}" ${k.state.source === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       ${['outputDevice', 'inputDevice'].includes(k.state.source) ? `<div class="row"><span class="lab">장치 이름</span><input class="inp" data-p="state.device" list="${k.state.source === 'inputDevice' ? 'indevlist' : 'devlist'}" value="${esc(k.state.device || '')}"></div>` : ''}
       ${k.state.source === 'appRunning' ? `<div class="row"><span class="lab">프로그램 이름</span><input class="inp" data-p="state.process" value="${esc(k.state.process || '')}" placeholder="obs64"></div>` : ''}
       ${k.state.source === 'siteMuted' ? `<div class="row"><span class="lab">사이트</span><select class="inp" data-p="state.site">${SITES.map(([v, t]) => `<option value="${v}" ${(k.state.site || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>` : ''}
       ${['mvFocus', 'mvSolo', 'mvMuted'].includes(k.state.source) && a.type !== 'mv' ? `<div class="row"><span class="lab">멀티뷰 칸 번호</span><input class="inp" type="number" min="1" data-p="state.slot" data-num value="${esc(k.state.slot || 1)}"></div>` : ''}
-      <div class="row"><span class="lab">켜짐일 때 아이콘</span>${iconPicker('state.icon', k.state.icon || '')}</div>
-      <h3>켜짐일 때 누르면</h3>
+      <h3>상태 2에서 누르면</h3>
       <div class="row"><select class="inp" data-altmode><option value="same" ${k.state.action ? '' : 'selected'}>상태 1과 같은 동작</option><option value="other" ${k.state.action ? 'selected' : ''}>다른 동작</option></select></div>
       ${k.state.action ? actionBox('state.action', ALL.filter(t => !['folder', 'macro'].includes(t)).concat(['macro'])) : ''}
-      <div class="foot"><button class="btn danger" data-nostate>상태 2 없애기</button></div>`
-    : `
-    ${S.dw || act ? `${S.dw ? '<h3 class="stp"><span class="stepn">1</span>하는 일</h3>' : ''}
-    ${logic ? `<div class="tabs2">${[['press', '누르기'], ['double', '두 번 누르기'], ['hold', '길게 누르기']].map(([v, t]) => `<button class="${S.logicTab === v ? 'on' : ''}" data-lt="${v}">${t}</button>`).join('')}</div>` : ''}
-    ${actionBox(tabPath, logic && S.logicTab !== 'press' ? ALL.filter(t => !['folder', 'slider'].includes(t)) : ALL)}
-    ` : ''}
-    ${S.dw || !act ? `${S.dw ? '<h3 class="stp"><span class="stepn">2</span>모양</h3>' : ''}
-    ${lookHead}
-    ${k.image ? '' : `<div class="row" style="margin-top:10px"><span class="lab">아이콘 색</span>${colorSquares('iconColor', k.iconColor, { special: 'auto', palette: TEXT_PALETTE })}</div>`}
-    ${imageBlock}` : ''}
-    ${S.dw || act ? `<details class="adv" ${S.advOpen ? 'open' : ''}><summary><span class="stepn">3</span>고급 <span class="dim">· 누르고 있으면 계속, 켜짐/꺼짐 두 상태, 두 번·길게 누르기</span></summary>
+      <div class="foot"><button class="btn danger" data-nostate>상태 2 삭제</button></div>` : '';
+  const imageBlock = `
+    ${!act && (k.image || (stv && k.state.image)) ? `<div class="row"><span class="lab">맞추기</span><select class="inp" data-p="imageFit"><option value="cover" ${k.imageFit === 'cover' ? 'selected' : ''}>버튼에 꽉 채우기</option><option value="contain" ${k.imageFit !== 'cover' ? 'selected' : ''}>아이콘 자리에 작게</option></select></div>
+      <div class="row imgz"><span class="lab">크기 <span id="v-imageZoom">${Math.max(k.imageFit === 'cover' ? 100 : IMG_ZMIN, +k.imageZoom || 100)}%</span></span><input type="range" min="${k.imageFit === 'cover' ? 100 : IMG_ZMIN}" max="${IMG_ZMAX}" step="5" data-p="imageZoom" data-num data-unit="%" value="${Math.max(k.imageFit === 'cover' ? 100 : IMG_ZMIN, +k.imageZoom || 100)}"></div>
+      ` : ''}`;
+  const head = S.dw ? '' : `<div class="property-head">
+    <button class="return-lib" data-return>${svg('arrow-left')}${narrow() ? '버튼판' : S.studioLayout ? '전체 효과' : '동작 목록'}</button>
+    <b class="key-type">${esc(TYPES[a.type]?.name || '버튼')}</b>
+    <button class="more-key" data-keymenu aria-label="버튼 메뉴">더보기 ${svg('arrow-down')}</button>
+    </div>
+    <div class="studio-tabs" data-side="${act ? 0 : 1}">
+      <button data-panel="action" aria-pressed="${act}">동작</button><button data-panel="look" aria-pressed="${!act}">꾸미기</button>
+    </div>
+    ${linked && act ? `<div class="linked-note">저장한 버튼과 동작이 연결되어 있어요.<button data-k="dwedit">원본 편집</button><button data-unlink>연결 해제</button></div>` : ''}
+    ${isFolderKey(k) ? '<button class="btn enter-folder" data-enter>폴더 열기 →</button>' : ''}`;
+  box.innerHTML = `<div class="pane">
+    ${head}
+    <div class="property-body">
+    <div class="identity">${lookHead}</div>
+    ${!act ? `<div class="look-options">
+      <div class="row"><span class="lab">${two ? (stv ? stateName : '기본') + ' 배경색' : '배경색'}</span>${bgSquares(lp + 'color', getP(k, lp + 'color') ?? '', stv)}</div>
+      ${fontOptions}
+      ${(stv && k.state.image) || k.image ? imageBlock : `<div class="row"><span class="lab">아이콘 색</span>${colorSquares('iconColor', k.iconColor, { special: 'auto', palette: TEXT_PALETTE })}</div>`}
+      ${S.dw ? fxPanel(k) : `<details class="finish-panel" ${S.finishOpen !== false ? 'open' : ''}><summary>전체 버튼 효과 <span>${esc(FX_LIST.find(([id]) => id === (k.fx || ''))?.[1] || '기본')}</span></summary>${S.finishOpen !== false ? fxPanel(k) : ''}</details>`}
+    </div>` : ''}
+    ${S.dw || (act && !linked) ? `<section class="action-fields ${two ? 'paired' : ''}"><div class="base-rule">
+      <h3>${two ? '기본 동작' : '버튼을 누르면'}</h3>
+      ${logic ? `<div class="tabs2">${[['press','누르기'],['double','두 번 누르기'],['hold','길게 누르기']].map(([v,t]) => `<button class="${S.logicTab === v ? 'on' : ''}" data-lt="${v}">${t}</button>`).join('')}</div>` : ''}
+      ${actionBox(tabPath, logic && S.logicTab !== 'press' ? ALL.filter(t => !['folder','slider'].includes(t)) : ALL)}
       ${!logic && !NO_REPEAT.includes(a.type) ? `<label class="check"><input type="checkbox" data-p="repeat" ${k.repeat ? 'checked' : ''}>누르고 있으면 반복 실행</label>` : ''}
       <div class="foot">
-        ${two ? '' : `<button class="btn" data-addstate>상태 2 추가 (켜짐/꺼짐)</button>`}
-        <button class="btn" data-logic>${logic ? 'Key Logic 끄기' : 'Key Logic (두 번·길게 누르기 따로)'}</button>
-      </div></details>` : ''}`}
+        ${two ? '' : '<button class="btn" data-addstate>＋ 상태 추가</button>'}
+        <button class="btn" data-logic>${logic ? '추가 제스처 끄기' : '두 번·길게 누르기'}</button>
+      </div></div>
+      ${two ? `<div class="alternate-rule">${stateRules}</div>` : ''}
+    </section>` : ''}
+    </div>
     <datalist id="devlist">${(S.lib?.out || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <datalist id="indevlist">${(S.lib?.in || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
   </div>`;
   box.scrollTop = st;
   refreshPreview();
   bindInspector(box.firstElementChild, k);
+  if (S.dw) return;
+  if (!keepScroll) studioMotion(box.firstElementChild, narrow() ? 0 : 12, narrow() ? 10 : 0);
+  $('[data-return]', box).onclick = () => {
+    if (S.studioLayout) {
+      box._effectsReturn = { id: k.id, scroll: box.scrollTop };
+      drawInspector();
+      studioMotion(box.firstElementChild, -12);
+      $('[data-resume]', box)?.focus({ preventScroll: true });
+      return;
+    }
+    S.sel = null; S.panelKey = null;
+    $$('.ed .selk').forEach(n => n.classList.remove('selk'));
+    drawInspector(); studioMotion($('.ed .lib'), -10);
+    if (narrow()) $('.ed').scrollTo({top:0, behavior: motionScroll()});
+  };
+  $('[data-keymenu]', box).onclick = e => keyMenu(menuPoint(e.currentTarget), S.sel);
+  $('[data-enter]', box)?.addEventListener('click', () => {
+    S.folders.push(k.id); S.sel = null; S.sub = 0; renderEditor();
+  });
+  $('details.finish-panel', box)?.addEventListener('toggle', e => {
+    const panel = e.currentTarget;
+    if (!panel.isConnected) return;
+    S.finishOpen = panel.open;
+    if (panel.open && !$('.fxrow', panel)) panel.insertAdjacentHTML('beforeend', fxPanel(k));
+  });
+  $$('[data-panel]', box).forEach(b => b.onclick = () => {
+    if (b.dataset.panel === S.panel) return;
+    S.panel = b.dataset.panel; drawInspector(true); box.scrollTop = 0;
+    const active = $('.studio-tabs [aria-pressed=true]', box);
+    active?.focus({preventScroll:true});
+    if (active && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+      active.animate([{backgroundColor:'#ffae6133'},{backgroundColor:'var(--bg4)'}],{duration:240});
+    studioMotion($('.action-fields, .look-options', box), S.panel === 'look' ? 12 : -12);
+  });
 }
 
 function bindInspector(m, k) {
@@ -4263,7 +4599,17 @@ function bindInspector(m, k) {
     if (!p) return;
     const v = el.type === 'checkbox' ? el.checked : el.hasAttribute('data-num') ? (parseInt(el.value) || 0) : el.value;
     setKey(p, el.type === 'text' && v === '' && p.startsWith('state.') ? undefined : v);
+    if (p === 'action.device' && k.state) {
+      const field = $('[data-p="state.device"]', m);
+      if (field) field.value = k.state.device || '';
+    }
     if (el.type === 'color') {
+      const rim = el.closest('.device-ring label');
+      if (rim) {
+        rim.style.setProperty('--rim', v);
+        $('span', rim).textContent = v.toUpperCase();
+        if ($('#pv .key', m) && !$('#pv .curk', m)) $('#pv .key', m).insertAdjacentHTML('beforeend', `<span class="curk" style="--device-ring:${v}"></span>`);
+      }
       $$(`.sw[data-path="${p}"], .bsq[data-path="${p}"]`, m).forEach(s => s.classList.remove('on'));
     }
     const vl = $(`#v-${p}`, m);
@@ -4273,7 +4619,10 @@ function bindInspector(m, k) {
   });
   m.addEventListener('change', e => {
     const el = e.target;
-    if (el.type === 'color' && el.closest('.bsq.pick')) return drawInspector(true);
+    if (el.type === 'color' && el.closest('.bsq.pick, .name-block')) {
+      if (el.dataset.p === 'color' || el.dataset.p === 'state.color') S.stateTab = el.dataset.p === 'state.color' ? 2 : 1;
+      return redraw();
+    }
     if (el.dataset.p && (el.tagName === 'SELECT' || el.type === 'checkbox')) {
       const v = el.type === 'checkbox' ? el.checked : el.value;
       const re = /\.(target|cmd|to|mode|what|show)$/.test(el.dataset.p);
@@ -4294,7 +4643,14 @@ function bindInspector(m, k) {
   m.addEventListener('click', async e => {
     const t = e.target.closest('button');
     if (!t) return;
-    if (t.dataset.st) { S.stateTab = +t.dataset.st; return redraw(); }
+    if (t.dataset.st) {
+      if (+t.dataset.st === S.stateTab) return;
+      S.stateTab = +t.dataset.st; redraw();
+      studioMotion($('.makersheet #pv') || $('#pv'), S.stateTab === 2 ? 6 : -6);
+      ($('.makersheet .state-cell.chosen button') || $('.state-cell.chosen button'))?.focus({preventScroll:true});
+      return;
+    }
+    if (t.hasAttribute('data-ring-reset')) return setKey('deviceRingColor', undefined, true);
     if (t.dataset.lt) { S.logicTab = t.dataset.lt; return redraw(); }
     if (t.hasAttribute('data-font')) { S.fontOpen = !S.fontOpen; return redraw(); }
     if (t.hasAttribute('data-delkey')) return delKeyAt(S.sel);
@@ -4321,6 +4677,11 @@ function bindInspector(m, k) {
     if (t.dataset.savecolor) { setSavedColors([...savedColors(), t.dataset.savecolor]); toast('색 저장됨'); return; }
     if (t.dataset.color !== undefined) {
       setKey(t.dataset.path, t.dataset.path === 'state.color' && t.dataset.color === '' ? undefined : t.dataset.color);
+      const tint = $(`.name-block [data-p="${t.dataset.path}"]`, m);
+      if (tint) {
+        tint.value = hex6(t.dataset.color, t.dataset.path === 'state.color' ? hex6(k.color, '#262626') : '#262626');
+        tint.parentElement.style.setProperty('--c', tint.value);
+      }
       $$(`.sw[data-path="${t.dataset.path}"], .bsq[data-path="${t.dataset.path}"]`, m).forEach(b => b.classList.toggle('on', b === t));
       return;
     }
@@ -4334,8 +4695,16 @@ function bindInspector(m, k) {
       edit(cfg => delete contOf(cfg).keys[pos]);
       return;
     }
-    if (t.hasAttribute('data-addstate')) { setKey('state', { source: 'toggle', color: '#2c4f7c', icon: '', label: '' }, true); S.stateTab = 2; return redraw(); }
-    if (t.hasAttribute('data-nostate')) { setKey('state', undefined, true); S.stateTab = 1; return redraw(); }
+    if (t.hasAttribute('data-addstate')) {
+      S.stateTab = 2;
+      const device = audioDeviceKey(k);
+      const source = device ? k.action.type === 'audioOut' ? 'outputDevice' : 'inputDevice' : 'toggle';
+      return setKey('state', { source, ...(device ? { device: k.action.device } : {}), color:'#2c4f7c', icon:'', label:'' }, true);
+    }
+    if (t.hasAttribute('data-nostate')) {
+      if (!confirm('상태 2의 색상과 전환 설정을 삭제할까요?')) return;
+      S.stateTab = 1; return setKey('state', undefined, true);
+    }
     if (t.hasAttribute('data-logic')) { setKey('logic', selKey().logic ? undefined : { double: { type: 'none' }, hold: { type: 'none' } }, true); S.logicTab = 'press'; return; }
     if (t.dataset.step) {
       const kk = clone(selKey()), steps = getP(kk, t.dataset.path).steps, i = +t.dataset.i;
@@ -4353,7 +4722,6 @@ function bindInspector(m, k) {
     }
     if (t.dataset.rec) return startRecording(t, $(`[data-p="${t.dataset.rec}"]`, m));
   });
-  $('details.adv', m)?.addEventListener('toggle', e => { S.advOpen = e.target.open; });
   bindImagePan($('.ibox.pan', m));
   bindLabelDrag($('.ibox', m));
   // 미리보기에 이미지 끌어다 놓기
@@ -4630,8 +4998,8 @@ function stopRecording() {
   inp?.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-/// 버튼 그림: 긴 변 512px로 줄여서 올림 (큰 사진도 그대로 넣을 수 있게). GIF·SVG는 그대로 (PC가 크기를 확인)
-function shrinkImage(file, max = 512, type = 'image/png') {
+/// 고밀도 화면에서 꽉 채우기와 확대에 쓸 정지 그림. GIF는 서버에서 따로 제한한다.
+function shrinkImage(file, max = 1536, type = 'image/png') {
   return new Promise((resolve, reject) => {
     if (file.type === 'image/gif' && file.size > 60 * 1024 * 1024) return reject(new Error('움직이는 GIF: 60MB 이하만 가능'));
     if (file.type === 'image/svg+xml' || file.type === 'image/gif' || (file.type === 'image/webp' && file.size < 1024 * 1024)) {
@@ -4641,12 +5009,14 @@ function shrinkImage(file, max = 512, type = 'image/png') {
     img.onload = () => {
       const s = Math.min(1, max / Math.max(img.width, img.height));
       const c = document.createElement('canvas');
-      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(img.src);
       resolve(type === 'image/jpeg' ? c.toDataURL(type, 0.92) : c.toDataURL(type));
     };
-    img.onerror = () => reject(new Error('이미지 읽기 실패'));
+    img.onerror = () => { URL.revokeObjectURL(img.src); reject(new Error('이미지 읽기 실패')); };
     img.src = URL.createObjectURL(file);
   });
 }
@@ -4682,9 +5052,15 @@ function drawConn(r) {
 /// 버튼판 설정: 이 기기 모든 버튼의 불투명도 (버튼마다 정한 값에 곱함)
 const OP_KINDS = [['icon', '아이콘'], ['text', '글자'], ['image', '그림'], ['key', '버튼'], ['bg', '배경']];
 // [키, 아이콘, 이름, 폰 목록 아이콘 색]. '창'은 PC 버튼판(가상)만
-const CFG_PAGES = [['profile', 'layers', '프로필', '#ff9f0a'], ['look', 'contrast', '모양', '#bf5af2'],
-  ['win', 'window', '창', '#5e5ce6'], ['conn', 'wifi', '연결', '#30d158'], ['app', 'download', '앱', '#8e8e93']];
-const CFG_OLD = { deck: 'look', screen: 'look', font: 'look', image: 'look', phone: 'app', general: 'app', all: 'conn', make: 'profile' };
+const CFG_PAGES = [
+  ['deck', 'grid', '버튼판 배치', '#398385', '행과 열, 배치 잠금'],
+  ['profile', 'layers', '프로필', '#c27d38', '자동 전환, 복제, 내보내기'],
+  ['look', 'contrast', '디자인', '#8164c8', '글자, 버튼 효과, 불투명도'],
+  ['win', 'window', 'PC 창', '#5376c7', '항상 위, 표시 단축키'],
+  ['conn', 'wifi', '기기 연결', '#388965', '휴대폰과 PC 연결'],
+  ['app', 'download', '앱 관리', '#626d80', '업데이트, 변경 내역']
+];
+const CFG_OLD = { screen: 'look', font: 'look', image: 'look', phone: 'app', general: 'app', all: 'conn', make: 'profile' };
 let cfgQ = Promise.resolve();
 const cfgSave = fn => (cfgQ = cfgQ.then(() => save(fn)));
 let cfgFind = '';
@@ -4731,7 +5107,7 @@ function cfgBody(tab) {
   if (tab === 'deck') {
     return sec('',
         row('이름', `<input class="inp" id="c-name" value="${esc(d.name)}">`) +
-        row('칸', `<input class="inp num" type="number" id="c-cols" min="1" max="12" value="${d.cols}"><span class="x">×</span><input class="inp num" type="number" id="c-rows" min="1" max="12" value="${d.rows}">`) +
+        row('배치', `<span>열</span><input aria-label="열 수" class="inp num" type="number" id="c-cols" min="1" max="12" value="${d.cols}"><span>행</span><input aria-label="행 수" class="inp num" type="number" id="c-rows" min="1" max="12" value="${d.rows}">`) +
         row('배치 잠금', sw('c-lock', !!d.layoutLocked)) +
         (matchMedia('(pointer: coarse)').matches ? row('진동', sw('c-hap', hapticOn())) : '') +
         (virt ? row('빈 칸 숨기기', sw('c-hide', v.hideEmpty)) : '')) +
@@ -4754,7 +5130,7 @@ function cfgBody(tab) {
   if (tab === 'look') {
     // 효과: 이 프로필의 모든 버튼 (버튼 편집의 '효과 · 모든 버튼'과 같은 값)
     const dc = p.decor || {}, cur = dc.fx === 'shine' ? 'soft' : dc.fx || '';
-    const fx = FX_LIST.map(([id, n]) => `<div class="fxsq ${cur === id ? 'on' : ''}" data-cfx="${id}" title="${n}" style="--tile:40px">${keyHTML({ id: 'cfx' + id, label: '', icon: 'star', color: '#2b4bd6', ...dc, ...FX_PRESET[id], hideLabel: true }, { preview: true })}</div>`).join('');
+    const fx = effectTiles({ id: 'cfx', icon: 'star', color: '#2b4bd6', ...dc }, 'data-cfx', cur);
     return sec('글자',
         row('글꼴', `<select class="inp" id="c-font"><option value="">기본</option>${s.font ? `<option value="${esc(s.font)}" selected>${esc(s.font)}</option>` : ''}</select>`) +
         row('크기', rng('c-fs', 60, 160, 1, +s.fontSize || 100, '%')) +
@@ -4804,7 +5180,7 @@ function cfgUI(host, close, anim) {
   const pages = cfgPagesFor(d), wide = cfgWide(host);
   let tab = CFG_OLD[S.cfgTab] ?? S.cfgTab ?? '';
   if (tab && !pages.some(x => x[0] === tab)) tab = '';
-  if (wide && !tab) tab = 'profile';
+  if (wide && !tab) tab = 'deck';
   S.cfgTab = tab;
   const scroller = () => wide ? $('.cfmain', host) : host.closest('.setpage') || host;
   // 같은 페이지를 다시 그릴 때는 스크롤 위치 그대로 (페이지를 바꿀 때만 맨 위로)
@@ -4815,16 +5191,16 @@ function cfgUI(host, close, anim) {
   const title = t => pages.find(x => x[0] === t)?.[2] || '';
   const me = `<div class="cfme"><span class="big">${svg(devIcon(d))}</span><span><b>${esc(d.name)}</b><small>프로필 '${esc(p.name)}' · ${d.cols}×${d.rows}</small></span></div>`;
   const find = `<label class="cffind">${svg('search')}<input placeholder="설정 찾기" value="${esc(cfgFind)}" spellcheck="false"></label>`;
-  const x = close ? `<button class="tool cfx" data-x>${svg('close')}</button>` : '';
+  const x = close ? `<button class="tool cfx" aria-label="설정 닫기" data-x>${svg('close')}</button>` : '';
   if (wide) {
-    host.innerHTML = `<div class="cfnav">${me}${find}<div class="cfmenu">${pages.map(([k, ic, t]) => `<button class="mi ${k === tab ? 'on' : ''}" data-tab="${k}">${svg(ic)}<span>${t}</span></button>`).join('')}</div></div>
+    host.innerHTML = `<div class="cfnav">${me}${find}<div class="cfmenu">${pages.map(([k, ic, t, color, desc]) => `<button class="mi ${k === tab ? 'on' : ''}" data-tab="${k}">${svg(ic)}<span>${t}<small>${desc}</small></span></button>`).join('')}</div></div>
       <div class="cfmain"><div class="cfhits"></div><h2 class="cfpt">${title(tab)}</h2><div class="cfbody ${anim || ''}">${cfgBody(tab)}</div></div>${x}`;
   } else if (!tab) {
     // 폰 첫 화면: 기기 카드 + 묶음 목록 (오른쪽에 지금 값)
     const val = { profile: profsOf(S.devId).length, conn: S.local ? 'PC' : S.online ? '연결 완료' : '끊김', app: '<span id="c-ver"></span>' };
-    const item = ([k, ic, t, c]) => `<button class="it" data-tab="${k}"><span class="ic" style="background:${c}">${svg(ic)}</span><span>${t}</span><span class="v">${val[k] ?? ''}${svg('arrow-right')}</span></button>`;
+    const item = ([k, ic, t, c, desc]) => `<button class="it" data-tab="${k}"><span class="ic" style="background:${c}">${svg(ic)}</span><span>${t}<small>${desc}</small></span><span class="v">${val[k] ?? ''}${svg('arrow-right')}</span></button>`;
     const group = ks => { const h = ks.map(k => pages.find(pp => pp[0] === k)).filter(Boolean).map(item).join(''); return h ? `<div class="cfcard list">${h}</div>` : ''; };
-    host.innerHTML = `<h1 class="lt">설정</h1>${find}<div class="cfroot ${anim || ''}"><div class="cfhits"></div><div class="cfcard">${me}</div>${group(['profile', 'look', 'win'])}${group(['conn', 'app'])}</div>${x}`;
+    host.innerHTML = `<h1 class="lt">설정</h1>${find}<div class="cfroot ${anim || ''}"><div class="cfhits"></div><div class="cfcard">${me}</div>${group(['deck', 'profile', 'look', 'win'])}${group(['conn', 'app'])}</div>${x}`;
     api('/api/update').then(u => { const e = $('#c-ver', host); if (e && u.version) e.textContent = 'v' + u.version; }).catch(() => { });
   } else {
     host.innerHTML = `<div class="cfnavbar"><button class="cfback" data-tab="">${svg('arrow-left')}<span>설정</span></button></div><h1 class="lt">${title(tab)}</h1><div class="cfbody ${anim || ''}">${cfgBody(tab)}</div>${x}`;
@@ -4923,10 +5299,9 @@ function cfgUI(host, close, anim) {
     const id = el.dataset.cfx;
     cfgSave(cfg => {
       const x = profById(p.id, cfg); if (!x) return;
-      const dc = x.decor ||= {};
-      for (const [f, val] of Object.entries(FX_PRESET[id] || {})) { if (val === undefined) delete dc[f]; else dc[f] = val; }
+      applyPreset(x, id);
       stampDecor(cfg);
-    }).then(r => { if (r) { $$('[data-cfx]', host).forEach(y => y.classList.toggle('on', y === el)); cfgFlash(el); } });
+    }).then(r => { if (r) { $$('[data-cfx]', host).forEach(y => { y.classList.toggle('on', y === el); $('button', y)?.setAttribute('aria-pressed', String(y === el)); }); cfgFlash(el); } });
   });
   // 프로필
   // 목록에서 고르면 그 프로필로 바뀌고, 버튼판도 그 배치로
@@ -5090,19 +5465,24 @@ function cfgUI(host, close, anim) {
 }
 
 // ---------------- 폰: 아래 탭 (버튼 · 편집 · 설정) ----------------
-const TABBAR = [['view', 'grid', '버튼'], ['edit', 'pencil', '편집'], ['set', 'sliders', '설정']];
+const TABBAR = [['view', 'grid', '버튼판'], ['edit', 'pencil', '편집'], ['set', 'sliders', '설정']];
 const useTabbar = () => narrow() && !S.editorMode;
 function tabbarHTML() {
   const cur = S.setView ? 'set' : S.edit ? 'edit' : 'view';
-  return `<nav class="tabbar">${TABBAR.map(([k, ic, t]) => `<button class="${k === cur ? 'on' : ''}" data-tb="${k}">${svg(ic)}<span>${t}</span></button>`).join('')}</nav>`;
+  return `<nav class="tabbar" aria-label="주 메뉴">${TABBAR.map(([k, ic, t]) => `<button class="${k === cur ? 'on' : ''}" data-tb="${k}" aria-current="${k === cur ? 'page' : 'false'}"><i class="tab-highlight"></i>${svg(ic)}<span>${t}</span></button>`).join('')}</nav>`;
 }
 function bindTabbar() {
   $$('[data-tb]').forEach(b => b.onclick = () => {
     const k = b.dataset.tb, wasSet = !!S.setView;
+    const previous = $('.tabbar .on')?.getBoundingClientRect().left ?? 0;
+    const shift = previous - b.getBoundingClientRect().left;
+    if (shift && !matchMedia('(prefers-reduced-motion: reduce)').matches) requestAnimationFrame(() => {
+      $('.tabbar .on .tab-highlight')?.animate([{transform:`translateX(${shift}px)`},{transform:'none'}],{duration:230,easing:'cubic-bezier(.2,.8,.25,1)'});
+    });
     if (k === 'set') {
       // 설정 안쪽 페이지에서 한 번 더 누르면 첫 화면으로
       if (wasSet) { const h = $('#app > .setpage .cfgbox'); if (h && S.cfgTab) { S.cfgTab = ''; cfgUI(h, null, 'from-l'); $('#app > .setpage').scrollTop = 0; } return; }
-      openSettings(); return tabAnim();
+      openSettings(); studioMotion($('.setpage'), 12); return;
     }
     S.setView = false; S.arrange = false;
     if (k === 'edit') { if (S.edit && !wasSet) return; if (!S.edit) { S.edit = true; S.profId = prof().id; S.sel = null; } }
@@ -5296,14 +5676,25 @@ function showLogin() {
 }
 
 addEventListener('keydown', e => {
-  if (!S.edit || recording || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (e.key === 'Escape' && !recording) {
+    const menu = $('.ctx'), overlay = $$('.overlay').at(-1);
+    if (menu) { menu.remove(); return; }
+    if (overlay) {
+      if (overlay.classList.contains('makersheet')) closeMaker();
+      else if (overlay.matches('.cfgsheet')) overlay.remove();
+      return;
+    }
+    if (S.preview) { $('[data-act=preview]')?.click(); return; }
+    if (S.edit && !S.setView && !e.target.closest('input,textarea,select')) $('[data-return]')?.click();
+    return;
+  }
+  if (!S.edit || S.setView || S.preview || $('.overlay') || recording || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   const k = selKey();
-  if (e.key === 'Escape') { $('.overlay')?.remove(); $('.ctx')?.remove(); }
   if (S.sel === null) return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'c' && k) { S.clip = clone(k); toast('복사됨'); }
   if ((e.ctrlKey || e.metaKey) && e.key === 'x' && k) { S.clip = clone(k); const pos = S.sel; edit(cfg => delete contOf(cfg).keys[pos]); }
   if ((e.ctrlKey || e.metaKey) && e.key === 'v' && S.clip) { const c2 = reId(clone(S.clip)), pos = S.sel; edit(cfg => contOf(cfg).keys[pos] = c2); }
-  if (e.key === 'Delete' && k) { const pos = S.sel; edit(cfg => delete contOf(cfg).keys[pos]); }
+  if (e.key === 'Delete' && k) delKeyAt(S.sel);
 });
 
 // ---------------- Ctrl+Z 되돌리기 / Ctrl+Y 다시하기 (PC 버튼판 창에서 바꾼 것도 포함, 서버에 50단계 기록) ----------------

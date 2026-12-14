@@ -83,7 +83,7 @@ namespace MyDeck
                 _disp.BeginInvoke(new Action(() =>
                 {
                     _blurPending.Remove(ck);
-                    if (bmp == null || IsDisposed) return;
+                    if (bmp == null || IsDisposed || _ctx == null) return;
                     if (_blurCache.Count > 24)   // 오래된 크기만 버림 (다 비우면 한꺼번에 다시 만드느라 버튼이 투명해짐)
                         foreach (var old in _blurCache.Keys.Where(x => x.Item3 != ck.Item3).ToList()) _blurCache.Remove(old);
                     _blurCache[ck] = (bmp, Gpu.Bmp(_ctx, bmp));
@@ -139,6 +139,9 @@ namespace MyDeck
         Vector3 FitNow() => FitOf(BgFixed ? Profile(_cfg) : InFolder ? null : PageOf(_cfg));
 
         // ---------- 그리기 ----------
+        readonly List<(Slot s, Vector2 p, BgRef bg)> _drawSlots = new();
+        readonly List<BgRef> _drawBackgrounds = new();
+
         void Render()
         {
             if (_ctx == null || _target == null || IsDisposed) return;
@@ -153,7 +156,8 @@ namespace MyDeck
             float W = Wd, H = Hd;
 
             // 그릴 칸 목록 (지금 장 + 넘기는 중이면 옆 장들)
-            var list = new List<(Slot s, Vector2 p, BgRef bg)>();
+            var list = _drawSlots;
+            list.Clear();
             float flipX = (float)_flipX.Get(now), swX = _swTr != null ? (float)_swTr.Get(now) : 0;
             var bgMain = new BgRef { Src = _bgSrc, Rect = _area, Opacity = (float)Op("bg"), Fit = _bgFit };
             // 배경 하나로이거나 옆 장들도 같은 배경이면 배경은 제자리, 버튼만 넘어감 (같은 파일은 같은 그림 개체로 불러옴)
@@ -165,12 +169,13 @@ namespace MyDeck
                 var p = CellPos(s.Index) + new Vector2(flipX + swX, 0);
                 list.Add((s, p, mainBg));
             }
-            var pre = new List<(PageView v, BgRef bg, float dx)>();
+            var pre = _drawBackgrounds;
+            pre.Clear();
             foreach (var v in _swPreviews)
             {
                 float dx = v.Dx + swX;
                 var b = bgMoves ? new BgRef { Src = v.Bg, Rect = Off(_area, dx), Opacity = (float)Op("bg"), Fit = v.Fit } : bgMain;
-                pre.Add((v, b, dx));
+                pre.Add(b);
                 foreach (var s in v.Slots) list.Add((s, CellPos(s.Index) + new Vector2(dx, 0), b));
             }
             foreach (var (s, p, bg) in list) if (s is KeyItem k) { k.Prepare(_ctx, p, bg, now); }
@@ -190,11 +195,16 @@ namespace MyDeck
             if (bgMoves && (_swiping || _swSettling))
             {
                 DrawBg(mainBg);
-                foreach (var (v, b, dx) in pre) DrawBg(b);
+                foreach (var b in pre) DrawBg(b);
             }
             else DrawBg(bgMain);
             // 옮기는 중인 키는 맨 위에
-            foreach (var (s, p, bg) in list.OrderBy(x => x.s.Z)) s.Draw(this, _ctx, p, bg, now);
+            if (list.Exists(static item => item.s.Z != 0))
+            {
+                foreach (var (s, p, bg) in list.OrderBy(x => x.s.Z)) s.Draw(this, _ctx, p, bg, now);
+            }
+            else foreach (var (s, p, bg) in list) s.Draw(this, _ctx, p, bg, now);
+            list.Clear(); pre.Clear();
             if (ghost != null) ghost.Draw(this, _ctx, GhostPos(), bgMain, now, 0.92f);
             DrawDwell(now);
             DrawToast(now);
@@ -298,20 +308,11 @@ namespace MyDeck
             ID2D1SolidColorBrush B(Color4 c) { br.Color = c; br.Opacity = 1; return br; }
             foreach (var it in _barItems)
             {
-                if (it.Tool)
-                {
-                    if (it == _barHover) rt.FillRoundedRectangle(new RoundedRectangle(it.R, 4, 4), B(Gpu.C("#222222")));
-                    var geo = Gpu.Icon(it.Icon);
-                    if (geo == null) continue;
-                    var old = rt.Transform;
-                    rt.Transform = Matrix3x2.CreateScale(14f / 24f) * Matrix3x2.CreateTranslation(it.R.X + (it.R.Width - 14) / 2, it.R.Y + (it.R.Height - 14) / 2);
-                    rt.DrawGeometry(geo, B(it.IconColor), 2.2f, Gpu.RoundStroke);
-                    rt.Transform = old;
-                    continue;
-                }
+                if (it == _barHover && it.Click != null)
+                    rt.FillRoundedRectangle(new RoundedRectangle(it.R, 6, 6), B(Gpu.C("#343940")));
                 using var l = Gpu.DW.CreateTextLayout(it.Text, it.Strong ? fmtS : fmtN, 10000, 100);
                 var m = l.Metrics;
-                rt.DrawTextLayout(new Vector2(it.R.X + 6, it.R.Y + (BarH - m.Height) / 2), l, B(it.Strong ? CText : CDim));
+                rt.DrawTextLayout(new Vector2(it.R.X + Math.Max(0, (it.R.Width - m.Width) / 2), it.R.Y + (BarH - m.Height) / 2), l, B(it.Text == "편집" ? CAccent : it.Strong ? CText : CDim));
             }
         }
 

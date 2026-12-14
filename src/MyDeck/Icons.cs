@@ -334,11 +334,12 @@ namespace MyDeck
             return Save(File.ReadAllBytes(file), ext);
         }
 
-        public const int MaxSide = 512;              // 버튼에 넣는 그림의 긴 변 (확대 300%까지 깨끗하게)
+        public const int MaxSide = 1536;             // 고밀도 화면에서 확대할 정지 버튼 그림
+        const int MaxGifSide = 512;                 // 애니메이션은 프레임 메모리 제한 유지
         public const int MaxGifIn = 60 * 1024 * 1024;   // 넣을 수 있는 움직이는 GIF 원본
         public const int MaxGifOut = 15 * 1024 * 1024;  // 줄인 뒤에도 이보다 크면 거절 (장면이 너무 많음)
 
-        /// 이미지 바이트를 아이콘 폴더에 저장. 큰 그림은 긴 변 512px로 줄여 PNG로 (메모리·용량 절약)
+        /// 이미지 바이트를 아이콘 폴더에 저장. 큰 정지 그림은 긴 변 1536px로 줄여 PNG로 (메모리·용량 절약)
         public static string Save(byte[] bytes, string ext, int maxSide = MaxSide)
         {
             ext = ext.ToLowerInvariant() switch { "jpeg" => "jpg", var x => x };
@@ -361,7 +362,7 @@ namespace MyDeck
         }
 
         /// 긴 변이 maxSide보다 크거나 용량이 크면 줄인 그림, 아니면(이미 작으면) null. 못 읽으면 null + readable=false
-        /// 배경용(maxSide가 512보다 큼)은 사진이 많아 JPG(품질 92)로 — PNG는 2560px 사진이면 10MB를 넘기도 함
+        /// 배경용(maxSide가 MaxSide보다 큼)은 사진이 많아 JPG(품질 92)로 — PNG는 2560px 사진이면 10MB를 넘기도 함
         static byte[] Shrink(byte[] bytes, int maxSide, out bool readable)
         {
             readable = false;
@@ -571,10 +572,10 @@ namespace MyDeck
                     if (dec.Frames.Count < 2) return;
                     int W = dec.Metadata?.GetQuery("/logscrdesc/Width") is ushort lw ? lw : dec.Frames[0].PixelWidth;
                     int H = dec.Metadata?.GetQuery("/logscrdesc/Height") is ushort lh ? lh : dec.Frames[0].PixelHeight;
-                    if (Math.Max(W, H) <= MaxSide && bytes.Length <= 3 * 1024 * 1024) return;   // 이미 충분히 작음
-                    var (frames, delays) = Compose(dec, MaxSide, 600);
+                    if (Math.Max(W, H) <= MaxGifSide && bytes.Length <= 3 * 1024 * 1024) return;   // 이미 충분히 작음
+                    var (frames, delays) = Compose(dec, MaxGifSide, 600);
                     var outBytes = WriteGif(frames, delays);
-                    if (outBytes.Length < bytes.Length || Math.Max(W, H) > MaxSide) result = outBytes;
+                    if (outBytes.Length < bytes.Length || Math.Max(W, H) > MaxGifSide) result = outBytes;
                 }
                 catch { }
             });

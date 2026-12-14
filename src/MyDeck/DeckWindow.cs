@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -2110,6 +2110,12 @@ namespace MyDeck
         {
             if (Topmost || _src == null) return;
             var me = _src.Handle;
+            if (App.ActiveEditor is var editor && editor != IntPtr.Zero)
+            {
+                StopGuard();
+                SetWindowPos(me, editor, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                return;
+            }
             SetWindowPos(me, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // HWND_TOPMOST
             SetWindowPos(me, new IntPtr(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // HWND_NOTOPMOST
         }
@@ -2889,8 +2895,8 @@ namespace MyDeck
                 Opacity = off ? 0.32 : 1;
                 Cursor = off ? Cursors.Arrow : IsSlider ? Cursors.SizeNS : Cursors.Hand;
                 _runDot.Visibility = State.Current["run"]?[b.Str("id")] != null ? Visibility.Visible : Visibility.Collapsed;
-                bool curDev = State.Current["cur"]?[b.Str("id")] != null;   // 지금 쓰는 출력 · 입력 장치: 파란 테두리
-                if (curDev) { _edge.BorderBrush = Hex("#4da3ff"); _edge.BorderThickness = new Thickness(2.5); }
+                bool curDev = State.Current["cur"]?[b.Str("id")] != null;   // 지금 쓰는 출력 · 입력 장치
+                if (curDev) { _edge.BorderBrush = HexOr(b.Str("deviceRingColor"), Hex("#4da3ff")); _edge.BorderThickness = new Thickness(2.5); }
 
                 if (IsSlider)
                 {

@@ -534,7 +534,7 @@
         "source": "outputMuted",
         "icon": "volume-off",
         "color": "#9b2c2c",
-        "label": "음소거"
+        "label": ""
        },
        "radius": 19,
        "keyOpacity": 100,
@@ -2119,7 +2119,7 @@
         "source": "outputMuted",
         "icon": "volume-off",
         "color": "#9b2c2c",
-        "label": "음소거"
+        "label": ""
        },
        "fx": "glass",
        "shadow": 25,
@@ -2546,17 +2546,12 @@
       "4": {
        "id": "c22f49fb13",
        "color": "#262626",
-       "label": "마이크",
+       "label": "",
        "icon": "mic",
        "action": {
-        "type": "mic",
-        "mode": "toggle"
-       },
-       "state": {
-        "source": "micMuted",
-        "icon": "mic-off",
-        "color": "#9b2c2c",
-        "label": "마이크 꺼짐"
+        "type": "slider",
+        "target": "mic",
+        "step": 2
        },
        "lqBev": 19,
        "lqStr": 16,
@@ -3125,7 +3120,7 @@
         "source": "outputMuted",
         "icon": "volume-off",
         "color": "#9b2c2c",
-        "label": "음소거"
+        "label": ""
        },
        "lqBev": 19,
        "lqStr": 16,

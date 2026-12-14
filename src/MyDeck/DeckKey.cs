@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -143,12 +143,26 @@ namespace MyDeck
         static bool Light(WM.Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255 > 0.62;
 
         // ---------- 만들어 둔 모양 ----------
+        Color4 _deviceRing;
         bool _off, _transparent, _cover, _liquid, _neon, _frost, _runDot, _curDev;
         // 37번 새 효과: 리빌·토널·앰비언트 (리퀴드는 _liquid), 빛 따라가기·누른 자리
         bool _reveal, _tonal, _amb;
         float _imgOp = 1;
         ImgC _mainImg;                 // 버튼 속 그림 (가장자리 굴절·앰비언트 빛 색)
-        ID2D1RadialGradientBrush _spec, _spec2, _glowFill;
+        ID2D1RadialGradientBrush _spec, _glowFill;
+        // 재질별 반사광. 가로·세로 반경, 강도, 색을 한 번 정하고 포인터가 들어올 때만 붓을 만든다.
+        (float x, float y, float alpha, Color4 tint) _finish;
+        static (float, float, float, Color4) Finish(string fx) => fx switch
+        {
+            "metal" => (.19f, .94f, .30f, new Color4(.82f,.91f,1,1)),
+            "ice" => (.34f, .52f, .26f, new Color4(.55f,.88f,1,1)),
+            "gem" => (.23f, .26f, .42f, new Color4(.88f,.78f,1,1)),
+            "gel" or "lens" => (.32f, .18f, .34f, Gpu.W(1)),
+            "glass" or "glassin" or "acrylic" => (.48f, .28f, .21f, Gpu.W(1)),
+            "soft" or "bevel" or "frost" or "fluent" or "mica" => (.68f, .61f, .12f, Gpu.W(1)),
+            "liquid" => (.38f, .23f, .16f, Gpu.W(1)),
+            _ => default
+        };
         Color4 _ambBase;
         Vector2? _lightAt;             // 빛 자리 (0~1, 마우스·누른 곳)
         double _pressAt = -1e9; Vector2 _pressPt;
@@ -158,7 +172,9 @@ namespace MyDeck
         double _fillH, _shadeH = -1;
         Box _fxLayer, _fxTop, _inner, _edge;
         (Color4 color, double depth, double sigma)? _shadowSpec;
-        ID2D1Bitmap1 _shadowBmp; float _shadowPad; string _shadowSig;
+        ID2D1Bitmap1 _shadowBmp; float _shadowPad;
+        readonly record struct ShadowKey(double Size, double Radius, Color4 Color, double Depth, double Sigma, float Scale);
+        ShadowKey? _shadowSig;
         ID2D1Geometry _clip;
         readonly List<Content> _content = new();
         readonly List<IDisposable> _res = new();
@@ -259,6 +275,7 @@ namespace MyDeck
             var bg = ((WM.SolidColorBrush)DeckWindow.Hex(_transparent ? Defaults.KeyColor : color)).Color;
             _bgA = Math.Clamp(b.Int("bgOpacity", 100), 0, 100) / 100.0;
             _runDot = State.Current["run"]?[b.Str("id")] != null;
+            _deviceRing = Gpu.C(string.IsNullOrEmpty(b.Str("deviceRingColor")) ? "#4da3ff" : b.Str("deviceRingColor"));
             _curDev = State.Current["cur"]?[b.Str("id")] != null;   // 지금 쓰는 출력 · 입력 장치
 
             // ---- 꾸미기 ----
@@ -267,7 +284,8 @@ namespace MyDeck
             // 리퀴드 유리 모양 (편집 화면 효과 칸의 두께·휘는 세기·테두리 빛, 기본은 시안에서 맞춘 값)
             _lqBev = (float)Math.Clamp(b.Num("lqBev", LiquidGpu.Bev * 100), 8, 40) / 100f; _lqStr = (float)Math.Clamp(b.Num("lqStr", LiquidGpu.Str * 100), 0, 200) / 100f; _lqLit = (float)Math.Clamp(b.Num("lqLit", LiquidGpu.Lit * 100), 0, 100) / 100f; _lqBlur = Math.Clamp(b.Int("lqBlur", 0), 0, 40); _neon = fx == "neon"; _frost = fx is "frost" or "fluent"; Shine = fx == "shine";
             _reveal = fx == "reveal"; _tonal = fx == "tonal"; _amb = fx == "ambient";
-            _mainImg = null; _spec = _spec2 = _glowFill = null;
+            _finish = Finish(fx);
+            _mainImg = null; _spec = _glowFill = null;
             int sh = Math.Clamp(b.Int("shadow", 0), 0, 100), bw = Math.Clamp(b.Int("border", 0), 0, 8);
             _blur = Math.Clamp(b.Int("blur", 0), 0, 40);
             var rv = b["radius"];
@@ -309,7 +327,7 @@ namespace MyDeck
             }
             else if (fx == "metal")
             {
-                _fxLayer.Bg = Lin(ctx, s, top, bottom, ko, (W(.38), 0), (W(.10), .28f), (K(.10), .47f), (K(.16), .55f), (W(.10), .75f), (K(.22), 1));
+                _fxLayer.Bg = Lin(ctx, s, top, bottom, ko, (W(.38), 0), (W(.04), .19f), (W(.18), .26f), (K(.12), .49f), (K(.19), .54f), (W(.13), .76f), (W(.04), .86f), (K(.26), 1));
                 SetLine(ctx, _fxTop, 1, 1, 1, 1, Lin(ctx, s, top, bottom, ko, (W(.75), 0), (K(.4), .06f), (K(.4), .94f), (K(.5), 1)));
                 SetLine(ctx, _inner, 2, 2, 2, 2, Sol(ctx, W(.12), ko));
             }
@@ -350,7 +368,7 @@ namespace MyDeck
             else if (fx == "acrylic")   // 아크릴 판
             {
                 var (a0, a1) = Ang(125);
-                _fxTop.Bg = Lin(ctx, s, a0, a1, ko, (W(0), .40f), (W(.18), .41f), (W(.05), .55f), (W(0), .56f));
+                _fxTop.Bg = Lin(ctx, s, a0, a1, ko, (W(.16), 0), (W(0), .23f), (W(0), .34f), (W(.19), .35f), (W(.03), .51f), (W(0), .52f), (W(.11), .58f), (W(0), .59f), (K(.12), 1));
                 SetLine(ctx, _fxTop, 1, 1, 1, 1, Sol(ctx, W(.3), ko));
                 SetLine(ctx, _inner, 3, 3, 0, 0, Sol(ctx, W(.12), ko));
                 SetLine(ctx, _fxLayer, 0, 0, 3, 3, Sol(ctx, K(.18), ko));
@@ -361,7 +379,7 @@ namespace MyDeck
                 _fxLayer.Bg = Rad(ctx, s, new(.84f, .82f), new(.84f, .82f), .12f, .12f, ko, (W(.45), 0), (W(0), .7f));
                 _fxTop.Bg = Rad(ctx, s, new(.18f, .16f), new(.18f, .16f), .18f, .18f, ko, (W(.75), 0), (W(0), .7f));
                 SetLine(ctx, _fxTop, 1.5f, 1.5f, 1.5f, 1.5f, Sol(ctx, W(.5), ko));
-                _inner.Bg = Lin(ctx, s, a0, a1, ko, (W(.2), 0), (W(0), .4f));
+                _inner.Bg = Lin(ctx, s, a0, a1, ko, (W(.28), 0), (W(.06), .27f), (K(.09), .275f), (K(0), .49f), (W(.13), .73f), (K(.18), .735f), (K(.04), 1));
                 SetLine(ctx, _inner, 3, 3, 3, 3, Sol(ctx, K(.25), ko));
             }
             else if (fx == "neon")
@@ -387,6 +405,7 @@ namespace MyDeck
                 SetLine(ctx, _fxTop, 1.5f, 1.5f, 1.5f, 1.5f, Sol(ctx, W(.10), ko));
                 _spec = SpecBrush(ctx, s, .6f, (W(.9), 0), (W(.25), .35f), (W(.06), .65f), (W(0), 1));
                 _glowFill = SpecBrush(ctx, s, .6f, (W(.10), 0), (W(0), 1));
+                _glowFill.Opacity = _spec.Opacity = (float)ko;
             }
             else if (fx == "shine")
             {
@@ -466,7 +485,7 @@ namespace MyDeck
             double labelScale = ((b["action"] as JsonObject)?.Str("type") == "pageIndicator" ? Math.Clamp(b.Int("labelSize", 100), 50, 180) / 100.0 : 1)
                 * Math.Clamp(g.Int("fontSize", 100), 60, 160) / 100.0;
             bool showLabel = _w.Cfg["settings"].Bool("showLabels", true) && !b.Bool("hideLabel") && label != "" && s >= 28;   // 아주 작은 버튼만 글씨 숨김 (40 → 28: 작게 줄인 버튼판에서 글씨가 사라지던 것)
-            _autoBgSig = (_transparent || _bgA * _ko < 0.99) && bgRef.Src != null ? $"{(int)Math.Round(p.X / 24)}|{(int)Math.Round(p.Y / 24)}|{bgRef.Src.GetHashCode()}|{bgRef.Opacity:0.00}" : "";
+            _autoBgSig = (_transparent || _bgA * _ko < 0.99) && bgRef.Src != null ? Backdrop(p, bgRef) : default;
             if (IsSlider)
             {
                 // 게이지: 남은 위쪽을 어둡게 (0%면 전부 어둡고 100%면 그대로). 그림이 있든 없든 같은 모습
@@ -761,7 +780,10 @@ namespace MyDeck
         // 둥글기별 가림 그림: keep = 휜 그림이 남는 정도(바깥 끝은 주변 배경으로), light = 테두리 빛
         static readonly Dictionary<(IntPtr, int), (ID2D1Bitmap1 keep, ID2D1Bitmap1 light)> _lqMasks = new();
         Vortice.Direct2D1.Effects.Crop _fiCrop; Vortice.Direct2D1.Effects.Border _fiBorder;
-        string _autoBgSig = "";
+        readonly record struct BackdropKey(int X, int Y, WMI.BitmapSource Source, float Opacity, Vector3 Fit);
+        BackdropKey _autoBgSig;
+        static BackdropKey Backdrop(Vector2 p, DeckForm.BgRef bg) =>
+            new((int)Math.Round(p.X / 24), (int)Math.Round(p.Y / 24), bg.Src, bg.Opacity, bg.F);
         Vortice.Direct2D1.Effects.Border _fxBorder; Vortice.Direct2D1.Effects.AffineTransform2D _fxAff; Vortice.Direct2D1.Effects.DisplacementMap _fxDisp;
         const int LgN = 256;
         /// 이 버튼이 쓰는 흐림 정도 (없으면 0) — 옆 장 배경을 미리 흐려 둘 때
@@ -952,14 +974,14 @@ namespace MyDeck
         public void Prepare(ID2D1DeviceContext ctx, Vector2 p, DeckForm.BgRef bg, double now)
         {
             if (Size <= 0) return;
-            bool needAuto = (_transparent || _bgA * _ko < 0.99) && bg.Src != null && !_w.IsFlipping;
-            var abSig = needAuto ? $"{(int)Math.Round(p.X / 24)}|{(int)Math.Round(p.Y / 24)}|{bg.Src.GetHashCode()}|{bg.Opacity:0.00}" : _autoBgSig;
+            bool needAuto = (_transparent || _bgA * _ko < 0.99) && bg.Src != null;
+            var abSig = _w.IsFlipping ? _autoBgSig : needAuto ? Backdrop(p, bg) : default;
             if (Math.Abs(_builtSize - Size) > 0.01 || abSig != _autoBgSig) Build(ctx, p, bg);
             // 그림자: 한 번 그려 둔 그림
             if (_shadowSpec is { } sp)
             {
                 float sc = ctx.Dpi.Width / 96f;
-                var sig = $"{Size}|{_rad}|{sp.color.R},{sp.color.G},{sp.color.B},{sp.color.A}|{sp.depth}|{sp.sigma}|{sc}";
+                var sig = new ShadowKey(Size, _rad, sp.color, sp.depth, sp.sigma, sc);
                 if (sig != _shadowSig)
                 {
                     _shadowSig = sig;
@@ -1150,21 +1172,19 @@ namespace MyDeck
             ctx.Transform = xb;
             if (!lqs && up) { if (!_neon) DrawBox(ctx, _fxLayer, rr, now); DrawBox(ctx, _fxTop, rr, now); DrawBox(ctx, _inner, rr, now); }
             if (!lqs) DrawFx37(w, ctx, s, rr, xb, now);
+            if (_finish.alpha > 0 && _lightAt is { } pointer && _ko > 0)
+                DrawReflection(ctx, rr, s, pointer);
             if (_runDot) ctx.FillEllipse(new Ellipse(new Vector2(s - s * 0.08f - 3.5f, s * 0.08f + 3.5f), 3.5f, 3.5f), w.Solid(Gpu.C("#3fbf6a")));
             DrawBox(ctx, _edge, rr, now);
             if (_shade is { } sh) ctx.FillRectangle(rect, w.Solid(sh));
             if (_curDev)
             {
-                // 지금 쓰는 장치: 파란 테두리 + 안쪽 빛 + 왼쪽 위 점 (색 · 그림 · 리퀴드 위에 그려서 늘 보임)
-                var cb = Gpu.C("#4da3ff");
+                var cb = _deviceRing;
                 for (int i = 0; i < 4; i++)
                 {
                     float ins = 1.25f + i * 2.2f; var gb = w.Solid(new Color4(cb.R, cb.G, cb.B, i == 0 ? 1f : 0.32f / i));
                     ctx.DrawRoundedRectangle(new RoundedRectangle(new RectF(ins, ins, s - ins * 2, s - ins * 2), Math.Max(0, rad - ins), Math.Max(0, rad - ins)), gb, i == 0 ? 2.5f : 2.2f);
                 }
-                var dc = new Vector2(s * 0.07f + 4.5f, s * 0.07f + 4.5f);
-                ctx.FillEllipse(new Ellipse(dc, 6.5f, 6.5f), w.Solid(new Color4(0, 0, 0, 0.55f)));
-                ctx.FillEllipse(new Ellipse(dc, 4.5f, 4.5f), w.Solid(cb));
             }
             double ro = _ring.Get(now);
             if (ro > 0.001)
@@ -1180,7 +1200,6 @@ namespace MyDeck
         /// 37번 효과의 움직이는 부분: 리퀴드 가장자리 굴절·빛 반사, 리빌 빛, 토널 물결
         void DrawFx37(DeckForm w, ID2D1DeviceContext ctx, float s, RoundedRectangle rr, Matrix3x2 xb, double now)
         {
-            var la = _lightAt ?? new Vector2(.25f, .08f);
             if (_liquid)
             {
                 // 버튼 속 그림의 굴절은 Prepare(RenderLiquidImg)에서, 흐린 배경의 굴절은 RenderLiquid에서
@@ -1217,11 +1236,28 @@ namespace MyDeck
         static RoundedRectangle Inset(RoundedRectangle r, float d) =>
             new(new RectF(r.Rect.Left + d, r.Rect.Top + d, r.Rect.Right - r.Rect.Left - d * 2, r.Rect.Bottom - r.Rect.Top - d * 2), Math.Max(0, r.RadiusX - d), Math.Max(0, r.RadiusY - d));
 
-        /// 마우스 자리 (리퀴드·리빌 빛). 해당 효과가 아니면 아무것도 안 함
+        void DrawReflection(ID2D1DeviceContext ctx, RoundedRectangle rr, float s, Vector2 pointer)
+        {
+            var f = _finish;
+            if (_glowFill == null)
+            {
+                _glowFill = (ID2D1RadialGradientBrush)Rad(ctx, s, Vector2.Zero, Vector2.Zero, f.x, f.y, _ko,
+                    (WithA(f.tint, f.alpha), 0), (WithA(f.tint, f.alpha * .36), .37f), (WithA(f.tint, 0), 1));
+                _spec = SpecBrush(ctx, s, .53f, (WithA(f.tint, .68), 0), (WithA(f.tint, .18), .52f), (WithA(f.tint, 0), 1));
+                _spec.Opacity = (float)_ko;
+            }
+            _glowFill.Center = new Vector2(.12f + pointer.X * .76f, .04f + pointer.Y * .68f) * s;
+            _spec.Center = pointer * s;
+            ctx.FillRoundedRectangle(rr, _glowFill);
+            ctx.DrawRoundedRectangle(Inset(rr, .65f), _spec, 1.3f);
+        }
+
+        // 2% 단위로 위치를 묶어 미세한 마우스 움직임에 전체 판을 다시 그리지 않는다.
         void SetLight(Vector2? local)
         {
-            if (!_reveal) return;
+            if (!_reveal && _finish.alpha == 0) return;
             Vector2? v = local is { } l && Size > 0 ? new Vector2(Math.Clamp(l.X / (float)Size, 0, 1), Math.Clamp(l.Y / (float)Size, 0, 1)) : null;
+            if (v is { } p) v = new Vector2(MathF.Round(p.X * 50), MathF.Round(p.Y * 50)) / 50;
             if (v == _lightAt) return;
             _lightAt = v; _w.Invalidate2();
         }

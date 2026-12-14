@@ -28,10 +28,27 @@ namespace MyDeck
                 _ = _wv.CoreWebView2.ExecuteScriptAsync($"location.hash = {System.Text.Json.JsonSerializer.Serialize("#" + hash + "&t=" + DateTime.Now.Ticks)}");
         }
 
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+
+        void RaiseEditor()
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // HWND_TOP, 현재 위치와 크기 유지
+        }
+
+        public void ShowInFront()
+        {
+            Activate();
+            RaiseEditor(); // 이미 활성화되어 있으면 Activated가 다시 오지 않는다.
+        }
+
         public EditorWindow(int port, string hash = null)
         {
             _hash = hash;
             Title = "My Deck 편집";
+            Activated += (_, _) => RaiseEditor();
             Width = 1100; Height = 720; MinWidth = 640; MinHeight = 480;
             Background = DeckWindow.Bg;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;

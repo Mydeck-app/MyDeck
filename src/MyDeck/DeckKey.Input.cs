@@ -46,7 +46,7 @@ namespace MyDeck
             };
             _repeat.Tick += (s, e) =>
             {
-                if (!_down || !DeckForm.LeftDown) { _repeat.Stop(); _down = false; return; }
+                if (!_down || !DeckForm.LeftDown) { CancelPress(); return; }
                 _repeated = true;
                 _repeat.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_repeat.Interval.TotalMilliseconds * 0.8, 45, 130));
                 _w.PressQuiet(this);
@@ -71,6 +71,7 @@ namespace MyDeck
         public void CancelPress()
         {
             _down = false; _moved = false; Captured = false; PressOut();
+            SetLight(null);
             _repeat.Stop(); _holdTimer.Stop(); _arrTimer.Stop();
             SetShade(null);
         }
@@ -90,8 +91,7 @@ namespace MyDeck
             _w.ArrHover(this, false);
             SetLight(null);
             if (Captured) return;
-            _down = false; _repeat.Stop(); _holdTimer.Stop(); _arrTimer.Stop();
-            SetShade(null);
+            CancelPress();
         }
 
         /// 왼쪽 버튼 누름 (local: 키 왼쪽 위 기준 DIP). 받았으면 true
