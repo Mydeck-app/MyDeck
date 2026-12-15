@@ -71,16 +71,20 @@ namespace MyDeck
         }
         bool Covered()
         {
-            if (_topmost || !IsHandleCreated) return false;
-            var fg = GetForegroundWindow();
-            if (fg == IntPtr.Zero || fg == Handle) return false;
-            GetWindowThreadProcessId(fg, out var pid);
-            if (pid == (uint)Environment.ProcessId) return false;
-            var cls = new System.Text.StringBuilder(64);
-            GetClassName(fg, cls, 64);
-            if (cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd") return false;
-            if (!GetWindowRect(fg, out var f) || !GetWindowRect(Handle, out var me)) return false;
-            return f.L <= me.L && f.T <= me.T && f.R >= me.R && f.B >= me.B;
+            if (!IsHandleCreated || !GetWindowRect(Handle, out var me)) return false;
+            // 버튼판은 포커스 없이 앞으로 올 수 있으므로 실제로 위에 있는 창만 검사.
+            int n = 0;
+            for (var h = GetWindow(Handle, 3); h != IntPtr.Zero && n++ < 256; h = GetWindow(h, 3))
+            {
+                if (!IsWindowVisible(h) || IsIconic(h) || (GetWindowLong(h, GWL_EXSTYLE) & 0x80020) != 0) continue;
+                if (!GetWindowRect(h, out var f) || f.L > me.L || f.T > me.T || f.R < me.R || f.B < me.B) continue;
+                if (DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked != 0) continue;
+                var cls = new System.Text.StringBuilder(64);
+                GetClassName(h, cls, 64);
+                if (cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd") continue;
+                return true;
+            }
+            return false;
         }
 
         // ---------- 누른 버튼판은 앞에 그대로 ----------
@@ -120,14 +124,9 @@ namespace MyDeck
         void BringUp()
         {
             if (_topmost || !IsHandleCreated) return;
-            if (App.ActiveEditor is var editor && editor != IntPtr.Zero)
-            {
-                StopGuard();
-                SetWindowPos(Handle, editor, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                return;
-            }
             SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             SetWindowPos(Handle, new IntPtr(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if (_animOn == false) UpdateAnim();
         }
 
         // ---------- 마우스 감시: 메뉴 닫기, 테두리 색, 누른 창 밑으로 ----------
@@ -175,6 +174,12 @@ namespace MyDeck
             var root = GetAncestor(WindowFromPoint(pt), 2);
             if (root == me) { BringUp(); return; }
             if (root == IntPtr.Zero) return;
+            if (root == App.ActiveEditor)
+            {
+                StopGuard();
+                SetWindowPos(root, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                return;
+            }
             GetWindowThreadProcessId(root, out var pid);
             if (pid == (uint)Environment.ProcessId) return;
             if ((GetWindowLong(root, GWL_EXSTYLE) & 0x8) != 0) return;

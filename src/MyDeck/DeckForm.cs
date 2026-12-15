@@ -177,7 +177,7 @@ namespace MyDeck
             _carry?.Ghost?.Dispose();
             _slots.Clear(); _swPreviews.Clear(); _slotCache.Clear(); _blurCache.Clear();
             _barRt?.Dispose(); _barRt = null;
-            _solid?.Dispose(); _target?.Dispose(); _ctx?.Dispose(); _swap?.Dispose();
+            ReleaseOverlay(); _solid?.Dispose(); _target?.Dispose(); _ctx?.Dispose(); _swap?.Dispose();
             _ctx = null; _target = null; _swap = null;
         }
 
@@ -252,6 +252,7 @@ namespace MyDeck
             int w = Math.Max(8, cs.Width), h = Math.Max(8, cs.Height);
             if (w == _bufW && h == _bufH) return;
             Log.Write($"출력판 {_bufW}x{_bufH} → {w}x{h} (배율 {Scale})");
+            ReleaseOverlay();
             _ctx.Target = null;
             _target?.Dispose(); _target = null;
             Gpu.D3D.ImmediateContext.ClearState(); Gpu.D3D.ImmediateContext.Flush();   // 이전 출력판을 완전히 놓아야 크기를 바꿀 수 있음
@@ -323,7 +324,7 @@ namespace MyDeck
             if (_clockQuit || IsDisposed) return;
             RunDone(now);
             if (_clockQuit || IsDisposed) return;
-            if (!Visible || WindowState == WF.FormWindowState.Minimized)
+            if (!Visible || WindowState == WF.FormWindowState.Minimized || _animOn == false && !Capture && !_sizing)
             {
                 ClockOn(false);
                 HiRes(false);
@@ -341,7 +342,11 @@ namespace MyDeck
                 return;
             }
             if (TooSoon(now)) return;   // 드라이버가 묶어 둔 간격이 아직 안 지남 → 다음 틱에
-            Render();
+            // 여러 GIF의 시점이 몇 ms씩 엇갈려도 유휴 중에는 한 장으로 합친다.
+            // 입력·상태·전환은 이 경로를 거치지 않는다. GIF 시간은 원래 시계를 쓴다.
+            bool idle = !_dirty && !anim && gif && !_arrange && !IsFlipping && !Capture && !_sizing;
+            if (idle && _hover == null && now - _renderAt < 28) return;
+            Render(idle);
         }
 
         // 여기서 바로 그리면 끄는 동안 보여주기(Present)를 기다리느라 창이 마우스를 늦게 따라옴 → 다음 틱에

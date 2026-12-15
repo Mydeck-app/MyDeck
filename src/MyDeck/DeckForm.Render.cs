@@ -142,7 +142,68 @@ namespace MyDeck
         readonly List<(Slot s, Vector2 p, BgRef bg)> _drawSlots = new();
         readonly List<BgRef> _drawBackgrounds = new();
 
-        void Render()
+        ID2D1Bitmap1 _overlay;
+        readonly HashSet<KeyItem> _cached = new();
+        internal bool BuildingOverlay { get; private set; }
+        bool _noOverlay;
+        float _overlayScale;
+
+        void ReleaseOverlay()
+        {
+            _cached.Clear();
+            _overlay?.Dispose();
+            _overlay = null;
+        }
+
+        internal bool DrawOverlay(KeyItem key, Vector2 p)
+        {
+            if (BuildingOverlay || !_cached.Contains(key)) return false;
+            float sc = Scale;
+            float x = MathF.Floor(p.X * sc), y = MathF.Floor((p.Y - OffY) * sc);
+            float right = MathF.Ceiling((p.X + (float)key.Size) * sc);
+            float bottom = MathF.Ceiling((p.Y - OffY + (float)key.Size) * sc);
+            var r = new RectF(x / sc, y / sc, (right - x) / sc, (bottom - y) / sc);
+            _ctx.Transform = Matrix3x2.Identity;
+            _ctx.DrawBitmap(_overlay, r, 1, Vortice.Direct2D1.InterpolationMode.NearestNeighbor, r, null);
+            _ctx.Transform = Base;
+            return true;
+        }
+
+        void CacheOverlay(double now, float sc)
+        {
+            if (sc != _overlayScale) { ReleaseOverlay(); _overlayScale = sc; }
+            if (_noOverlay || _cached.Count > 0 || (long)_bufW * _bufH > 8388608) return;
+            foreach (var (s, p, _) in _drawSlots)
+                if (s is KeyItem k && k.CanCacheOverlay(now) && k.Z == 0 && p.Y >= OffY &&
+                    p.X >= 0 && (p.X + k.Size) * sc <= _bufW && (p.Y - OffY + k.Size) * sc <= _bufH)
+                    _cached.Add(k);
+            if (_cached.Count == 0) return;
+            try
+            {
+                var props = new BitmapProperties1(new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm,
+                    Vortice.DCommon.AlphaMode.Premultiplied), 96 * sc, 96 * sc, BitmapOptions.Target);
+                _overlay ??= _ctx.CreateBitmap(new SizeI(_bufW, _bufH), IntPtr.Zero, 0, props);
+                _ctx.Target = _overlay;
+                BuildingOverlay = true;
+                _ctx.BeginDraw();
+                try
+                {
+                    _ctx.Clear(new Color4(0f, 0f, 0f, 0f));
+                    foreach (var (s, p, bg) in _drawSlots)
+                        if (s is KeyItem k && _cached.Contains(k)) k.Draw(this, _ctx, p, bg, now);
+                }
+                finally { _ctx.EndDraw().CheckError(); }
+            }
+            catch (Exception ex)
+            {
+                _noOverlay = true;
+                _cached.Clear();
+                Log.Write("버튼 캐시 해제: " + ex.Message);
+            }
+            finally { BuildingOverlay = false; _ctx.Target = _target; }
+        }
+
+        void Render(bool idle = false)
         {
             if (_ctx == null || _target == null || IsDisposed) return;
             if (WindowState == System.Windows.Forms.FormWindowState.Minimized) return;
@@ -178,11 +239,14 @@ namespace MyDeck
                 pre.Add(b);
                 foreach (var s in v.Slots) list.Add((s, CellPos(s.Index) + new Vector2(dx, 0), b));
             }
-            foreach (var (s, p, bg) in list) if (s is KeyItem k) { k.Prepare(_ctx, p, bg, now); }
+            if (!idle) _cached.Clear();
+            foreach (var (s, p, bg) in list) if (s is KeyItem k && !_cached.Contains(k)) { k.Prepare(_ctx, p, bg, now); }
             var ghost = _carry?.Ghost;
             if (ghost != null) ghost.Prepare(_ctx, GhostPos(), bgMain, now);
 
             _ctx.SetDpi(96 * sc, 96 * sc);
+            Base = Matrix3x2.CreateTranslation(0, -OffY);
+            if (idle) CacheOverlay(now, sc);
             _ctx.BeginDraw();
             _ctx.Transform = Matrix3x2.Identity;
             _ctx.Clear(CBg);
@@ -198,6 +262,20 @@ namespace MyDeck
                 foreach (var b in pre) DrawBg(b);
             }
             else DrawBg(bgMain);
+            if (_arrange)
+            {
+                foreach (var (slot, pos, _) in list)
+                {
+                    if (slot is not EmptySlot && slot != _arrKey) continue;
+                    float side = (float)slot.Size - 4;
+                    if (side <= 0) continue;
+                    float radius = Math.Clamp(side * .1f, 4, 12);
+                    var guide = new RoundedRectangle(new RectF(pos.X + 2, pos.Y + 2, side, side), radius, radius);
+                    _ctx.FillRoundedRectangle(guide, Solid(new Color4(0f, 0f, 0f, .24f)));
+                    _ctx.DrawRoundedRectangle(guide, Solid(new Color4(0f, 0f, 0f, .55f)), 3f);
+                    _ctx.DrawRoundedRectangle(guide, Solid(new Color4(1f, 1f, 1f, .88f)), 1.7f, Gpu.SlotDash);
+                }
+            }
             // 옮기는 중인 키는 맨 위에
             if (list.Exists(static item => item.s.Z != 0))
             {

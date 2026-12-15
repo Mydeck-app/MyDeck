@@ -196,7 +196,7 @@ namespace MyDeck
             }
         }
 
-        // 포커스를 받지 않는 버튼판이 활성 편집창을 덮지 않게 한다.
+        // 버튼판은 포커스를 받지 않아 다시 클릭한 편집창에 Activated가 오지 않을 수 있다.
         internal static IntPtr ActiveEditor => _me?._editor is { IsActive: true, IsVisible: true } editor
             ? new System.Windows.Interop.WindowInteropHelper(editor).Handle : IntPtr.Zero;
 

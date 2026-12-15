@@ -51,7 +51,7 @@ namespace MyDeck
         public static JsonObject Current() { lock (L) return Connected && _snap != null ? (JsonObject)_snap.DeepClone() : null; }
 
         static readonly string[] SlotCmds = { "focus", "solo", "mute", "chat", "ff", "reload", "vol" };
-        static readonly string[] AllCmds = { "focus", "solo", "mute", "chat", "ff", "reload", "vol", "volAll", "muteAll", "chatPanel", "sync", "unfocus", "full" };
+        static readonly string[] AllCmds = { "focus", "solo", "mute", "chat", "ff", "reload", "vol", "volAll", "muteAll", "chatPanel", "sync", "unfocus", "full", "chats", "undo" };
 
         /// 칸 볼륨 (0~100, 모르면 -1)
         public static int VolOf(int slot) => Tile(slot)?.Int("vol", -1) ?? -1;
@@ -113,6 +113,8 @@ namespace MyDeck
                 "ff" => $"지연 줄이기 · {name}",
                 "reload" => $"새로고침 · {name}",
                 "vol" => $"볼륨 {vol}% · {name}",
+                "chats" => "채팅 모아보기",
+                "undo" => "닫은 방송 복구",
                 "muteAll" => "전체 음소거 전환",
                 "chatPanel" => "채팅 패널 전환",
                 "sync" => "전체 싱크",

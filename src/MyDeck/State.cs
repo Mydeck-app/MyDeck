@@ -49,6 +49,29 @@ namespace MyDeck
         }
 
         public static bool IsOn(JsonNode key) => Current["on"]?[key.Str("id")]?.GetValue<bool>() ?? false;
+        // 누름 피드백과 독립적인 상태 표시. 별도 상태 설정이 없는 기본 슬라이더도 지원한다.
+        public static string StatusRing(JsonNode key)
+        {
+            var st = key["state"];
+            var a = key["action"];
+            bool muted = st.Str("source") switch
+            {
+                "outputMuted" or "micMuted" or "siteMuted" or "mvMuted" or "mvAllMuted" => IsOn(key),
+                "" or "none" => a.Str("type") switch
+                {
+                    "slider" when a.Str("target") == "mic" => Current.Bool("micMuted"),
+                    "slider" when a.Str("target") is "" or "output" => Current.Bool("outMuted"),
+                    "mic" => Current.Bool("micMuted"),
+                    "volume" when a.Str("mode") is "mute" or "muteOn" or "muteOff" => Current.Bool("outMuted"),
+                    _ => false
+                },
+                _ => false
+            };
+            if (muted) return st.Str("color") is { Length: > 0 } color ? color : "#9b2c2c";
+            if (Current["cur"]?[key.Str("id")] == null) return null;
+            return key.Str("deviceRingColor") is { Length: > 0 } rim ? rim : "#4da3ff";
+        }
+
         public static bool IsOff(JsonNode key) => Current["off"]?[key.Str("id")]?.GetValue<bool>() ?? false;
 
         // ---------- 앞에 있는 프로그램 (스마트 프로필) ----------

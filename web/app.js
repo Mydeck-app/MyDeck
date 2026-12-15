@@ -18,7 +18,8 @@ const PALETTE = ['#262626', '#3a3a3a', '#5c5c5c', '#d9d9d9', '#9b2c2c', '#a3532a
 const TEXT_PALETTE = ['#f0f0f0', '#151515', '#e89234', '#e8c547', '#7fd18b', '#6fb7e8', '#e88a8a', '#c9a3e8'];
 const MV_CMDS = [['focus', '이 칸 크게 보기 · 해제'], ['solo', '이 칸만 소리'], ['mute', '이 칸 음소거 전환'], ['vol', '이 칸 볼륨'],
   ['chat', '이 칸 채팅 보기'], ['ff', '이 칸 지연 줄이기'], ['reload', '이 칸 새로고침'], ['volAll', '모든 칸 볼륨'], ['muteAll', '전체 음소거 전환'],
-  ['chatPanel', '채팅 패널 열기 · 닫기'], ['sync', '전체 싱크'], ['unfocus', '크게 보기 해제'], ['full', '크게 보는 칸 전체화면 · 해제']];
+  ['chats', '채팅 모아보기 창'],
+  ['undo', '닫은 방송 복구'], ['chatPanel', '채팅 패널 열기 · 닫기'], ['sync', '전체 싱크'], ['unfocus', '크게 보기 해제'], ['full', '크게 보는 칸 전체화면 · 해제']];
 const RGB_COMMON = [['흰색', '#ffffff'], ['빨강', '#ff0000'], ['주황', '#ff6a00'], ['노랑', '#ffd000'], ['초록', '#00ff40'],
   ['하늘', '#00e0ff'], ['파랑', '#0040ff'], ['보라', '#8000ff'], ['분홍', '#ff3aa0']];
 const SITES = [['all', '모든 사이트'], ['chzzk', '치지직'], ['soop', '숲'], ['youtube', '유튜브']];
@@ -1371,9 +1372,17 @@ function keyHTML0(k, o = {}) {
     const cc = autoOn ? cellCol : () => '';
     return `<button class="${cls} ${D.cls} statk ${rows.length <= 3 ? 'rows3' : ''}" ${attrs0(k, o)} style="${vars}">${D.cls.includes('ko') ? '<span class="kbg"></span>' : ''}${fill}<span class="stats">${ttl ? `<em${cc([0.06, 0.94, 0.06, 0.18])}>${esc(ttl)}</em>` : ''}${rows.map(([n, v], i) => `<i${cc([0.06, 0.38, top + rh * i, top + rh * (i + 1)])}>${n}</i><b${cc([0.4, 0.94, top + rh * i, top + rh * (i + 1)])}>${esc(v)}</b>`).join('')}</span>${D.cls.includes('edge') ? '<span class="kfx"></span>' : ''}<span class="ring"></span></button>`;
   }
+  const source = k.state?.source;
+  const muteState = ['outputMuted','micMuted','siteMuted','mvMuted','mvAllMuted'].includes(source);
+  const a0 = k.action || {};
+  const muted = muteState ? L.on : !o.preview && (!source || source === 'none') && (
+    (a0.type === 'mic' || (isSlider(k) && a0.target === 'mic')) && S.state.micMuted ||
+    ((isSlider(k) && (!a0.target || a0.target === 'output')) ||
+      (a0.type === 'volume' && ['mute','muteOn','muteOff'].includes(a0.mode))) && S.state.outMuted);
   const current = o.preview ? o.devicePreview : S.state.cur?.[k.id];
+  const rim = muted ? hex6(k.state?.color, '#9b2c2c') : current ? hex6(k.deviceRingColor, '#4da3ff') : '';
   const run = (!o.preview && S.state.run?.[k.id] ? '<span class="run"></span>' : '') +
-    (current ? `<span class="curk" style="--device-ring:${hex6(k.deviceRingColor, '#4da3ff')}"></span>` : '');
+    (rim ? `<span class="curk" style="--device-ring:${rim}"></span>` : '');
   const attrs = attrs0(k, o);
   // 리퀴드: 가장자리가 버튼 주변 배경(.klq)과 안 그림(.ico)을 바깥쪽에서 끌어와 휘어 보여 줌 (lqPlace가 필터를 붙임) + 빛을 따라가는 반사
   const fxn = k.fx || '';
@@ -1544,6 +1553,57 @@ function bgSize(el, w = el.clientWidth + (el._ext?.l || 0) + (el._ext?.r || 0), 
 }
 /// soft: 상태(볼륨·켜짐 등)만 바뀌었을 때. 바뀐 버튼만 갈아 끼움
 /// (매번 전부 새로 그리면 GIF가 처음부터 다시 돌고, 흐림 효과를 폰이 전부 다시 계산해서 무거움)
+// PC 편집기가 유휴 상태이면 반복되는 GIF 미리보기만 정지한다.
+// 원본 img와 저장된 위치·확대율은 그대로 둬서 입력 즉시 재생한다.
+(() => {
+  if (!new URLSearchParams(location.search).has('editor')) return;
+  let sleeping = false, timer = 0, last = 0;
+  const frozen = new Map();
+  const freeze = img => {
+    if (!sleeping || !S.edit || !img.isConnected || !img.complete || !img.naturalWidth ||
+        !/\.gif(?:[?#]|$)/i.test(img.currentSrc || img.src) || frozen.has(img) ||
+        !img.matches('.ed .grid .key:not(.selk) .ico img, .ed .fxsq .ico img')) return;
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const c = document.createElement('canvas');
+    const ratio = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight),
+      devicePixelRatio * Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight));
+    c.width = Math.max(1, Math.round(img.naturalWidth * ratio));
+    c.height = Math.max(1, Math.round(img.naturalHeight * ratio));
+    c.className = 'idle-still';
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    try { ctx.drawImage(img, 0, 0, c.width, c.height); } catch { return; }
+    img.after(c);
+    img.classList.add('idle-source');
+    frozen.set(img, c);
+  };
+  function rest() {
+    if (performance.now() - last < 6000) {
+      timer = setTimeout(rest, 6000 - (performance.now() - last) + 1); return;
+    }
+    timer = 0; sleeping = true;
+    document.querySelectorAll('.ed .ico img').forEach(freeze);
+  }
+  function wake() {
+    last = performance.now();
+    if (sleeping) {
+      sleeping = false;
+      for (const [img, c] of frozen) { img.classList.remove('idle-source'); c.remove(); }
+      frozen.clear();
+    }
+    if (!timer) timer = setTimeout(rest, 6000);
+  }
+  document.addEventListener('load', e => {
+    if (!sleeping || e.target.tagName !== 'IMG') return;
+    for (const [img] of frozen) if (!img.isConnected) frozen.delete(img);
+    freeze(e.target);
+  }, true);
+  for (const name of ['pointermove','pointerdown','keydown','wheel','focus'])
+    window.addEventListener(name, wake, { capture: true, passive: true });
+  wake();
+})();
+
 function renderGrid({ soft = false } = {}) {
   const grid = $('.grid');
   if (!grid || !S.cfg) return;
@@ -2401,8 +2461,11 @@ function bindSwipe(area) {
   area.addEventListener('touchend', e => { if (t && !t.mouse) end(e); });
   area.addEventListener('touchcancel', e => { if (t && !t.mouse) end(e); });
   area.addEventListener('wheel', e => {
-    if (area.matches('.canvas') && area.closest('.ed-narrow, body.touch')) return;
-    if (e.target.closest('.key.slider')) return; if (Math.abs(e.deltaY) < 20) return; e.preventDefault();
+    if (e.defaultPrevented || e.ctrlKey || S.bgAdj) return;
+    if (area.matches('.canvas') && area.closest('.ed-narrow, body.touch') && !e.target.closest('.grid')) return;
+    if (!S.edit && e.target.closest('.key.slider')) return;
+    if (Math.abs(e.deltaY) < 20 && !(e.deltaMode && e.deltaY)) return;
+    e.preventDefault();
     const d = e.deltaY > 0 ? 1 : -1, before = pagesInfo().cur;
     flipSub(d);
     const info = pagesInfo();
@@ -4237,6 +4300,12 @@ function applyPreset(profile, id) {
     if (value === undefined) delete decor[f]; else decor[f] = value;
   }
 }
+function effectSample(k, decor) {
+  const view = k && look(k, k === selKey() ? S.stateTab === 2 : undefined);
+  return { ...decor, id:'sample', icon:view?.icon || 'star', image:view?.image || '',
+    color:view?.color ?? '#294da8', imageFit:k?.imageFit, imageZoom:k?.imageZoom,
+    imageX:k?.imageX, imageY:k?.imageY, iconColor:k?.iconColor, bgOpacity:k?.bgOpacity };
+}
 function effectTiles(k, attr, cur) {
   return FX_LIST.map(([id, name]) => {
     const pk = { ...k, ...FX_PRESET[id], label: '', hideLabel: true };
@@ -4249,7 +4318,7 @@ function fxPanel(k) {
   const rng = (p, t, min, max, val, unit = '') => `<div><span class="lab">${t} <span id="v-${p}">${val}${unit}</span></span><input type="range" min="${min}" max="${max}" step="1" data-p="${p}" data-num data-unit="${unit}" value="${val}"></div>`;
   const cur = k.fx === 'shine' ? 'soft' : k.fx || '';
   const glow = cur === 'glow' || cur === 'neon', bw = +k.border || 0;
-  return `<div class="row fxrow"><div class="fxs">${effectTiles(k, 'data-fx', cur)}</div></div>
+  return `<div class="row fxrow"><div class="fxs">${effectTiles(effectSample(k, k), 'data-fx', cur)}</div></div>
     <div class="fxgrid">
       ${cur === 'liquid'   // 리퀴드는 흐림·그림자 대신 유리 모양 (시안과 같은 세 값)
         ? rng('lqBev', '두께', 8, 40, k.lqBev ?? Math.round(LQ_BEV * 100)) + rng('lqStr', '휘는 세기', 0, 200, k.lqStr ?? Math.round(LQ_STR * 100)) + rng('lqLit', '테두리 빛', 0, 100, k.lqLit ?? Math.round(LQ_LIT * 100)) + rng('lqBlur', '흐림', 0, 40, k.lqBlur ?? 0)
@@ -4432,7 +4501,7 @@ function drawInspector(keepScroll) {
       box.innerHTML = '';
       if (S.studioLayout) {
         const sample = k || keyEntries(contOf()).map(([,v]) => v).find(v => v.image || v.icon);
-        const seed = { id:'sample', icon:sample?.icon || 'star', image:sample?.image || '', color:sample?.color || '#294da8', ...prof().decor };
+        const seed = effectSample(sample, prof().decor);
         const cur = seed.fx === 'shine' ? 'soft' : seed.fx || '';
         const back = k ? `<div class="property-head"><button class="return-lib" data-resume>${svg('arrow-left')}버튼 편집으로</button>
           <b class="key-type">${esc(keyName(k))}</b></div>` : '';
@@ -5130,7 +5199,7 @@ function cfgBody(tab) {
   if (tab === 'look') {
     // 효과: 이 프로필의 모든 버튼 (버튼 편집의 '효과 · 모든 버튼'과 같은 값)
     const dc = p.decor || {}, cur = dc.fx === 'shine' ? 'soft' : dc.fx || '';
-    const fx = effectTiles({ id: 'cfx', icon: 'star', color: '#2b4bd6', ...dc }, 'data-cfx', cur);
+    const fx = effectTiles(effectSample(selKey(), dc), 'data-cfx', cur);
     return sec('글자',
         row('글꼴', `<select class="inp" id="c-font"><option value="">기본</option>${s.font ? `<option value="${esc(s.font)}" selected>${esc(s.font)}</option>` : ''}</select>`) +
         row('크기', rng('c-fs', 60, 160, 1, +s.fontSize || 100, '%')) +

@@ -67,6 +67,11 @@ svg.i { display: block; fill: none; stroke: currentColor; stroke-linecap: round;
 .key.nolabel .ico, .key[class*="lp-"] .ico { --s: 50%; }
 .key .ico svg, .key .ico img { width: 100%; height: 100%; object-fit: contain; }
 .key .ico img { opacity: var(--io, 1); }
+.ed .key .ico img.idle-source { display: none !important; }
+.ed .key .ico canvas.idle-still { width:100%; height:100%; object-fit:contain; opacity:var(--io,1);
+  transform:translate(var(--ix,0%),var(--iy,0%)) scale(var(--iz,1)); }
+.ed .key.cover .ico canvas.idle-still { object-fit:cover; transform:scale(var(--iz,1));
+  object-position:calc(50% + var(--ixn,0) * var(--tile,90px) / 100 / var(--iz,1)) calc(50% + var(--iyn,0) * var(--tile,90px) / 100 / var(--iz,1)); }
 .key.img .ico { --s: 48%; }
 .key.img.nolabel .ico, .key.img[class*="lp-"] .ico { --s: 68%; }
 .key.cover .ico { position: absolute; inset: 0; width: 100%; height: 100%; }

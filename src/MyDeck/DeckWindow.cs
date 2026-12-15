@@ -1216,6 +1216,8 @@ namespace MyDeck
         /// 옮기기 중: 모든 버튼이 조금 작아짐(+ 자리 비켜 주기 이동). 끝나면 원래대로
         void ApplyWiggle(Key only = null)
         {
+            if (only == null)
+                foreach (var slot in _slots.OfType<EmptySlot>()) slot.ShowGuide(_arrange);
             foreach (var k in _slots.OfType<Key>())
             {
                 if (k == _arrKey || (only != null && k != only)) continue;
@@ -2110,12 +2112,6 @@ namespace MyDeck
         {
             if (Topmost || _src == null) return;
             var me = _src.Handle;
-            if (App.ActiveEditor is var editor && editor != IntPtr.Zero)
-            {
-                StopGuard();
-                SetWindowPos(me, editor, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                return;
-            }
             SetWindowPos(me, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // HWND_TOPMOST
             SetWindowPos(me, new IntPtr(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // HWND_NOTOPMOST
         }
@@ -2136,6 +2132,12 @@ namespace MyDeck
             var root = GetAncestor(WindowFromPoint(pt), 2);   // GA_ROOT
             if (root == me) { BringUp(); return; }
             if (root == IntPtr.Zero) return;
+            if (root == App.ActiveEditor)
+            {
+                StopGuard();
+                SetWindowPos(root, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                return;
+            }
             GetWindowThreadProcessId(root, out var pid);
             if (pid == (uint)Environment.ProcessId) return;   // 내 프로그램의 메뉴·편집 창
             if ((GetWindowLong(root, GWL_EXSTYLE) & 0x8) != 0) return;   // 작업 표시줄 같은 항상 위 창 (그 밑에 넣으면 버튼판도 항상 위가 돼 버림)
@@ -2290,6 +2292,15 @@ namespace MyDeck
             readonly int _pos;
 
             public int Pos => _pos;
+            public void ShowGuide(bool show)
+            {
+                Child = show ? new System.Windows.Shapes.Rectangle
+                {
+                    Margin = new Thickness(2), RadiusX = CornerRadius.TopLeft, RadiusY = CornerRadius.TopLeft,
+                    Stroke = Brushes.White, StrokeThickness = 1.6, StrokeDashArray = new DoubleCollection { 3, 2 },
+                    Fill = new SolidColorBrush(Color.FromArgb(75, 0, 0, 0)), Opacity = 0.85, IsHitTestVisible = false
+                } : null;
+            }
             public EmptySlot(DeckWindow w, int pos, bool hidden)
             {
                 _w = w; _pos = pos;
@@ -2839,7 +2850,7 @@ namespace MyDeck
             string StateSig()
             {
                 var r = Resolve();
-                return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}";
+                return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.StatusRing(Data)}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}";
             }
             string _stSig;
 
@@ -2895,8 +2906,8 @@ namespace MyDeck
                 Opacity = off ? 0.32 : 1;
                 Cursor = off ? Cursors.Arrow : IsSlider ? Cursors.SizeNS : Cursors.Hand;
                 _runDot.Visibility = State.Current["run"]?[b.Str("id")] != null ? Visibility.Visible : Visibility.Collapsed;
-                bool curDev = State.Current["cur"]?[b.Str("id")] != null;   // 지금 쓰는 출력 · 입력 장치
-                if (curDev) { _edge.BorderBrush = HexOr(b.Str("deviceRingColor"), Hex("#4da3ff")); _edge.BorderThickness = new Thickness(2.5); }
+                var ring = State.StatusRing(b);
+                if (ring != null) { _edge.BorderBrush = Hex(ring); _edge.BorderThickness = new Thickness(2.5); _edge.Opacity = 1; }
 
                 if (IsSlider)
                 {

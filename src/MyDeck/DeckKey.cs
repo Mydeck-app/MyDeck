@@ -43,7 +43,7 @@ namespace MyDeck
         public override int Pos => _pos;
         public override void Draw(DeckForm w, ID2D1DeviceContext ctx, Vector2 p, DeckForm.BgRef bg, double now, float extraOpacity = 1)
         {
-            if (Hidden) return;
+            if (Hidden || w.Arranging) return;
             float s = (float)Size, r = (float)Math.Clamp(Size * 0.1, 4, 12);
             ctx.Transform = Xf(p, now) * w.Base;
             var b = w.Solid(Gpu.C("#1b1b1b")); b.Opacity = Opacity * extraOpacity;
@@ -126,7 +126,7 @@ namespace MyDeck
         string StateSig()
         {
             var r = Resolve();
-            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.Current["cur"]?[Data.Str("id")] != null}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}|{Labels.ClockSig(A)}";
+            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.StatusRing(Data)}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}|{Labels.ClockSig(A)}";
         }
         string _stSig;
         double _builtSize = -1;
@@ -143,8 +143,8 @@ namespace MyDeck
         static bool Light(WM.Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255 > 0.62;
 
         // ---------- 만들어 둔 모양 ----------
-        Color4 _deviceRing;
-        bool _off, _transparent, _cover, _liquid, _neon, _frost, _runDot, _curDev;
+        Color4 _statusRingColor;
+        bool _off, _transparent, _cover, _liquid, _neon, _frost, _runDot, _hasStatusRing;
         // 37번 새 효과: 리빌·토널·앰비언트 (리퀴드는 _liquid), 빛 따라가기·누른 자리
         bool _reveal, _tonal, _amb;
         float _imgOp = 1;
@@ -275,10 +275,10 @@ namespace MyDeck
             var bg = ((WM.SolidColorBrush)DeckWindow.Hex(_transparent ? Defaults.KeyColor : color)).Color;
             _bgA = Math.Clamp(b.Int("bgOpacity", 100), 0, 100) / 100.0;
             _runDot = State.Current["run"]?[b.Str("id")] != null;
-            _deviceRing = Gpu.C(string.IsNullOrEmpty(b.Str("deviceRingColor")) ? "#4da3ff" : b.Str("deviceRingColor"));
-            _curDev = State.Current["cur"]?[b.Str("id")] != null;   // 지금 쓰는 출력 · 입력 장치
+            var ring = State.StatusRing(b);
+            _hasStatusRing = ring != null;
+            if (_hasStatusRing) _statusRingColor = Gpu.C(ring);
 
-            // ---- 꾸미기 ----
             string fx = b.Str("fx"); if (fx == "shine") fx = "soft";   // 반짝임은 없앰 → 부드러움으로
             _liquid = fx == "liquid";
             // 리퀴드 유리 모양 (편집 화면 효과 칸의 두께·휘는 세기·테두리 빛, 기본은 시안에서 맞춘 값)
@@ -1067,6 +1067,13 @@ namespace MyDeck
         public double BusyAt;
         public float CarryHide = 1;   // 들고 다니는 동안 원래 자리 숨김
         readonly AnimVal _ring = new(0);
+        // 리퀴드의 유리와 그림자는 기존 셰이더 결과를 그대로 사용한다.
+        // 바뀌지 않는 글자·아이콘·테두리만 원래 픽셀 위치에서 한 번 합성한다.
+        internal bool CanCacheOverlay(double now) =>
+            _lqShReady && _lqSh?.Bmp != null && _clip != null && !Busy && _builtSize == Size &&
+            Scale.Get(now) == 1 && PressK(now) == 1 && Tx.Get(now) == 0 && Ty.Get(now) == 0 &&
+            _lightAt == null && _ring.Get(now) <= .001 && !_content.Exists(static c => c is ImgC { Anim: not null });
+
         Color4 _ringCol;
         Color4? _shade;
 
@@ -1088,7 +1095,7 @@ namespace MyDeck
             if (lqs)   // 리퀴드 셰이더 그림 (그림자 포함이라 키 밑 그림자는 안 그림)
             {
                 ctx.Transform = xb;
-                ctx.DrawBitmap(_lqSh.Bmp, new RectF(-_lqPadDip, -_lqPadDip, _lqDip, _lqDip), op, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
+                if (!w.BuildingOverlay) ctx.DrawBitmap(_lqSh.Bmp, new RectF(-_lqPadDip, -_lqPadDip, _lqDip, _lqDip), op, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
             }
             // 그림자 (키 밑)
             else if (_shadowBmp != null && _amb)
@@ -1109,6 +1116,7 @@ namespace MyDeck
                 ctx.Transform = Matrix3x2.CreateTranslation(-_shadowPad, -_shadowPad) * xb;
                 ctx.DrawBitmap(_shadowBmp, new RectF(0, 0, s + _shadowPad * 2, s + _shadowPad * 2), op, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
             }
+            if (lqs && w.DrawOverlay(this, p)) return;
             // 토널: 누르면 모서리가 잠깐 더 둥글어짐 (스프링처럼 넘쳤다 돌아옴)
             ID2D1Geometry morph = null;
             double pe = (now - _pressAt) / 420;
@@ -1177,9 +1185,9 @@ namespace MyDeck
             if (_runDot) ctx.FillEllipse(new Ellipse(new Vector2(s - s * 0.08f - 3.5f, s * 0.08f + 3.5f), 3.5f, 3.5f), w.Solid(Gpu.C("#3fbf6a")));
             DrawBox(ctx, _edge, rr, now);
             if (_shade is { } sh) ctx.FillRectangle(rect, w.Solid(sh));
-            if (_curDev)
+            if (_hasStatusRing)
             {
-                var cb = _deviceRing;
+                var cb = _statusRingColor;
                 for (int i = 0; i < 4; i++)
                 {
                     float ins = 1.25f + i * 2.2f; var gb = w.Solid(new Color4(cb.R, cb.G, cb.B, i == 0 ? 1f : 0.32f / i));
@@ -1330,9 +1338,9 @@ namespace MyDeck
                         }
                         src = a.frames[fi];
                     }
+                    if (_lqShReady && _lqSh?.Bmp != null && ReferenceEquals(i, _mainImg) && _cover) break;
                     var bmp = Gpu.Bmp(ctx, src);
-                    if (bmp == null) return;
-                    if (_lqShReady && _lqSh?.Bmp != null && ReferenceEquals(i, _mainImg) && _cover) break;   // 리퀴드 셰이더 그림에 이미 들어 있음
+                    if (bmp == null) return;   // 리퀴드 셰이더 그림에 이미 들어 있음
                     if (_lqImgReady && _lqImg != null && ReferenceEquals(i, _mainImg))   // 리퀴드: 가장자리가 휜 그림 (가운데는 그대로)
                     {
                         ctx.Transform = xf;

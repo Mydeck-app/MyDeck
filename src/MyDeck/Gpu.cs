@@ -22,7 +22,7 @@ namespace MyDeck
         public static ID2D1Factory1 D2F;
         public static ID2D1Device D2Dev;
         public static IDWriteFactory DW;
-        public static ID2D1StrokeStyle RoundStroke;
+        public static ID2D1StrokeStyle RoundStroke, SlotDash;
         static IDXGIDevice _dxgiDev;
 
         public static void Init()
@@ -36,6 +36,7 @@ namespace MyDeck
             D2F = D2D1.D2D1CreateFactory<ID2D1Factory1>(Vortice.Direct2D1.FactoryType.SingleThreaded);
             D2Dev = D2F.CreateDevice(_dxgiDev);
             DW = DWrite.DWriteCreateFactory<IDWriteFactory>();
+            SlotDash = D2F.CreateStrokeStyle(new StrokeStyleProperties { DashStyle = Vortice.Direct2D1.DashStyle.Dash, DashCap = CapStyle.Round, MiterLimit = 10 });
             RoundStroke = D2F.CreateStrokeStyle(new StrokeStyleProperties { StartCap = CapStyle.Round, EndCap = CapStyle.Round, DashCap = CapStyle.Round, LineJoin = LineJoin.Round, MiterLimit = 10 });
         }
 
