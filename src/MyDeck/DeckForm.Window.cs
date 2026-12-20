@@ -380,6 +380,7 @@ namespace MyDeck
                 case 0x00A5:   // WM_NCRBUTTONUP: 시스템 메뉴 안 띄움
                 case 0x007B:   // WM_CONTEXTMENU
                     m.Result = IntPtr.Zero; return;
+                case 0x0200: case 0x0201: _mkLeft = ((long)m.WParam & 1) != 0; break;   // WM_MOUSEMOVE, WM_LBUTTONDOWN
                 case 0x0021:   // WM_MOUSEACTIVATE: 포커스는 안 가져감 (단축키가 쓰던 창으로 가게)
                     SetDeckActive(true);
                     if (!_topmost) { BringUp(); StartGuard(); }

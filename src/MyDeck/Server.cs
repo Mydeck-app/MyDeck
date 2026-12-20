@@ -19,7 +19,8 @@ namespace MyDeck
     class Server
     {
         public static Server I;
-        static readonly System.Net.Http.HttpClient _web = new() { Timeout = TimeSpan.FromSeconds(10) };
+        // 웹페이지 그림 받기: 공개 주소로만 (로그인한 기기가 PC를 거쳐 공유기 관리 화면 같은 집 안 주소를 열 수 없게)
+        static readonly System.Net.Http.HttpClient _web = SiteIcon.PublicClient(TimeSpan.FromSeconds(10));
         public int Port { get; private set; }
         public bool LanEnabled { get; private set; }
         public string StartError { get; private set; }
@@ -85,6 +86,9 @@ namespace MyDeck
                 Log.Write($"LAN 접속 불가 (폰 연결 설정 필요): {e.Message}");
             }
             Log.Write($"서버 시작 :{Port} lan={LanEnabled}");
+            // 요청이 한꺼번에 와도 일꾼이 모자라 기다리지 않게 (실시간 연결은 따로 돌지만, 켜질 때 폰 · 확장이 몰림)
+            ThreadPool.GetMinThreads(out var wMin, out var ioMin);
+            ThreadPool.SetMinThreads(Math.Max(wMin, 32), ioMin);
             BigCursor.Startup();   // 트랙패드 큰 커서가 남아 있으면 되돌림
             new Thread(Loop) { IsBackground = true, Name = "http" }.Start();
         }
@@ -146,7 +150,7 @@ namespace MyDeck
             return b[0] == 100 && b[1] >= 64 && b[1] <= 127;
         }
 
-        static bool IsPrivate(IPAddress ip)
+        internal static bool IsPrivate(IPAddress ip)
         {
             if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
             if (IPAddress.IsLoopback(ip)) return true;
@@ -195,7 +199,7 @@ namespace MyDeck
             {
                 var o = rq.Headers["Origin"] ?? "";
                 if (!r.Local || !rq.IsWebSocketRequest || (o != "" && !o.StartsWith("chrome-extension://"))) { Send(ctx, 403, new JsonObject { ["error"] = "forbidden" }); return; }
-                Site.Accept(ctx).GetAwaiter().GetResult();
+                _ = Site.Accept(ctx);   // 비동기로: 연결이 붙어 있는 동안 일꾼을 붙잡지 않음
                 return;
             }
 
@@ -206,7 +210,7 @@ namespace MyDeck
                 var hn = r.Funnel ? rq.Headers["X-Forwarded-Host"] ?? "" : rq.UserHostName;
                 bool ok = o != null && Uri.TryCreate(o, UriKind.Absolute, out var pu) && string.Equals(pu.Authority, hn, StringComparison.OrdinalIgnoreCase);
                 if (!rq.IsWebSocketRequest || !r.Authed || !ok) { Send(ctx, 403, new JsonObject { ["error"] = "forbidden" }); return; }
-                Pad.Accept(ctx).GetAwaiter().GetResult();
+                _ = Pad.Accept(ctx);   // 비동기로: 연결이 붙어 있는 동안 일꾼을 붙잡지 않음
                 return;
             }
 
@@ -222,7 +226,11 @@ namespace MyDeck
                 try
                 {
                     if (rq.ContentLength64 > 96 * 1024 * 1024) throw new Exception("크기 초과");
-                    using var sr = new StreamReader(rq.InputStream, Encoding.UTF8);
+                    // 폰이 큰 설정을 gzip으로 줄여 보낼 수 있음 (LTE에서 180KB → 20KB 안팎)
+                    Stream input = rq.InputStream;
+                    if (string.Equals(rq.Headers["Content-Encoding"], "gzip", StringComparison.OrdinalIgnoreCase))
+                        input = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress);
+                    using var sr = new StreamReader(new Limited(input, 96L * 1024 * 1024), Encoding.UTF8);
                     var txt = sr.ReadToEnd();
                     body = string.IsNullOrWhiteSpace(txt) ? new JsonObject() : (JsonNode.Parse(txt) as JsonObject ?? new JsonObject());
                 }
@@ -233,7 +241,7 @@ namespace MyDeck
             Get(r);
         }
 
-        static bool HostOk(string host)
+        internal static bool HostOk(string host)
         {
             if (string.IsNullOrEmpty(host)) return false;
             var h = host.ToLowerInvariant();
@@ -324,7 +332,7 @@ namespace MyDeck
                     return;
                 case "/api/events":
                     if (!r.Authed) { Send(ctx, 401, new JsonObject { ["error"] = "pin" }); return; }
-                    Events(r);
+                    Long(() => Events(r));
                     return;
                 case "/api/rgb":   // 조명: 쓸 수 있는지, 프로필 목록, 최근 색
                     if (!r.Authed) { Send(ctx, 401, new JsonObject { ["error"] = "pin" }); return; }
@@ -343,7 +351,7 @@ namespace MyDeck
             if (r.Path.StartsWith("/icons/"))
             {
                 var name = r.Path.Substring(7);
-                if (!Regex.IsMatch(name, @"^[0-9a-f]{32}\.(png|jpg|gif|webp|svg)$")) { Send(ctx, 404, new JsonObject { ["error"] = "not found" }); return; }
+                if (!Regex.IsMatch(name, @"^(mv-)?[0-9a-f]{32}\.(png|jpg|gif|webp|svg)$")) { Send(ctx, 404, new JsonObject { ["error"] = "not found" }); return; }
                 SendFile(ctx, Path.Combine(Paths.Icons, name), true);
                 return;
             }
@@ -355,7 +363,8 @@ namespace MyDeck
 
         static JsonArray DeviceNames(bool capture)
         {
-            try { return new JsonArray(Audio.List(capture).Select(d => (JsonNode)d.Name).ToArray()); }
+            // 이름이 완전히 같은 장치가 둘이면 두 번째부터는 고유 번호로 (이름으로는 못 고름)
+            try { var seen = new HashSet<string>(); return new JsonArray(Audio.List(capture).Select(d => (JsonNode)(seen.Add(d.Name) ? d.Name : d.Id)).ToArray()); }
             catch { return new JsonArray(); }
         }
 
@@ -530,7 +539,8 @@ namespace MyDeck
                     else MyDeck.Funnel.On = body.Bool("on");
                     Send(ctx, 200, MyDeck.Funnel.Info());
                     return;
-                case "/api/inputhelper":   // 관리자 창 입력 켜기: 입력 도우미 등록 (PC 화면에 UAC 창)
+                case "/api/inputhelper":   // 관리자 창 입력 켜기: 입력 도우미 등록 (PC 화면에 UAC 창, PC에서만)
+                    if (!r.Local) { Send(ctx, 403, new JsonObject { ["error"] = "PC에서만 가능" }); return; }
                     Log.Write("입력 도우미 켜기 요청");
                     Send(ctx, 200, new JsonObject { ["ok"] = InputHelper.StartSetup() });
                     return;
@@ -576,6 +586,9 @@ namespace MyDeck
             Log.Write($"PIN 틀림 {r.Ip} ({count})");
             Send(r.Ctx, 403, new JsonObject { ["error"] = "PIN 오류" });
         }
+
+        /// 오래 붙어 있는 실시간 알림 연결은 따로 된 스레드에서 (공용 일꾼을 붙잡고 있으면 다른 요청이 밀림)
+        static void Long(Action a) => new Thread(() => { try { a(); } catch { } }) { IsBackground = true, Name = "sse" }.Start();
 
         // ---------------- 실시간 알림 (SSE) ----------------
         void Events(Req r)
@@ -632,7 +645,7 @@ namespace MyDeck
                 resp.Close();
                 return;
             }
-            if (r.Method == "GET" && r.Path == "/api/mv/events") { MvEvents(r); return; }
+            if (r.Method == "GET" && r.Path == "/api/mv/events") { Long(() => MvEvents(r)); return; }
             if (r.Method == "POST" && (r.Path == "/api/mv/state" || r.Path == "/api/mv/bye"))
             {
                 if (req.Headers["X-Deck"] != "1") { Send(ctx, 403, new JsonObject { ["error"] = "forbidden" }); return; }
@@ -689,6 +702,33 @@ namespace MyDeck
             }
         }
 
+        /// 풀었을 때 너무 커지는 압축 요청 막기 (max 바이트까지만 읽음)
+        sealed class Limited : Stream
+        {
+            readonly Stream _s; long _left;
+            public Limited(Stream s, long max) { _s = s; _left = max; }
+            public override int Read(byte[] b, int o, int c)
+            {
+                int n = _s.Read(b, o, (int)Math.Min(c, _left + 1));
+                _left -= n;
+                if (_left < 0) throw new Exception("크기 초과");
+                return n;
+            }
+            public override bool CanRead => true; public override bool CanSeek => false; public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException(); public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { } public override long Seek(long o, SeekOrigin s) => throw new NotSupportedException();
+            public override void SetLength(long v) => throw new NotSupportedException(); public override void Write(byte[] b, int o, int c) => throw new NotSupportedException();
+            protected override void Dispose(bool d) { if (d) _s.Dispose(); base.Dispose(d); }
+        }
+
+        static bool AcceptsGzip(HttpListenerContext ctx) => (ctx.Request.Headers["Accept-Encoding"] ?? "").Contains("gzip", StringComparison.OrdinalIgnoreCase);
+        static byte[] Gzip(byte[] b, System.IO.Compression.CompressionLevel level = System.IO.Compression.CompressionLevel.Fastest)
+        {
+            using var ms = new MemoryStream();
+            using (var gz = new System.IO.Compression.GZipStream(ms, level, true)) gz.Write(b, 0, b.Length);
+            return ms.ToArray();
+        }
+
         // ---------------- 응답 ----------------
         static void Send(HttpListenerContext ctx, int code, JsonNode body)
         {
@@ -698,6 +738,8 @@ namespace MyDeck
             resp.ContentType = "application/json; charset=utf-8";
             resp.Headers["Cache-Control"] = "no-cache";
             resp.Headers["X-Content-Type-Options"] = "nosniff";
+            // 큰 응답(설정 전체 등)은 줄여서: 폰 브라우저가 알아서 풂
+            if (bytes.Length > 4096 && AcceptsGzip(ctx)) { bytes = Gzip(bytes); resp.Headers["Content-Encoding"] = "gzip"; resp.Headers["Vary"] = "Accept-Encoding"; }
             resp.ContentLength64 = bytes.Length;
             resp.OutputStream.Write(bytes, 0, bytes.Length);
             resp.Close();
@@ -710,17 +752,32 @@ namespace MyDeck
             [".jpg"] = "image/jpeg", [".gif"] = "image/gif", [".webp"] = "image/webp", [".svg"] = "image/svg+xml", [".ico"] = "image/x-icon",
         };
 
+        // 줄인 화면 파일 (app.js 380KB → 90KB 안팎). 파일이 바뀌면(크기 · 시각) 새로
+        static readonly ConcurrentDictionary<string, (string tag, byte[] gz)> _gz = new();
+        static readonly HashSet<string> Texty = new() { ".html", ".js", ".css", ".md", ".json", ".webmanifest", ".svg" };
+
         static void SendFile(HttpListenerContext ctx, string path, bool cache)
         {
-            if (!File.Exists(path)) { Send(ctx, 404, new JsonObject { ["error"] = "not found" }); return; }
-            var bytes = File.ReadAllBytes(path);
+            var fi = new FileInfo(path);
+            if (!fi.Exists) { Send(ctx, 404, new JsonObject { ["error"] = "not found" }); return; }
             var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
             var resp = ctx.Response;
-            resp.StatusCode = 200;
-            resp.ContentType = Mime.GetValueOrDefault(ext, "application/octet-stream");
+            // 바뀌지 않았으면 내용 없이 304 (폰이 열 때마다 화면 파일 전체를 다시 받지 않게)
+            var tag = $"\"{fi.Length:x}-{fi.LastWriteTimeUtc.Ticks:x}\"";
+            resp.Headers["ETag"] = tag;
             resp.Headers["Cache-Control"] = cache ? "public, max-age=31536000, immutable" : "no-cache";
             resp.Headers["X-Content-Type-Options"] = "nosniff";
+            if (ctx.Request.Headers["If-None-Match"] == tag) { resp.StatusCode = 304; resp.Close(); return; }
+            var bytes = File.ReadAllBytes(path);
+            resp.StatusCode = 200;
+            resp.ContentType = Mime.GetValueOrDefault(ext, "application/octet-stream");
             if (ext == ".svg") resp.Headers["Content-Security-Policy"] = "script-src 'none'";
+            if (Texty.Contains(ext) && bytes.Length > 1024 && AcceptsGzip(ctx))
+            {
+                if (!_gz.TryGetValue(path, out var z) || z.tag != tag) { z = (tag, Gzip(bytes, System.IO.Compression.CompressionLevel.SmallestSize)); _gz[path] = z; }
+                bytes = z.gz;
+                resp.Headers["Content-Encoding"] = "gzip"; resp.Headers["Vary"] = "Accept-Encoding";
+            }
             resp.ContentLength64 = bytes.Length;
             resp.OutputStream.Write(bytes, 0, bytes.Length);
             resp.Close();

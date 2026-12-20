@@ -46,10 +46,15 @@ namespace MyDeck
                 int slot = t.Int("slot");
                 var name = t.Str("name").Trim();
                 bool off = t.Str("live") == "CLOSE";
-                items.Add(Item("__mv" + slot, name != "" ? name : $"{slot}번 칸", off ? "moon" : "", off ? "#1c1c1c" : Defaults.KeyColor,
+                var it = Item("__mv" + slot, name != "" ? name : $"{slot}번 칸", off ? "moon" : "", off ? "#1c1c1c" : Defaults.KeyColor,
                     new JsonObject { ["type"] = "mv", ["cmd"] = "focus", ["slot"] = slot },
                     new JsonObject { ["source"] = "mvFocus", ["color"] = "#2f6b4f", ["icon"] = "", ["label"] = "" },
-                    t.Bool("parked") ? -1 : t.Int("r", -1), t.Bool("parked") ? -1 : t.Int("c", -1)));
+                    t.Bool("parked") ? -1 : t.Int("r", -1), t.Bool("parked") ? -1 : t.Int("c", -1));
+                // 켜진 방송: 누르면 크게 보기, 위아래로 끌면 그 방송 볼륨
+                if (!off && !t.Bool("parked") && t.Int("vol", -1) >= 0) it["drag"] = new JsonObject { ["type"] = "slider", ["target"] = "mvTile", ["slot"] = slot };
+                // 뒤에 스트리머 그림. 꺼진 방송은 흐리게 깔고 달 모양을 위에
+                if (MvPic.Get(t.Str("img")) is { Length: > 0 } pic) { it["image"] = pic; it["imageFit"] = "cover"; it["over"] = off; }
+                items.Add(it);
             }
             return new JsonObject { ["cols"] = s.Int("cols"), ["rows"] = s.Int("rows"), ["items"] = items };
         }

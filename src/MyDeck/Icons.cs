@@ -32,17 +32,32 @@ namespace MyDeck
             catch (Exception e) { Log.Write("icons.json 읽기 실패: " + e.Message); }
         }
 
-        public static FrameworkElement Make(string name, Brush stroke, double size, double thickness = 2)
+        public static FrameworkElement Make(string name, Brush stroke, double size, double thickness = 2, bool norm = false)
         {
             if (string.IsNullOrEmpty(name) || !Map.TryGetValue(name, out var g)) return null;
             var path = new WPath
             {
-                Data = g, Stroke = stroke, StrokeThickness = thickness,
+                Data = g, Stroke = stroke, StrokeThickness = norm ? thickness / Norm(name).k : thickness,
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
             };
+            if (norm)
+            {
+                var (k, cx, cy) = Norm(name);
+                path.RenderTransform = new MatrixTransform(k, 0, 0, k, 12 - cx * k, 12 - cy * k);
+            }
             var canvas = new Canvas { Width = 24, Height = 24 };
             canvas.Children.Add(path);
             return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform };
+        }
+
+        static readonly Dictionary<string, (double k, double cx, double cy)> _norm = new(StringComparer.OrdinalIgnoreCase);
+        /// 버튼 아이콘을 같은 크기 · 한가운데로: 긴 변이 18이 되게 하는 배율(0.9~1.25)과 도형 가운데 (웹 keySvg와 같음)
+        internal static (double k, double cx, double cy) Norm(string name)
+        {
+            if (string.IsNullOrEmpty(name) || GeometryOf(name) is not { } g) return (1, 12, 12);
+            if (_norm.TryGetValue(name, out var n)) return n;
+            var b = g.Bounds;
+            return _norm[name] = b.IsEmpty ? (1, 12, 12) : (Math.Clamp(18 / Math.Max(1, Math.Max(b.Width, b.Height)), 0.9, 1.25), b.X + b.Width / 2, b.Y + b.Height / 2);
         }
 
         /// 아이콘 도형 (그래픽카드 버튼판용)
@@ -202,7 +217,7 @@ namespace MyDeck
                     v0 = Math.Max(0, ly - 0.14); v1 = Math.Min(1, ly + 0.14);
                 }
             }
-            else { v0 = 0.58; v1 = 0.90; }
+            else { v0 = 0.79; v1 = 0.95; }
             if (reg is { Length: 4 }) { u0 = reg[0]; u1 = reg[1]; v0 = reg[2]; v1 = reg[3]; }
 
             double bgFitW = 1, bgFitH = 1, bgOffX = 0, bgOffY = 0;

@@ -625,7 +625,7 @@ namespace MyDeck
         Vector2 CellPos(int i) => new(_area.X + _gridX + (float)((i % Cols) * _step), _area.Y + _gridY + (float)((i / Cols) * _step));
 
         // ---------- 위 막대 ----------
-        sealed class BarItem { public RectF R; public string Text; public bool Strong; public Action Click; public string Tip; }
+        sealed class BarItem { public RectF R; public string Text; public bool Strong; public Action Click; public string Tip; public bool Page, Dim; }   // Page: 페이지 넘기기 (크고 밝게)
         readonly List<BarItem> _barItems = new();
         string _barSig;
         BarItem _barHover, _barDown;
@@ -682,14 +682,21 @@ namespace MyDeck
             else
             {
                 string name = prof.Str("name", "프로필");
-                float pageWidth = pc > 1 ? Gpu.TextWidth($"‹{cur+1}/{pc}›", fmtN) + 40 : 0;
+                const float arrowW = 32;
+                float numW = pc > 1 ? Gpu.TextWidth($"{cur+1}/{pc}", fmtS) + 12 : 0;
+                float pageWidth = pc > 1 ? arrowW * 2 + numW : 0;
                 bool pagesFit = pc > 1 && limit - x > pageWidth + 35;
                 Add(name + " ▾", true, ProfileMenu, name + " · 프로필 전환", pagesFit ? pageWidth : 0);
                 if (pagesFit)
                 {
-                    Add("‹", false, () => Flip(-1), "이전 페이지");
-                    Add($"{cur+1}/{pc}", false);
-                    Add("›", false, () => Flip(1), "다음 페이지");
+                    void Page(string text, float w, bool dim, Action click, string tip)
+                    {
+                        _barItems.Add(new BarItem { R = new RectF(x, Border, w, BarH), Text = text, Strong = true, Click = click, Tip = tip, Page = true, Dim = dim });
+                        x += w;
+                    }
+                    Page("‹", arrowW, cur <= 0, () => Flip(-1), "이전 페이지");
+                    Page($"{cur+1}/{pc}", numW, false, () => Flip(cur < pc - 1 ? 1 : -cur), cur < pc - 1 ? "다음 페이지" : "첫 페이지");
+                    Page("›", arrowW, cur >= pc - 1, () => Flip(1), "다음 페이지");
                 }
                 foreach (var cr in crumbs) Add(cr, true);
             }

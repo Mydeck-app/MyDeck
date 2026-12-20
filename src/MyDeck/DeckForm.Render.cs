@@ -284,6 +284,7 @@ namespace MyDeck
             else foreach (var (s, p, bg) in list) s.Draw(this, _ctx, p, bg, now);
             list.Clear(); pre.Clear();
             if (ghost != null) ghost.Draw(this, _ctx, GhostPos(), bgMain, now, 0.92f);
+            DrawDrop();
             DrawDwell(now);
             DrawToast(now);
             _ctx.PopAxisAlignedClip();
@@ -383,14 +384,15 @@ namespace MyDeck
         {
             var fmtN = Gpu.Fmt(UiFont, 12, 400);
             var fmtS = Gpu.Fmt(UiFont, 12, 600);
+            var fmtA = Gpu.Fmt(UiFont, 20, 600);   // ‹ ›
             ID2D1SolidColorBrush B(Color4 c) { br.Color = c; br.Opacity = 1; return br; }
             foreach (var it in _barItems)
             {
                 if (it == _barHover && it.Click != null)
                     rt.FillRoundedRectangle(new RoundedRectangle(it.R, 6, 6), B(Gpu.C("#343940")));
-                using var l = Gpu.DW.CreateTextLayout(it.Text, it.Strong ? fmtS : fmtN, 10000, 100);
+                using var l = Gpu.DW.CreateTextLayout(it.Text, it.Page && it.Text.Length == 1 ? fmtA : it.Strong ? fmtS : fmtN, 10000, 100);
                 var m = l.Metrics;
-                rt.DrawTextLayout(new Vector2(it.R.X + Math.Max(0, (it.R.Width - m.Width) / 2), it.R.Y + (BarH - m.Height) / 2), l, B(it.Text == "편집" ? CAccent : it.Strong ? CText : CDim));
+                rt.DrawTextLayout(new Vector2(it.R.X + Math.Max(0, (it.R.Width - m.Width) / 2), it.R.Y + (BarH - m.Height) / 2), l, B(it.Text == "편집" ? CAccent : it.Strong && !it.Dim ? CText : CDim));
             }
         }
 

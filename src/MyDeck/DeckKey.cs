@@ -80,6 +80,10 @@ namespace MyDeck
         // ---------- 상태에 따른 모양 ----------
         JsonNode A => Data["action"];
         bool IsSlider => A.Str("type") == "slider";
+        /// 위아래로 끌면 바뀌는 값: 슬라이더는 그 동작, 멀티뷰 방송 버튼은 그 칸 볼륨(drag). 없으면 null
+        JsonNode Lv => IsSlider ? A : Data["drag"];
+        /// 방송 버튼을 끄는 중 (잠깐 볼륨 버튼처럼 보임)
+        bool DragLv => !IsSlider && _localVol >= 0 && Lv != null;
 
         (bool on, bool off, string icon, string image, string color, string label) Resolve()
         {
@@ -95,9 +99,10 @@ namespace MyDeck
                 if (st.Str("color") != "") color = st.Str("color");
                 if (st.Str("label") != "") label = st.Str("label");
             }
-            if (!(on && st.Str("label") != "")) label = Labels.Auto(label, b);
+            if (!(on && st.Str("label") != "")) label = Labels.Auto(DevNames.Label(label, A), b);
             label = Labels.Fill(label, b, IsSlider ? CurVol : -1, _w.PageIndexLabel());
             if (IsSlider && (A.Str("target") == "brightness" || A.Str("target") == "contrast") && A.Str("monitor", "all") is "all" or "" && label != "" && !label.StartsWith("전체")) label = "전체 " + label;
+            if (DragLv) label = _localVol + "%";
             return (on, off, icon, image, color, label);
         }
 
@@ -106,27 +111,18 @@ namespace MyDeck
             // PC 상태 '출력 장치' · '입력 장치' 버튼: 맨 위 제목
             if (a.Str("type") == "stat" && a.Str("show") is "output" or "input") return a.Str("show") == "output" ? "출력 장치" : "입력 장치";
             // 컴퓨터 볼륨 · 마이크 볼륨: 지금 쓰는 출력 · 입력 장치 이름 (짧게)
-            if (a.Str("type") == "slider" && a.Str("target") is "" or "output") return DevShort(State.Current["output"]?.GetValue<string>());
-            if (a.Str("type") == "slider" && a.Str("target") == "mic") return DevShort(State.Current["input"]?.GetValue<string>());
+            if (a.Str("type") == "slider" && a.Str("target") is "" or "output") return DevNames.Current(false);
+            if (a.Str("type") == "slider" && a.Str("target") == "mic") return DevNames.Current(true);
             if (a.Str("type") != "slider" || (a.Str("target") != "brightness" && a.Str("target") != "contrast")) return "";
             var mon = a.Str("monitor", "all");
             if (mon == "all" || mon == "") return "";
             return State.Current["monNames"]?[mon]?.GetValue<string>() ?? "";
         }
 
-        /// "스피커(2- Razer BlackShark V2 Pro)" → "Razer BlackShark V2 Pro" (웹 devShort와 같게, 18자까지)
-        internal static string DevShort(string n)
-        {
-            n ??= "";
-            var m = System.Text.RegularExpressions.Regex.Match(n, @"\((?:\d+-\s*)?(.+)\)\s*$");
-            var s = m.Success ? m.Groups[1].Value : n;
-            return s.Length > 18 ? s.Substring(0, 18) : s;
-        }
-
         string StateSig()
         {
             var r = Resolve();
-            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.StatusRing(Data)}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}|{Labels.ClockSig(A)}";
+            return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.StatusRing(Data)}|{(IsSlider || DragLv ? CurVol : -1)}|{MonitorName(A)}|{Labels.Meter(Data)}|{Labels.ClockSig(A)}";
         }
         string _stSig;
         double _builtSize = -1;
@@ -196,7 +192,7 @@ namespace MyDeck
             public (List<WMI.BitmapSource> frames, List<TimeSpan> delays, TimeSpan total)? Anim;
             public RectF Dest; public RectF? SrcRel; public Matrix3x2 Xf = Matrix3x2.Identity;
         }
-        sealed class IconC : Content { public ID2D1Geometry Geo; public Color4 Color; public float Size; public Matrix3x2 Xf; }
+        sealed class IconC : Content { public ID2D1Geometry Geo; public Color4 Color; public float Size, Stroke = 1.8f; public Matrix3x2 Pre = Matrix3x2.Identity, Xf; }
         sealed class TextC : Content { public IDWriteTextLayout Layout; public Vector2 At; public Color4 Color; public Color4? Shadow; public Matrix3x2 Xf = Matrix3x2.Identity; }
 
         public override void Dispose()
@@ -440,9 +436,11 @@ namespace MyDeck
             // ---- 내용 ----
             double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
             double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
+            // 이미지를 뺀 버튼(imageFit만 남음): 크기·위치는 옛 이미지 것이라 아이콘엔 안 씀 (웹 picAdj와 같음)
+            if (image == "" && b.Str("imageFit") != "") { iz = 1; ix = iy = 0; }
             var file = image != "" ? Paths.IconFile(image) : null;
             if (file != null && file.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) file = null;
-            float imgOp = (float)_w.Op("image"), textOp = (float)_w.Op("text");
+            float imgOp = (float)(_w.Op("image") * (b.Bool("over") ? Labels.DimPic : 1)), textOp = (float)_w.Op("text");
             _imgOp = imgOp;
             var labelPos = b.Str("labelPos", "below");
             _cover = b.Str("imageFit") == "cover" && image != "";
@@ -486,7 +484,7 @@ namespace MyDeck
                 * Math.Clamp(g.Int("fontSize", 100), 60, 160) / 100.0;
             bool showLabel = _w.Cfg["settings"].Bool("showLabels", true) && !b.Bool("hideLabel") && label != "" && s >= 28;   // 아주 작은 버튼만 글씨 숨김 (40 → 28: 작게 줄인 버튼판에서 글씨가 사라지던 것)
             _autoBgSig = (_transparent || _bgA * _ko < 0.99) && bgRef.Src != null ? Backdrop(p, bgRef) : default;
-            if (IsSlider)
+            if (IsSlider || DragLv)
             {
                 // 게이지: 남은 위쪽을 어둡게 (0%면 전부 어둡고 100%면 그대로). 그림이 있든 없든 같은 모습
                 _fillH = 0;
@@ -622,8 +620,9 @@ namespace MyDeck
                 }
             }
 
-            bool stacked = showLabel && labelPos == "below" && !_cover;
-            double isz = stacked ? s * (hasMon ? 0.31 : 0.38) : s * (hasMon ? 0.42 : 0.5);
+            // 배치 규격(Labels)대로: 아이콘은 늘 같은 크기 · 같은 자리. 이름을 따로 옮긴 이미지 버튼과 꽉 채운 이미지는 예전 그대로
+            bool std = showLabel && !_cover && (imgC == null || labelPos == "below");
+            double isz = std ? s * Labels.IconSize : s * (hasMon ? 0.42 : 0.5);
             Content ic = null; double icH = 0;
             if (!_cover)
             {
@@ -631,7 +630,7 @@ namespace MyDeck
                 {
                     var c = imgC;
                     {
-                        double box = stacked ? s * (hasMon ? 0.38 : 0.46) : s * (hasMon ? 0.56 : 0.66);
+                        double box = std ? s * (hasMon ? 0.38 : 0.46) : s * (hasMon ? 0.56 : 0.66);
                         var src = c.Anim?.frames[0] ?? c.Still;
                         double sw = src?.PixelWidth ?? 1, shh = src?.PixelHeight ?? 1, k = Math.Min(box / sw, box / shh);
                         double dw = sw * k, dh = shh * k;
@@ -644,35 +643,27 @@ namespace MyDeck
                 if (ic == null)
                 {
                     var geo = Gpu.Icon(icon);
-                    if (geo != null) { ic = new IconC { Geo = geo, Color = iconCol, Size = (float)isz, Opacity = (float)_w.Op("icon"), Xf = Place(isz, iz, ix, iy) }; icH = isz; }
+                    if (geo != null) { ic = new IconC { Geo = geo, Color = iconCol, Size = (float)isz, Pre = NormXf(icon, out var nk), Stroke = 1.8f / nk, Opacity = (float)_w.Op("icon"), Xf = Place(isz, iz, ix, iy) }; icH = isz; }
                 }
+            }
+
+            // 꽉 찬 그림 위의 아이콘 (꺼진 방송의 달)
+            if (_cover && b.Bool("over") && Gpu.Icon(icon) is { } og)
+            {
+                double oz = s * Labels.IconSize;
+                Put(new IconC { Geo = og, Color = iconCol, Size = (float)oz, Pre = NormXf(icon, out var ok), Stroke = 1.8f / ok, Opacity = (float)_w.Op("icon"), Xf = Matrix3x2.Identity }, (s - oz) / 2, s * Labels.IconCenter(labelPos, lyPct) - oz / 2);
             }
 
             TextC MakeLabel(double maxW)
             {
-                float fs = (float)Math.Clamp(s * 0.14 * labelScale, 8, 30);
-                var (text, size) = FitLabel(label, family, weight, fs, (float)maxW);
-                var f = Gpu.Fmt(family, size, weight);
-                var l = Gpu.DW.CreateTextLayout(text, f, (float)maxW, (float)(s * 0.5 + size * 2));
+                float fs = (float)Math.Clamp(s * Labels.TextSize * labelScale, 8, 30);
+                var (text, size) = Labels.Fit(label, fs, maxW, (x, z) => Gpu.TextWidth(x, Gpu.Fmt(family, (float)z, weight)));
+                var l = Gpu.DW.CreateTextLayout(text, Gpu.Fmt(family, (float)size, weight), (float)maxW, (float)(s * 0.5 + size * 2));
                 l.TextAlignment = TextAlignment.Center;
-                if (size <= 8) { l.WordWrapping = WordWrapping.Character; l.MaxHeight = (float)(s * 0.5); }
                 return new TextC { Layout = l, Color = textCol, Shadow = textShadow, Opacity = textOp };
             }
 
-            float ox = 0;
-            if (stacked)
-            {
-                var t = MakeLabel(s - 8);
-                var m = t.Layout.Metrics;
-                double gapY = ic != null ? s * (hasMon ? 0.04 : 0.06) : 0;
-                double total = icH + gapY + m.Height;
-                double y0 = monTop + Math.Max(0, (s - monTop - total) / 2);
-                if (ic != null) Put(ic, (s - icH) / 2, y0);
-                t.At = new Vector2(4, (float)(y0 + icH + gapY));
-                _content.Add(t);
-                return;
-            }
-            if (ic != null) Put(ic, (s - icH) / 2, monTop + (s - monTop - icH) / 2);
+            if (ic != null) Put(ic, (s - icH) / 2, std ? s * Labels.IconCenter(labelPos, lyPct) - icH / 2 : monTop + (s - monTop - icH) / 2);
             if (showLabel)
             {
                 if (labelPos == "free")
@@ -687,12 +678,19 @@ namespace MyDeck
                 {
                     var t = MakeLabel(s - 8);
                     var m = t.Layout.Metrics;
-                    double y = labelPos == "top" ? monTop + s * 0.07 : labelPos == "middle" ? monTop + (s - monTop - m.Height) / 2 : s - s * 0.07 - m.Height;
+                    double y = labelPos == "top" ? monTop + s * 0.07 : labelPos == "middle" ? monTop + (s - monTop - m.Height) / 2
+                        : s * Labels.TextY + m.Height / Math.Max(1, m.LineCount) / 2 - m.Height;   // 마지막 줄 가운데가 TextY 높이에
                     t.At = new Vector2(4, (float)y);
                     _content.Add(t);
                 }
             }
-            _ = ox;
+        }
+
+        /// 아이콘을 같은 크기 · 한가운데로 (Icons.Norm)
+        static Matrix3x2 NormXf(string icon, out float k)
+        {
+            var (kk, cx, cy) = Icons.Norm(icon); k = (float)kk;
+            return new Matrix3x2(k, 0, 0, k, 12 - (float)cx * k, 12 - (float)cy * k);
         }
 
         void Put(Content c, double x, double y)
@@ -743,31 +741,6 @@ namespace MyDeck
                 l.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, sign);
             }
             catch { }
-        }
-
-        /// 한글은 띄어쓰기에서만 줄을 바꾸고, 한 단어가 칸보다 길면 글자를 조금 줄임 (최대 2줄)
-        static (string text, float size) FitLabel(string text, string family, int weight, float fs, float maxW)
-        {
-            if (string.IsNullOrEmpty(text)) return ("", fs);
-            for (float size = fs; size >= 8; size -= 0.5f)
-            {
-                var f = Gpu.Fmt(family, size, weight);
-                float Wd(string x) => Gpu.TextWidth(x, f);
-                var lines = new List<string>();
-                foreach (var para in text.Replace("\r", "").Split('\n'))
-                {
-                    var cur = "";
-                    foreach (var word in para.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        var tryLine = cur == "" ? word : cur + " " + word;
-                        if (cur != "" && Wd(tryLine) > maxW) { lines.Add(cur); cur = word; }
-                        else cur = tryLine;
-                    }
-                    lines.Add(cur);
-                }
-                if (lines.Count <= 2 && lines.All(l => Wd(l) <= maxW)) return (string.Join("\n", lines), size);
-            }
-            return (text, 8);
         }
 
         // ---------- 그리기 준비 (그리기 시작 전에: 그림자·굴절 그림) ----------
@@ -1355,9 +1328,9 @@ namespace MyDeck
                 }
                 case IconC ic:
                 {
-                    ctx.Transform = Matrix3x2.CreateScale(ic.Size / 24f) * ic.Xf * xf;
+                    ctx.Transform = ic.Pre * Matrix3x2.CreateScale(ic.Size / 24f) * ic.Xf * xf;
                     var b = w.Solid(ic.Color); b.Opacity = ic.Opacity;
-                    ctx.DrawGeometry(ic.Geo, b, 1.8f, Gpu.RoundStroke);
+                    ctx.DrawGeometry(ic.Geo, b, ic.Stroke, Gpu.RoundStroke);
                     break;
                 }
                 case TextC t:

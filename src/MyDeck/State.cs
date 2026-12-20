@@ -68,6 +68,7 @@ namespace MyDeck
                 _ => false
             };
             if (muted) return st.Str("color") is { Length: > 0 } color ? color : "#9b2c2c";
+            if (st.Str("source") == "mvFocus" && key.Str("image") != "" && IsOn(key)) return "#3fae78";   // 크게 보는 방송: 그림이 바탕색을 가려서 테두리로
             if (Current["cur"]?[key.Str("id")] == null) return null;
             return key.Str("deviceRingColor") is { Length: > 0 } rim ? rim : "#4da3ff";
         }
@@ -111,12 +112,12 @@ namespace MyDeck
 
         static void Compute()
         {
-            int vol = -1, micVol = -1; bool outMuted = false, micMuted = false; string output = "", input = "", outKind = "스피커";
+            int vol = -1, micVol = -1; bool outMuted = false, micMuted = false; string output = "", input = "", outputId = "", inputId = "", outKind = "스피커";
             try { (vol, outMuted) = Audio.GetVolMute(false); } catch { }
             try { (micVol, micMuted) = Audio.GetVolMute(true); } catch { }
             if (Audio.MicHwMuted) micMuted = true;
-            try { output = Audio.Default(false)?.Name ?? ""; } catch { }
-            try { input = Audio.Default(true)?.Name ?? ""; } catch { }
+            try { if (Audio.Default(false) is { } d) (output, outputId) = (d.Name, d.Id); } catch { }
+            try { if (Audio.Default(true) is { } d) (input, inputId) = (d.Name, d.Id); } catch { }
             try { outKind = Audio.OutputKind(); } catch { }
            
             if (DateTime.Now - _devAt > TimeSpan.FromSeconds(2))
@@ -155,7 +156,9 @@ namespace MyDeck
             var mvs = Mv.Current();
 
             var on = new JsonObject(); var off = new JsonObject(); var run = new JsonObject(); var cur = new JsonObject();
-            static bool Has(string now, string dev) => dev != "" && now.IndexOf(dev, StringComparison.OrdinalIgnoreCase) >= 0;
+            // 버튼을 누르면 바뀔 장치가 지금 쓰는 장치인지 (같은 제품이 둘이어도 하나만 켜짐)
+            bool IsOut(string dev) => DevNames.Find(_outs, dev) is { } d ? d.Id == outputId : dev != "" && output.IndexOf(dev, StringComparison.OrdinalIgnoreCase) >= 0;
+            bool IsIn(string dev) => DevNames.Find(_ins, dev) is { } d ? d.Id == inputId : dev != "" && input.IndexOf(dev, StringComparison.OrdinalIgnoreCase) >= 0;
             foreach (var k in keys)
             {
                 var id = k.Str("id");
@@ -177,7 +180,7 @@ namespace MyDeck
                 }
                 // 지금 쓰는 출력 · 입력 장치 전환 버튼 → 따로 표시 (색 · 그림과 상관없이 보이게)
                 var at0 = a.Str("type");
-                if ((at0 == "audioOut" && Has(output, a.Str("device"))) || (at0 == "audioIn" && Has(input, a.Str("device")))) cur[id] = true;
+                if ((at0 == "audioOut" && IsOut(a.Str("device"))) || (at0 == "audioIn" && IsIn(a.Str("device")))) cur[id] = true;
                 var st = k["state"];
                 var src = st.Str("source", "none");
                 bool v;
@@ -186,8 +189,8 @@ namespace MyDeck
                     case "toggle": v = Toggles.TryGetValue(id, out var t) && t; break;
                     case "micMuted": v = micMuted; break;
                     case "outputMuted": v = outMuted; break;
-                    case "outputDevice": v = st.Str("device") != "" && output.IndexOf(st.Str("device"), StringComparison.OrdinalIgnoreCase) >= 0; break;
-                    case "inputDevice": v = st.Str("device") != "" && input.IndexOf(st.Str("device"), StringComparison.OrdinalIgnoreCase) >= 0; break;
+                    case "outputDevice": v = IsOut(st.Str("device")); break;
+                    case "inputDevice": v = IsIn(st.Str("device")); break;
                     case "appRunning": v = Proc(st.Str("process")) is var pn2 && pn2 != "" && _procs.Contains(pn2); break;
                     case "siteMuted": v = Site.Muted(st.Str("site")); break;
                     default:
@@ -219,6 +222,9 @@ namespace MyDeck
                 ["vol"] = vol, ["micVol"] = micVol, ["rgbNow"] = Rgb.Now, ["outMuted"] = outMuted, ["micMuted"] = micMuted, ["output"] = output, ["input"] = input, ["outKind"] = outKind,
                 ["on"] = on, ["off"] = off, ["run"] = run, ["cur"] = cur, ["active"] = active, ["fg"] = fg,
             };
+            obj["outputId"] = outputId; obj["inputId"] = inputId;
+            IEnumerable<string> Used(string type) => keys.Where(k => k["action"].Str("type") == type).Select(k => k["action"].Str("device"));
+            obj["devNames"] = new JsonObject { ["out"] = DevNames.Map(_outs, false, Used("audioOut")), ["in"] = DevNames.Map(_ins, true, Used("audioIn")) };
             if (needDisplay) { try { obj["mon"] = Display.Snapshot(); } catch { } }
             if (needScreen) { try { obj["screen"] = MonitorActions.ScreenSnapshot(); } catch { } }
             if (mons.Count > 0)   // 밝기·명암 버튼에 작게 보여 줄 모니터 제품명

@@ -73,7 +73,7 @@ namespace MyDeck
             ["latest"] = Latest?.DeepClone(),
         };
 
-        static Version ParseVer(string tag)
+        internal static Version ParseVer(string tag)
         {
             var s = new string((tag ?? "").SkipWhile(c => !char.IsDigit(c)).TakeWhile(c => char.IsDigit(c) || c == '.').ToArray()).Trim('.');
             if (!Version.TryParse(s.Contains('.') ? s : s + ".0", out var v)) return null;
@@ -107,6 +107,7 @@ namespace MyDeck
                     ["version"] = ver.ToString(3),
                     ["url"] = asset.Str("browser_download_url"),
                     ["size"] = asset.Int("size", 0),
+                    ["sha256"] = asset.Str("digest").StartsWith("sha256:") ? asset.Str("digest").Substring(7).ToLowerInvariant() : "",
                     ["notes"] = j.Str("body"),
                 };
                 Set("새 버전 있음");
@@ -152,6 +153,16 @@ namespace MyDeck
                     }
                 }
 
+                // 받은 파일이 깃허브가 알려 준 지문(SHA-256)과 같은지: 도중에 깨지거나 바뀐 파일은 설치 안 함
+                var want = Latest.Str("sha256");
+                if (want != "")
+                {
+                    string got2;
+                    await using (var zs = File.OpenRead(zip)) got2 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(zs)).ToLowerInvariant();
+                    if (got2 != want) throw new Exception("받은 파일이 깨짐 (지문 다름)");
+                }
+                else Log.Write("업데이트: 깃허브 지문 없음, 확인 없이 설치");
+
                 Set("설치 중", 92);
                 var stage = Path.Combine(dir, "new");
                 ZipFile.ExtractToDirectory(zip, stage);
@@ -166,15 +177,20 @@ namespace MyDeck
                 // 프로그램이 꺼질 때까지 기다렸다가 파일을 바꾸고 다시 켜는 작은 스크립트 (영어만: 인코딩 문제 없게)
                 var ps1 = Path.Combine(dir, "apply.ps1");
                 File.WriteAllText(ps1, string.Join("\r\n",
-                    "param([int]$ProcId, [string]$Src, [string]$Dst, [string]$Exe, [string]$Log)",
+                    "param([int]$ProcId, [string]$Src, [string]$Dst, [string]$Exe, [string]$Log, [string]$Old)",
                     "try { Wait-Process -Id $ProcId -Timeout 30 -ErrorAction SilentlyContinue } catch { }",
                     "Start-Sleep -Milliseconds 700",
+                    // 바꾸기 전에 지금 파일을 따로 둠 → 복사가 끝까지 안 되면 되돌림 (반쯤 바뀐 채로 켜지지 않게)
+                    "robocopy $Dst $Old /E /XD data /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null",
+                    "$saved = $LASTEXITCODE -lt 8",
                     "$ok = $false",
                     "for ($i = 0; $i -lt 5 -and -not $ok; $i++) {",
                     "  robocopy $Src $Dst /E /XD data /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null",
                     "  if ($LASTEXITCODE -lt 8) { $ok = $true } else { Start-Sleep -Seconds 2 }",
                     "}",
-                    "\"$(Get-Date -Format s) copy ok=$ok code=$LASTEXITCODE\" | Out-File -FilePath $Log -Append -Encoding utf8",
+                    "$code = $LASTEXITCODE",
+                    "if (-not $ok -and $saved) { robocopy $Old $Dst /E /XD data /R:3 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null }",
+                    "\"$(Get-Date -Format s) copy ok=$ok code=$code restored=$((-not $ok) -and $saved)\" | Out-File -FilePath $Log -Append -Encoding utf8",
                     "Start-Process -FilePath $Exe -WorkingDirectory $Dst",
                     ""), new UTF8Encoding(false));
                 File.WriteAllText(Path.Combine(Paths.Data, "update-pending.txt"), ver);
@@ -185,7 +201,7 @@ namespace MyDeck
                     WindowStyle = ProcessWindowStyle.Hidden,
                 };
                 foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1,
-                    "-ProcId", Environment.ProcessId.ToString(), "-Src", root, "-Dst", app, "-Exe", exe, "-Log", Path.Combine(dir, "apply.log") })
+                    "-ProcId", Environment.ProcessId.ToString(), "-Src", root, "-Dst", app, "-Exe", exe, "-Log", Path.Combine(dir, "apply.log"), "-Old", Path.Combine(dir, "old") })
                     psi.ArgumentList.Add(a);
                 Set("다시 켜는 중", 100);
                 await Task.Delay(600);   // 게이지가 끝까지 찬 걸 보이고 나서

@@ -20,7 +20,7 @@ namespace MyDeck
         {
             var id = Guid.NewGuid();
             Subs[id] = q;
-            Log.Write("멀티뷰 연결됨");
+            Log.Quiet("mv", "멀티뷰 연결됨");
             State.Poke();
             return id;
         }

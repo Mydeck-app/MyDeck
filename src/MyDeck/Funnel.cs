@@ -21,7 +21,7 @@ namespace MyDeck
         public static bool On
         {
             get { try { return !File.Exists(OnFile) || JsonNode.Parse(File.ReadAllText(OnFile))?["on"]?.GetValue<bool>() != false; } catch { return true; } }   // 기본으로 켬
-            set { try { File.WriteAllText(OnFile, new JsonObject { ["on"] = value }.ToJsonString()); } catch (Exception e) { Log.Write("밖에서 쓰기 저장 실패: " + e.Message); } Apply(); }
+            set { try { Store.WriteText(OnFile, new JsonObject { ["on"] = value }.ToJsonString()); } catch (Exception e) { Log.Write("밖에서 쓰기 저장 실패: " + e.Message); } Apply(); }
         }
 
         static readonly object _lock = new();

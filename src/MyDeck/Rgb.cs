@@ -218,7 +218,7 @@ namespace MyDeck
                 try { d = File.Exists(DataFile) ? JsonNode.Parse(File.ReadAllText(DataFile)) as JsonObject : null; } catch { d = null; }
                 d ??= new JsonObject();
                 d[key] = v;
-                try { File.WriteAllText(DataFile, d.ToJsonString()); } catch { }
+                try { Store.WriteText(DataFile, d.ToJsonString()); } catch { }
             }
         }
 
@@ -296,7 +296,7 @@ namespace MyDeck
                 recent.Insert(0, hex);
                 d["last"] = hex;
                 d["recent"] = new JsonArray(recent.Take(8).Select(x => (JsonNode)x).ToArray());
-                try { File.WriteAllText(DataFile, d.ToJsonString()); } catch { }
+                try { Store.WriteText(DataFile, d.ToJsonString()); } catch { }
             }
         }
 
@@ -332,7 +332,7 @@ namespace MyDeck
                 try { d = File.Exists(DataFile) ? JsonNode.Parse(File.ReadAllText(DataFile)) as JsonObject : null; } catch { d = null; }
                 d ??= new JsonObject();
                 d["now"] = v;
-                try { File.WriteAllText(DataFile, d.ToJsonString()); } catch { }
+                try { Store.WriteText(DataFile, d.ToJsonString()); } catch { }
             }
             State.Poke();
         }

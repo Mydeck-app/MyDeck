@@ -6,6 +6,9 @@ $out = Join-Path $root 'dist\MyDeck'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 dotnet publish (Join-Path $root 'src\MyDeck\MyDeck.csproj') -c Release -r win-x64 --self-contained true -o $out --nologo -v quiet -p:SatelliteResourceLanguages=ko
 if ($LASTEXITCODE -ne 0) { throw '빌드 실패' }
+# 관리자 권한 도우미 (한 파일). '켜기' 때 Program Files로 복사돼 거기서만 관리자로 돎
+dotnet publish (Join-Path $root 'src\MyDeckHelper\MyDeckHelper.csproj') -c Release -o (Join-Path $out 'helper') --nologo -v quiet
+if ($LASTEXITCODE -ne 0) { throw '도우미 빌드 실패' }
 & (Join-Path $root 'build-funnel.ps1') $out -Required
 Get-ChildItem $out -Filter *.xml | Remove-Item
 Get-ChildItem $out -Filter *.pdb | Remove-Item

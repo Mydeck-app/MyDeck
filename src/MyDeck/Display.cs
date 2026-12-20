@@ -68,10 +68,36 @@ namespace MyDeck
                 {
                     foreach (var code in new[] { Brightness, Contrast })
                         if (!(SetAt.TryGetValue(key + "|" + code, out var at) && DateTime.Now - at < TimeSpan.FromSeconds(8)) && GetVCPFeatureAndVCPFeatureReply(h, code, IntPtr.Zero, out var cur, out var max) && max > 0)
-                            Cache[key + "|" + code] = (int)Math.Round(cur * 100.0 / max);
+                            Take(key + "|" + code, (int)Math.Round(cur * 100.0 / max), DateTime.Now,
+                                 () => !(GetVCPFeatureAndVCPFeatureReply(h, 0xD6, IntPtr.Zero, out var pm, out var pmax) && pmax <= 5 && pm is >= 2 and <= 5));   // 2~5 = 대기·꺼짐 (엉뚱한 답을 하는 모니터도 있어서 그땐 켜짐으로 봄)
                 });
             }
         }
+
+        // 모니터는 켜지는 동안(또는 꺼져 있는 동안) 0 같은 엉뚱한 값을 답함 → 바로 믿지 않음
+        static readonly Dictionary<string, DateTime> OkAt = new();       // 마지막으로 답한 때
+        static readonly Dictionary<string, DateTime> WokeAt = new();     // 다시 답하기 시작한 때
+        static readonly Dictionary<string, DateTime> ZeroSince = new();  // 0으로 떨어진 때
+
+        /// 읽은 값을 캐시에 넣을지 정함. isOn = 모니터 전원 상태 (값이 바뀌었을 때만 물어봄)
+        internal static void Take(string ck, int v, DateTime now, Func<bool> isOn)
+        {
+            bool back = OkAt.TryGetValue(ck, out var ok) && now - ok > TimeSpan.FromSeconds(15);
+            OkAt[ck] = now;
+            if (!Cache.TryGetValue(ck, out var old)) { Cache[ck] = v; return; }
+            if (v == old) { ZeroSince.Remove(ck); return; }
+            if (back || !isOn()) { WokeAt[ck] = now; return; }                                   // 한동안 답 없다 다시 답함 / 꺼져 있음
+            if (WokeAt.TryGetValue(ck, out var w) && now - w < TimeSpan.FromSeconds(10)) return; // 켜진 뒤 10초는 기다림
+            if (v == 0 && old > 0)                                                                // 0으로 떨어진 건 20초 계속될 때만
+            {
+                if (!ZeroSince.TryGetValue(ck, out var z)) { ZeroSince[ck] = now; return; }
+                if (now - z < TimeSpan.FromSeconds(20)) return;
+            }
+            ZeroSince.Remove(ck);
+            Cache[ck] = v;
+        }
+
+        internal static int Cached(string ck) => Cache.TryGetValue(ck, out var v) ? v : -1;
 
         static string Resolve(string monitor)
         {
@@ -102,7 +128,7 @@ namespace MyDeck
                 {
                     if (!all && key != target) return;
                     if (!GetVCPFeatureAndVCPFeatureReply(h, code, IntPtr.Zero, out _, out var max) || max == 0) max = 100;
-                    if (SetVCPFeature(h, code, (uint)Math.Round(value * max / 100.0))) { Cache[key + "|" + code] = value; SetAt[key + "|" + code] = DateTime.Now; any = true; }
+                    if (SetVCPFeature(h, code, (uint)Math.Round(value * max / 100.0))) { Cache[key + "|" + code] = value; ZeroSince.Remove(key + "|" + code); SetAt[key + "|" + code] = DateTime.Now; any = true; }
                 });
             }
             if (!any) throw new Exception("모니터 응답 없음 (모니터 설정에서 DDC/CI 켜기 필요)");

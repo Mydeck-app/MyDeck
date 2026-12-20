@@ -101,7 +101,7 @@ namespace MyDeck
             if (key != "")
             {
                 var all = List(false);
-                dev = all.FirstOrDefault(x => x.Id == key) ?? all.FirstOrDefault(x => x.Name.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0);
+                dev = DevNames.Find(all, key);
                 if (dev == null) throw new Exception($"'{key}' 장치 없음 (연결 확인)");
             }
             var ps = Process.GetProcessesByName(name);

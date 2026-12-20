@@ -45,7 +45,7 @@ namespace MyDeck
             {
                 LoadLast();
                 _last[id] = secs;
-                try { Directory.CreateDirectory(Paths.Data); File.WriteAllText(LastFile, _last.ToJsonString()); } catch (Exception e) { Log.Write("타이머 시간 저장 실패: " + e.Message); }
+                try { Directory.CreateDirectory(Paths.Data); Store.WriteText(LastFile, _last.ToJsonString()); } catch (Exception e) { Log.Write("타이머 시간 저장 실패: " + e.Message); }
             }
         }
         /// 버튼판·폰이 시간 고르기 창 기본값으로 씀 { 키id: 초 }

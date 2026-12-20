@@ -42,6 +42,10 @@ jobs:
         run: gh release edit "v${{ steps.v.outputs.ver }}" --notes-file release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: test
+        if: steps.v.outputs.exists == '0' || !contains(github.event.head_commit.message, '[notes-only]')
+        shell: pwsh
+        run: dotnet test tests/MyDeck.Tests/MyDeck.Tests.csproj -c Release --nologo
       - name: build
         if: steps.v.outputs.exists == '0' || !contains(github.event.head_commit.message, '[notes-only]')
         shell: pwsh

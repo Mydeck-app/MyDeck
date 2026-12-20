@@ -36,6 +36,33 @@ namespace MyDeck
         }
         int SlotIndex(int pos) => pos < 0 ? -1 : _slots.FindIndex(s => s.Pos == pos);
         Vector2 CellOffset(int a, int b) => new((float)((b % Cols - a % Cols) * _step), (float)((b / Cols - a / Cols) * _step));
+        /// 들고 있는 버튼 가운데(p)로 놓을 자리 정하기 (DropRule). 놓을 수 없는 곳이면 false = 그대로 둠
+        bool DropAt(Vector2 p, int from, out (int to, bool empty, bool swap) r)
+        {
+            r = default;
+            if (!_area.Contains(p) || _step <= 0) return false;
+            var g = GridPt(p);
+            if (g.X < 0 || g.Y < 0) return false;
+            int col = (int)(g.X / _step), row = (int)(g.Y / _step), i = row * Cols + col;
+            if (col >= Cols || i >= _slots.Count) return false;
+            var el = _slots[i];
+            if (el.Pos < 0 || (el.Pos != from && el is KeyItem k && !Movable(k))) return false;
+            r = DropRule.At(el.Pos, (g.X - col * _step) / _size, from, x => SlotIndex(x) >= 0, x => SlotIndex(x) is >= 0 and var n && _slots[n] is KeyItem, (a, b) => SlotIndex(a) / Cols == SlotIndex(b) / Cols);
+            return true;
+        }
+        /// 놓을 자리 표시: 맞바꿈은 칸 전체 테두리, 끼워 넣기는 버튼 사이 막대
+        void DrawDrop()
+        {
+            int from = _arrKey?.Pos ?? (_carry != null && SameCtx(_carry) ? _carry.From : -1);
+            if ((_arrKey == null && _carry == null) || _arrTo < 0 || _arrTo == from || _arrToEmpty || SlotIndex(_arrTo) is var i && i < 0) return;
+            var p = CellPos(i);
+            float s = (float)_size, gap = (float)(_step - _size);
+            _ctx.Transform = Base;
+            var b = Solid(CAccent); b.Opacity = 1;
+            if (_arrSwap) { _ctx.DrawRoundedRectangle(new Vortice.Direct2D1.RoundedRectangle(new RectF(p.X + 1.5f, p.Y + 1.5f, s - 3, s - 3), s * .12f, s * .12f), b, 3); return; }
+            float x = from >= 0 && from < _arrTo ? p.X + s + gap / 2 : p.X - gap / 2;
+            _ctx.FillRoundedRectangle(new Vortice.Direct2D1.RoundedRectangle(new RectF(x - 2, p.Y + s * .06f, 4, s * .88f), 2, 2), b);
+        }
         Vector2 KeyLocal(KeyItem k, Vector2 p) => p - CellPos(k.Index);
 
         // ---------- 위 막대 ----------
@@ -203,7 +230,7 @@ namespace MyDeck
         // ---------- 이미지 끌어다 놓기 ----------
         static string ImageFile(WF.DragEventArgs e) =>
             e.Data?.GetData(WF.DataFormats.FileDrop) is string[] files && files.Length > 0 && Icons.IsImageFile(files[0]) ? files[0] : null;
-        int DropPos(WF.DragEventArgs e) => SlotAt(Dip(PointToClient(new System.Drawing.Point(e.X, e.Y)))) is KeyItem k && k.Pos >= 0 ? k.Pos : -1;
+        int DropPos(WF.DragEventArgs e) => SlotAt(Dip(PointToClient(new System.Drawing.Point(e.X, e.Y)))) is KeyItem k && k.Pos >= 0 && !k.Data.Str("id").StartsWith("__") ? k.Pos : -1;   // 저절로 생긴 버튼(방송 등)은 그림을 못 바꿈
         protected override void OnDragEnter(WF.DragEventArgs e) { base.OnDragEnter(e); OnDragOver(e); }
         protected override void OnDragOver(WF.DragEventArgs e)
         {
@@ -240,13 +267,14 @@ namespace MyDeck
             Layout(force: true);
             BuildBar();
             ResetPace();
-            _flipX.Set(d * Math.Max(40, _area.Width * 0.4));
+            _flipX.Set(Math.Sign(d) * Math.Max(40, _area.Width * 0.4));
             _flipX.To(0, 200, Ease.CubicOut);
             Invalidate2();
         }
 
         // ---------- 끌어서 넘기기 ----------
         Vector2? _swStart;
+        bool _mkLeft;   // 이 창이 받은 마우스 신호의 왼쪽 버튼 (관리자 창이 앞에 있으면 LeftDown은 늘 false)
         bool _swiping, _swSettling, _swSub, _swHasPrev, _swHasNext;
         int _swCur;
         float _swDist;
@@ -260,21 +288,21 @@ namespace MyDeck
         bool SwMove(Vector2 p)
         {
             if (_swStart == null || _swSettling || _arrKey != null) return false;
-            if (!LeftDown) { if (_swiping) SwEnd(); else _swStart = null; return false; }
+            if (!_mkLeft) { if (_swiping) SwEnd(); else _swStart = null; return false; }
             float dx = p.X - _swStart.Value.X, dy = p.Y - _swStart.Value.Y;
             if (!_swiping)
             {
                 if (Math.Abs(dx) < 8 && Math.Abs(dy) < 8) return false;
                 var info = PagesInfo();
-                if (Math.Abs(dx) < Math.Abs(dy) || info.total < 2 || _slots.OfType<KeyItem>().Any(k => k.Sliding)) { _swStart = null; return false; }
+                if (info.total < 2 || _slots.OfType<KeyItem>().Any(k => k.Sliding)) { _swStart = null; return false; }
+                if (Math.Abs(dx) < Math.Abs(dy)) return false;   // 처음에 조금 비스듬해도 옆으로 더 가면 넘기기
                 SwBegin(info.cur, info.total, info.sub);
                 _swStart = p;
                 dx = 0;
             }
             if ((dx > 0 && !_swHasPrev) || (dx < 0 && !_swHasNext)) dx *= 0.3f;
             _swTr.Set(dx);
-            _swHist.Add((p.X, Now));
-            if (_swHist.Count > 8) _swHist.RemoveAt(0);
+            SwipeRule.Add(_swHist, p.X, Now);
             Invalidate2();
             return true;
         }
@@ -309,17 +337,7 @@ namespace MyDeck
             _swStart = null;
             if (!_swiping) return;
             _swiping = false; _swSettling = true;
-            double v = 0;
-            if (_swHist.Count >= 2)
-            {
-                var b = _swHist[^1];
-                var a = _swHist.FirstOrDefault(h => b.t - h.t <= 100);
-                if (b.t > a.t) v = (b.x - a.x) / (b.t - a.t);
-            }
-            double x = _swTr.Get(Now);
-            int dir = 0;
-            if ((x < -_swDist * 0.25 || v < -0.45) && _swHasNext) dir = 1;
-            else if ((x > _swDist * 0.25 || v > 0.45) && _swHasPrev) dir = -1;
+            int dir = SwipeRule.Dir(_swTr.Get(Now), SwipeRule.Speed(_swHist, Now), _swDist, _swHasPrev, _swHasNext);
             _swTr.To(dir == 0 ? 0 : -dir * _swDist, 240, Ease.CubicOut);
             After(240, () => SwFinish(dir));
             Invalidate2();
@@ -348,7 +366,7 @@ namespace MyDeck
         KeyItem _arrKey;
         Vector2 _arrFrom;
         int _arrTo = -1;
-        bool _arrToEmpty, _arrDropping;
+        bool _arrToEmpty, _arrSwap, _arrDropping;
         const double ArrScale = 0.9;
         internal bool Arranging => _arrange;
         internal KeyItem ArrKey => _arrKey;
@@ -424,16 +442,9 @@ namespace MyDeck
             if (_arrKey == null) return;   // 넘어가면서 들고 다니기로 바뀜
             _arrKey.Tx.Set(p.X - _arrFrom.X); _arrKey.Ty.Set(p.Y - _arrFrom.Y);
             Invalidate2();
-            var el = SlotAt(p);
-            if (el == null) return;
-            int to;
-            if (el == _arrKey) to = _arrKey.Pos;
-            else if (el is EmptySlot es) to = es.Pos;
-            else if (el is KeyItem ok && Movable(ok)) to = ok.Pos;
-            else return;
-            if (to == _arrTo) return;
-            _arrTo = to;
-            _arrToEmpty = el is EmptySlot;
+            var mid = CellPos(_arrKey.Index) + p - _arrFrom + new Vector2((float)_size / 2);
+            if (!DropAt(mid, _arrKey.Pos, out var r) || r == (_arrTo, _arrToEmpty, _arrSwap)) return;
+            (_arrTo, _arrToEmpty, _arrSwap) = r;
             Reflow();
         }
 
@@ -444,7 +455,7 @@ namespace MyDeck
             foreach (var k in _slots.OfType<KeyItem>())
             {
                 if (k == _arrKey) continue;
-                int np = DeckWindow.NewPos(k.Pos, from, to, _arrToEmpty);
+                int np = DropRule.NewPos(k.Pos, from, to, _arrToEmpty, _arrSwap);
                 var off = Vector2.Zero;
                 if (np != k.Pos) { int a = SlotIndex(k.Pos), b = SlotIndex(np); if (a >= 0 && b >= 0) off = CellOffset(a, b); }
                 k.Tx.To(off.X, 220); k.Ty.To(off.Y, 220);
@@ -458,7 +469,7 @@ namespace MyDeck
             var k = _arrKey;
             if (k == null || _arrDropping) return;
             int from = k.Pos, to = _arrTo;
-            bool toEmpty = _arrToEmpty;
+            bool toEmpty = _arrToEmpty, swap = _arrSwap;
             if (!drop || to < 0 || to == from)
             {
                 _arrTo = -1;
@@ -482,7 +493,7 @@ namespace MyDeck
                 try
                 {
                     var mid = k.Data.Str("id");
-                    Store.I.Mutate(cfg => ReorderIn(Container(cfg), from, to, toEmpty, mid));
+                    Store.I.Mutate(cfg => ReorderIn(Container(cfg), from, to, toEmpty, swap, mid));
                 }
                 catch (Exception e) { Toast(e.Message, true); k.Opacity = 1; k.Z = 0; ApplyWiggle(); }
             });
@@ -628,16 +639,8 @@ namespace MyDeck
         {
             DwellCheck(p);
             if (_carry == null) return;
-            var el = SlotAt(p, 0.9);
-            if (el == null) return;
-            bool same = SameCtx(_carry);
-            int to; bool empty;
-            if (el is EmptySlot es) { to = es.Pos; empty = true; }
-            else if (el is KeyItem k && k.Pos >= 0 && same && k.Data.Str("id") == _carry.Id) { to = k.Pos; empty = false; }
-            else if (el is KeyItem k2 && k2.Pos >= 0 && Movable(k2)) { to = k2.Pos; empty = false; }
-            else return;
-            if (to == _arrTo) return;
-            _arrTo = to; _arrToEmpty = empty;
+            if (!DropAt(GhostPos() + new Vector2((float)_size / 2), SameCtx(_carry) ? _carry.From : -1, out var r) || r == (_arrTo, _arrToEmpty, _arrSwap)) return;
+            (_arrTo, _arrToEmpty, _arrSwap) = r;
             CarryReflow();
         }
 
@@ -645,14 +648,14 @@ namespace MyDeck
         {
             bool same = SameCtx(_carry);
             int from = _carry.From, to = _arrTo;
-            var ch = same || to < 0 || _arrToEmpty ? null : Chain(to);
+            var ch = same || to < 0 || _arrToEmpty || _arrSwap ? null : Chain(to);
             foreach (var k in _slots.OfType<KeyItem>())
             {
                 if (k.Pos < 0 || (same && k.Pos == from)) continue;
                 int np = k.Pos;
                 if (to >= 0 && !_arrToEmpty)
                 {
-                    if (same) np = DeckWindow.NewPos(k.Pos, from, to, false);
+                    if (same) np = DropRule.NewPos(k.Pos, from, to, false, _arrSwap);
                     else if (ch != null) { int i = ch.IndexOf(k.Pos); if (i >= 0 && i < ch.Count - 1) np = ch[i + 1]; }
                 }
                 var off = Vector2.Zero;
@@ -669,7 +672,7 @@ namespace MyDeck
             StopDwell();
             _carry = null;
             c.Ghost.Dispose();
-            int to = _arrTo; bool empty = _arrToEmpty;
+            int to = _arrTo; bool empty = _arrToEmpty, swap = _arrSwap;
             _arrTo = -1;
             bool same = SameCtx(c);
             if (to < 0 || (same && to == c.From))
@@ -678,13 +681,13 @@ namespace MyDeck
                 Rebuild();
                 return;
             }
-            var ch = same || empty ? null : Chain(to);
+            var ch = same || empty || swap ? null : Chain(to);
             try
             {
                 Store.I.Mutate(cfg =>
                 {
                     var tc = Container(cfg);
-                    if (same) { ReorderIn(tc, c.From, to, empty, c.Id); return; }
+                    if (same) { ReorderIn(tc, c.From, to, empty, swap, c.Id); return; }
                     var sc = ContainerAt(cfg, c.Page, c.Folders);
                     if (sc == null) return;
                     var sm = DeckWindow.KeysOf(sc);
@@ -709,7 +712,7 @@ namespace MyDeck
         }
 
         /// 같은 화면 안에서 from 칸의 키를 to 칸으로 (사이 키는 한 칸씩 밀림). 자동 폴더면 자리 기억(place)으로
-        void ReorderIn(JsonObject c, int from, int to, bool toEmpty, string id)
+        void ReorderIn(JsonObject c, int from, int to, bool toEmpty, bool swap, string id)
         {
             if (InFolder && c.Str("auto") != "")
             {
@@ -719,22 +722,12 @@ namespace MyDeck
                 {
                     var bid = b.Str("id");
                     if (bid == "") continue;
-                    place[bid] = bid == id ? to : DeckWindow.NewPos(b.Int("pos"), from, to, toEmpty);
+                    place[bid] = bid == id ? to : DropRule.NewPos(b.Int("pos"), from, to, toEmpty, swap);
                 }
                 c["place"] = place;
                 return;
             }
-            var m = DeckWindow.KeysOf(c);
-            if (m[from.ToString()] is not JsonObject moving) return;
-            m.Remove(from.ToString());
-            if (!toEmpty && m[to.ToString()] != null)
-            {
-                if (from < to)
-                    for (int q = from + 1; q <= to; q++) { if (m[q.ToString()] is JsonNode n) { m.Remove(q.ToString()); m[(q - 1).ToString()] = n; } }
-                else
-                    for (int q = from - 1; q >= to; q--) { if (m[q.ToString()] is JsonNode n) { m.Remove(q.ToString()); m[(q + 1).ToString()] = n; } }
-            }
-            m[to.ToString()] = moving;
+            DropRule.Move(DeckWindow.KeysOf(c), from, to, toEmpty, swap);
         }
 
         void ToggleLock()
@@ -849,6 +842,7 @@ namespace MyDeck
                     int op = 100; string fit = gs.Str("imageFit", "cover");
                     if (m[pos.ToString()] is JsonObject k)
                     {
+                        if (k.Str("image") == "") foreach (var n in DeckWindow.PicAdj) k.Remove(n);   // 아이콘에 준 크기·위치는 안 넘김
                         k["image"] = url;
                         if (k["imageOpacity"] == null) k["imageOpacity"] = op;
                         if (k["imageFit"] == null) k["imageFit"] = fit;
@@ -880,7 +874,7 @@ namespace MyDeck
                 else
                 {
                     Add("이미지 바꾸기…", () => { var f = PickImage(); if (f != null) ImageTo(pos, f); });
-                    if (key.Str("image") != "") Add("이미지 빼기", () => Change(c => { if (DeckWindow.KeysOf(c)[p] is JsonObject k) k["image"] = ""; }));
+                    if (key.Str("image") != "") Add("이미지 빼기", () => Change(c => { if (DeckWindow.KeysOf(c)[p] is JsonObject k) { k["image"] = ""; k.Remove("imageFit"); foreach (var n in DeckWindow.PicAdj) k.Remove(n); } }));
                     m.Items.Add(new WF.ToolStripSeparator());
                     Add("삭제", () =>
                     {

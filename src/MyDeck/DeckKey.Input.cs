@@ -23,10 +23,10 @@ namespace MyDeck
         bool HasHold => Data["logic"]?["hold"] is JsonObject || Data.Str("id") == "__back"
                      || (A.Str("type") == "program" && A.Str("hold", "none") != "none") || A.Str("type") == "timer";
         int Step => Math.Clamp(A.Int("step", 2), 1, 20);
-        int CurVol => _localVol >= 0 ? _localVol : DeckWindow.LevelOf(A);
+        int CurVol => _localVol >= 0 ? _localVol : DeckWindow.LevelOf(Lv);
         public bool IsSliderKey => IsSlider;
         /// 슬라이더를 위아래로 끄는 중
-        public bool Sliding => _down && _moved && IsSlider;
+        public bool Sliding => _down && _moved && Lv != null;
 
         void InitInput()
         {
@@ -109,7 +109,7 @@ namespace MyDeck
             _down = true; _moved = false; _repeated = false; _held = false;
             SetShade(Gpu.K(70 / 255.0));
             NotePress(local); SetLight(local); PressIn();
-            if (IsSlider) { Captured = true; _startY = local.Y; _startX = local.X; _startVol = Math.Max(0, CurVol); }
+            if (Lv != null) { Captured = true; _startY = local.Y; _startX = local.X; _startVol = Math.Max(0, CurVol); }
             else if (HasHold) _holdTimer.Start();
             else if (Repeats) { _repeat.Interval = TimeSpan.FromMilliseconds(400); _repeat.Start(); }
             return true;
@@ -120,17 +120,18 @@ namespace MyDeck
             if (Preview) return;
             SetLight(local);
             if (_down && _arrTimer.IsEnabled && (Math.Abs(local.X - _startX) > 8 || Math.Abs(local.Y - _startY) > 8)) _arrTimer.Stop();
-            if (!_down || !IsSlider || !Captured) return;
+            if (!_down || Lv == null || !Captured) return;
             double dy = _startY - local.Y, dx = local.X - _startX;
             if (!_moved)
             {
                 // 방향을 먼저 봄: 위아래면 슬라이더 조절, 옆이면 페이지 넘기기에 양보
                 if (Math.Abs(dx) < 8 && Math.Abs(dy) < 8) return;
                 if (Math.Abs(dx) >= Math.Abs(dy)) { CancelPress(); return; }
+                PressOut();
             }
             _moved = true;
             var v = Math.Clamp((int)Math.Round(_startVol + dy * 100 / (Size * 2)), 0, 100);
-            if (v != _localVol) { _localVol = v; Refresh(); _w.QueueLevel((JsonObject)A, v); }
+            if (v != _localVol) { _localVol = v; Refresh(); _w.QueueLevel((JsonObject)Lv, v); }
         }
 
         public void MouseUp()
@@ -141,7 +142,7 @@ namespace MyDeck
             SetShade(State.IsOff(Data) ? null : Gpu.W(18 / 255.0));
             var wasDown = _down; _down = false;
             if (!wasDown) return;
-            if (IsSlider && _moved) { ResetLocalSoon(); return; }
+            if (Lv != null && _moved) { ResetLocalSoon(); return; }
             if (_repeated || _held) return;
             if (HasDouble)
             {

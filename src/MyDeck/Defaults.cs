@@ -37,14 +37,6 @@ namespace MyDeck
             return o;
         }
 
-        /// "스피커(2- Razer BlackShark V2 Pro)" -> "Razer BlackShark V2 Pro"
-        static string ShortName(string name)
-        {
-            var m = Regex.Match(name, @"\((?:\d+-\s*)?(.+)\)\s*$");
-            var s = m.Success ? m.Groups[1].Value : name;
-            return s.Length > 18 ? s.Substring(0, 18) : s;
-        }
-
         public static readonly (string name, string hex)[] LightColors =
             { ("흰색", "#ffffff"), ("빨강", "#ff0000"), ("주황", "#ff6a00"), ("파랑", "#0040ff"), ("보라", "#8000ff") };
 
@@ -149,7 +141,7 @@ namespace MyDeck
                         var lower = d.Name.ToLowerInvariant();
                         var icon = lower.Contains("headset") || lower.Contains("headphone") || lower.Contains("헤드") || lower.Contains("blackshark") ? "headphones"
                                  : lower.Contains("nvidia") || lower.Contains("hdmi") ? "monitor" : "speaker";
-                        outs.Add(Btn(q++, ShortName(d.Name), icon, A("audioOut", ("device", d.Name)),
+                        outs.Add(Btn(q++, DevNames.Old(d.Name), icon, A("audioOut", ("device", d.Name)),
                             new JsonObject { ["source"] = "outputDevice", ["device"] = d.Name, ["color"] = Blue, ["icon"] = "", ["label"] = "" }));
                     }
                     pages.Add(new JsonObject { ["id"] = "audio", ["name"] = "출력 장치", ["folder"] = true, ["parent"] = "main", ["buttons"] = outs });

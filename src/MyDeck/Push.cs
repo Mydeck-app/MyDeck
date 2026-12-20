@@ -37,7 +37,7 @@ namespace MyDeck
         }
         static void Save()
         {
-            try { File.WriteAllText(FilePath, _d.ToJsonString()); } catch (Exception e) { Log.Write("푸시 설정 저장 실패: " + e.Message); }
+            try { Store.WriteText(FilePath, _d.ToJsonString()); } catch (Exception e) { Log.Write("푸시 설정 저장 실패: " + e.Message); }
         }
 
         /// 폰이 구독할 때 쓰는 공개 열쇠

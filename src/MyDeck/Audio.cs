@@ -116,9 +116,7 @@ namespace MyDeck
             var key = (nameOrId ?? "").Trim();
             if (key.Length == 0) throw new Exception("장치 이름 없음");
             var all = List(capture);
-            var d = all.FirstOrDefault(x => x.Id == key)
-                 ?? all.FirstOrDefault(x => x.Name.Equals(key, StringComparison.OrdinalIgnoreCase))
-                 ?? all.FirstOrDefault(x => x.Name.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0);
+            var d = DevNames.Find(all, key);
             if (d == null) throw new Exception($"'{key}' 장치 없음 (연결 확인)");
             var pc = (IPolicyConfig)new PolicyConfigClientCom();
             try

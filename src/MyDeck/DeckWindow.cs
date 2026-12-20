@@ -670,9 +670,16 @@ namespace MyDeck
             int pc = InFolder ? _subPages : PageCount, cur = InFolder ? _sub : _pageIdx;
             if (pc > 1)
             {
-                _bar.Children.Add(BarText("‹", false, () => Flip(-1), "이전 페이지"));
-                _bar.Children.Add(BarText($"{cur + 1}/{pc}", false));
-                _bar.Children.Add(BarText("›", false, () => Flip(1), "다음 페이지"));
+                TextBlock Arrow(string s, bool dim, int d, string tip)
+                {
+                    var t = BarText(s, true, () => Flip(d), tip);
+                    t.FontSize = 20; t.Padding = new Thickness(12, 0, 12, 3);
+                    if (dim) t.Foreground = Dim;
+                    return t;
+                }
+                _bar.Children.Add(Arrow("‹", cur <= 0, -1, "이전 페이지"));
+                _bar.Children.Add(BarText($"{cur + 1}/{pc}", true, () => Flip(cur < pc - 1 ? 1 : -cur), cur < pc - 1 ? "다음 페이지" : "첫 페이지"));
+                _bar.Children.Add(Arrow("›", cur >= pc - 1, 1, "다음 페이지"));
             }
             if (InFolder)
             {
@@ -820,7 +827,7 @@ namespace MyDeck
             }
             else return;
             Layout(force: true);
-            var tt = new TranslateTransform(d * Math.Max(40, _area.ActualWidth * 0.4), 0);
+            var tt = new TranslateTransform(Math.Sign(d) * Math.Max(40, _area.ActualWidth * 0.4), 0);
             _grid.RenderTransform = tt;
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             var fa = new DoubleAnimation(0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease };
@@ -843,7 +850,7 @@ namespace MyDeck
         readonly List<FrameworkElement> _swPreviews = new();
         readonly List<Key> _swKeys = new();
         TranslateTransform _swTr;
-        readonly List<(double x, long t)> _swHist = new();
+        readonly List<(double x, double t)> _swHist = new();
         static readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
 
         /// 지금 넘길 수 있는 장: 폴더가 여러 장이면 그 안, 아니면 페이지
@@ -875,8 +882,7 @@ namespace MyDeck
             e.Handled = true;
             if ((dx > 0 && !_swHasPrev) || (dx < 0 && !_swHasNext)) dx *= 0.3;   // 끝 장: 고무줄
             _swTr.X = dx;
-            _swHist.Add((p.X, _clock.ElapsedMilliseconds));
-            if (_swHist.Count > 8) _swHist.RemoveAt(0);
+            SwipeRule.Add(_swHist, p.X, _clock.ElapsedMilliseconds);
         }
 
         void SwBegin(int cur, int total, bool sub)
@@ -962,18 +968,7 @@ namespace MyDeck
             if (!_swiping) return;
             _swiping = false; _swSettling = true;
             if (_area.IsMouseCaptured) _area.ReleaseMouseCapture();
-            // 마지막 0.1초 동안의 속도 (px/ms)
-            double v = 0;
-            if (_swHist.Count >= 2)
-            {
-                var b = _swHist[^1];
-                var a = _swHist.FirstOrDefault(h => b.t - h.t <= 100);
-                if (b.t > a.t) v = (b.x - a.x) / (b.t - a.t);
-            }
-            double x = _swTr.X;
-            int dir = 0;
-            if ((x < -_swDist * 0.25 || v < -0.45) && _swHasNext) dir = 1;
-            else if ((x > _swDist * 0.25 || v > 0.45) && _swHasPrev) dir = -1;
+            int dir = SwipeRule.Dir(_swTr.X, SwipeRule.Speed(_swHist, _clock.ElapsedMilliseconds), _swDist, _swHasPrev, _swHasNext);
             var anim = new DoubleAnimation(dir == 0 ? 0 : -dir * _swDist, TimeSpan.FromMilliseconds(240)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
             anim.Completed += (s, e) => SwFinish(dir);
             _swTr.BeginAnimation(TranslateTransform.XProperty, anim);
@@ -1172,6 +1167,7 @@ namespace MyDeck
         Key _arrKey;
         Point _arrFrom;
         int _arrTo = -1;          // 지금 들고 있는 키가 들어갈 칸 (-1 = 없음)
+        bool _arrSwap;            // 그 칸 버튼과 맞바꿈
         bool _arrToEmpty;         // 그 칸이 빈 칸이면 다른 키는 안 움직임
         bool _arrDropping;        // 놓는 애니메이션 중
         double _step;             // 칸 하나 + 간격 (Layout에서 정함)
@@ -1287,15 +1283,8 @@ namespace MyDeck
             if (col >= Cols || p.X - col * _step > _arrKey.Width || p.Y - row * _step > _arrKey.Height) return;
             int idx = row * Cols + col;
             if (idx < 0 || idx >= _slots.Count) return;
-            var el = _slots[idx];
-            int to;
-            if (el == _arrKey) to = _arrKey.Pos;
-            else if (el is EmptySlot es) to = es.Pos;
-            else if (el is Key ok && Movable(ok)) to = ok.Pos;
-            else return;   // 고정 키·이전/다음 칸 위
-            if (to == _arrTo) return;
-            _arrTo = to;
-            _arrToEmpty = el is EmptySlot;
+            if (!DropAt(idx, (p.X - col * _step) / _arrKey.Width, _arrKey.Pos, out var r) || r == (_arrTo, _arrToEmpty, _arrSwap)) return;
+            (_arrTo, _arrToEmpty, _arrSwap) = r;
             Reflow();
         }
 
@@ -1309,7 +1298,7 @@ namespace MyDeck
                 if (k == _arrKey) continue;
                 var t = ShiftOf(k);
                 if (t == null) continue;
-                int np = NewPos(k.Pos, from, to, _arrToEmpty);
+                int np = DropRule.NewPos(k.Pos, from, to, _arrToEmpty, _arrSwap);
                 var off = new Vector();
                 if (np != k.Pos)
                 {
@@ -1322,13 +1311,17 @@ namespace MyDeck
             }
         }
 
-        /// from 칸의 키를 to 칸에 넣을 때 pos 칸의 키가 갈 자리. 빈 칸에 넣으면 아무도 안 움직임
-        internal static int NewPos(int pos, int from, int to, bool toEmpty)
+        /// 그림 크기·위치 칸 (이미지와 아이콘이 같이 씀)
+        internal static readonly string[] PicAdj = { "imageZoom", "imageX", "imageY" };
+
+        /// 놓을 자리 (DropRule). 놓을 수 없는 칸이면 false
+        bool DropAt(int idx, double fx, int from, out (int to, bool empty, bool swap) r)
         {
-            if (to < 0 || to == from || toEmpty) return pos;
-            if (from < to && pos > from && pos <= to) return pos - 1;
-            if (from > to && pos >= to && pos < from) return pos + 1;
-            return pos;
+            r = default;
+            var el = _slots[idx]; int pos = PosOf(el);
+            if (pos < 0 || (pos != from && el is Key k && !Movable(k))) return false;
+            r = DropRule.At(pos, fx, from, x => SlotIndex(x) >= 0, x => SlotIndex(x) is >= 0 and var n && _slots[n] is Key, (a, b) => SlotIndex(a) / Cols == SlotIndex(b) / Cols);
+            return true;
         }
 
         internal void DragEnd(bool drop = true)
@@ -1338,7 +1331,7 @@ namespace MyDeck
             if (k == null || _arrDropping) return;
             if (k.IsMouseCaptured) k.ReleaseMouseCapture();
             int from = k.Pos, to = _arrTo;
-            bool toEmpty = _arrToEmpty;
+            bool toEmpty = _arrToEmpty, swap = _arrSwap;
             if (!drop || to < 0 || to == from)
             {
                 _arrTo = -1;
@@ -1363,7 +1356,7 @@ namespace MyDeck
                 try
                 {
                     var mid = k.Data.Str("id");
-                    Store.I.Mutate(cfg => ReorderIn(Container(cfg), from, to, toEmpty, mid));
+                    Store.I.Mutate(cfg => ReorderIn(Container(cfg), from, to, toEmpty, swap, mid));
                 }
                 catch (Exception e) { Toast(e.Message, true); k.Opacity = 1; Panel.SetZIndex(k, 0); ApplyWiggle(); }
             }
@@ -1571,15 +1564,8 @@ namespace MyDeck
             if (col >= Cols || p.X - col * _step > _step * 0.9 || p.Y - row * _step > _step * 0.9) return;
             int idx = row * Cols + col;
             if (idx < 0 || idx >= _slots.Count) return;
-            var el = _slots[idx];
-            bool same = SameCtx(_carry);
-            int to; bool empty;
-            if (el is EmptySlot es) { to = es.Pos; empty = true; }
-            else if (el is Key k && k.Pos >= 0 && same && k.Data.Str("id") == _carry.Id) { to = k.Pos; empty = false; }
-            else if (el is Key k2 && k2.Pos >= 0 && Movable(k2)) { to = k2.Pos; empty = false; }
-            else return;
-            if (to == _arrTo) return;
-            _arrTo = to; _arrToEmpty = empty;
+            if (!DropAt(idx, (p.X - col * _step) / (_step * 0.95), SameCtx(_carry) ? _carry.From : -1, out var r) || r == (_arrTo, _arrToEmpty, _arrSwap)) return;
+            (_arrTo, _arrToEmpty, _arrSwap) = r;
             CarryReflow();
         }
 
@@ -1587,7 +1573,7 @@ namespace MyDeck
         {
             bool same = SameCtx(_carry);
             int from = _carry.From, to = _arrTo;
-            var ch = same || to < 0 || _arrToEmpty ? null : Chain(to);
+            var ch = same || to < 0 || _arrToEmpty || _arrSwap ? null : Chain(to);
             var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
             foreach (var k in _slots.OfType<Key>())
             {
@@ -1597,7 +1583,7 @@ namespace MyDeck
                 int np = k.Pos;
                 if (to >= 0 && !_arrToEmpty)
                 {
-                    if (same) np = NewPos(k.Pos, from, to, false);
+                    if (same) np = DropRule.NewPos(k.Pos, from, to, false, _arrSwap);
                     else if (ch != null) { int i = ch.IndexOf(k.Pos); if (i >= 0 && i < ch.Count - 1) np = ch[i + 1]; }
                 }
                 var off = new Vector();
@@ -1618,7 +1604,7 @@ namespace MyDeck
             _carryClosing = false;
             _carry = null;
             _carryLayer.Children.Remove(c.Ghost);
-            int to = _arrTo; bool empty = _arrToEmpty;
+            int to = _arrTo; bool empty = _arrToEmpty, swap = _arrSwap;
             _arrTo = -1;
             bool same = SameCtx(c);
             if (to < 0 || (same && to == c.From))
@@ -1628,13 +1614,13 @@ namespace MyDeck
                 Rebuild();
                 return;
             }
-            var ch = same || empty ? null : Chain(to);
+            var ch = same || empty || swap ? null : Chain(to);
             try
             {
                 Store.I.Mutate(cfg =>
                 {
                     var tc = Container(cfg);
-                    if (same) { ReorderIn(tc, c.From, to, empty, c.Id); return; }
+                    if (same) { ReorderIn(tc, c.From, to, empty, swap, c.Id); return; }
                     var sc = ContainerAt(cfg, c.Page, c.Folders);
                     if (sc == null) return;
                     var sm = KeysOf(sc);
@@ -1659,7 +1645,7 @@ namespace MyDeck
         }
 
         /// 같은 화면 안에서 from 칸의 키를 to 칸으로 (사이 키는 한 칸씩 밀림). 자동 폴더면 자리 기억(place)으로
-        void ReorderIn(JsonObject c, int from, int to, bool toEmpty, string id)
+        void ReorderIn(JsonObject c, int from, int to, bool toEmpty, bool swap, string id)
         {
             if (InFolder && c.Str("auto") != "")
             {
@@ -1669,22 +1655,12 @@ namespace MyDeck
                 {
                     var bid = b.Str("id");
                     if (bid == "") continue;
-                    place[bid] = bid == id ? to : NewPos(b.Int("pos"), from, to, toEmpty);
+                    place[bid] = bid == id ? to : DropRule.NewPos(b.Int("pos"), from, to, toEmpty, swap);
                 }
                 c["place"] = place;
                 return;
             }
-            var m = KeysOf(c);
-            if (m[from.ToString()] is not JsonObject moving) return;
-            m.Remove(from.ToString());
-            if (!toEmpty && m[to.ToString()] != null)
-            {
-                if (from < to)
-                    for (int q = from + 1; q <= to; q++) { if (m[q.ToString()] is JsonNode n) { m.Remove(q.ToString()); m[(q - 1).ToString()] = n; } }
-                else
-                    for (int q = from - 1; q >= to; q--) { if (m[q.ToString()] is JsonNode n) { m.Remove(q.ToString()); m[(q + 1).ToString()] = n; } }
-            }
-            m[to.ToString()] = moving;
+            DropRule.Move(KeysOf(c), from, to, toEmpty, swap);
         }
 
         void ToggleLock()
@@ -1847,6 +1823,7 @@ namespace MyDeck
                     int op = 100; string fit = gs.Str("imageFit", "cover");
                     if (m[pos.ToString()] is JsonObject k)
                     {
+                        if (k.Str("image") == "") foreach (var n in PicAdj) k.Remove(n);
                         k["image"] = url;
                         if (k["imageOpacity"] == null) k["imageOpacity"] = op;
                         if (k["imageFit"] == null) k["imageFit"] = fit;
@@ -1878,7 +1855,7 @@ namespace MyDeck
                 else
                 {
                     Add("이미지 바꾸기…", () => { var f = PickImage(); if (f != null) ImageTo(pos, f); });
-                    if (key.Str("image") != "") Add("이미지 빼기", () => Change(c => { if (KeysOf(c)[p] is JsonObject k) k["image"] = ""; }));
+                    if (key.Str("image") != "") Add("이미지 빼기", () => Change(c => { if (KeysOf(c)[p] is JsonObject k) { k["image"] = ""; k.Remove("imageFit"); foreach (var n in PicAdj) k.Remove(n); } }));
                     m.Items.Add(new WF.ToolStripSeparator());
                     Add("삭제", () =>
                     {
@@ -2388,7 +2365,7 @@ namespace MyDeck
             double _startY, _startX; int _startVol, _localVol = -1;
 
             /// 슬라이더를 위아래로 끄는 중
-            public bool Sliding => _down && _moved && IsSlider;
+            public bool Sliding => _down && _moved && Lv != null;
             /// 끌어서 넘기기가 시작되면 누르기를 취소 (길게 누르기·계속 누르기·슬라이더 모두)
             public void CancelPress()
             {
@@ -2400,12 +2377,14 @@ namespace MyDeck
 
             JsonNode A => Data["action"];
             bool IsSlider => A.Str("type") == "slider";
+            JsonNode Lv => IsSlider ? A : Data["drag"];   // 끌면 바뀌는 값 (멀티뷰 방송 버튼은 그 칸 볼륨)
+            bool DragLv => !IsSlider && _localVol >= 0 && Lv != null;
             bool Repeats => Data.Bool("repeat") && !IsSlider && !HasHold;
             bool HasDouble => Data["logic"]?["double"] is JsonObject;
             bool HasHold => Data["logic"]?["hold"] is JsonObject || Data.Str("id") == "__back"
                          || (A.Str("type") == "program" && A.Str("hold", "none") != "none");
             int Step => Math.Clamp(A.Int("step", 2), 1, 20);
-            int CurVol => _localVol >= 0 ? _localVol : LevelOf(A);
+            int CurVol => _localVol >= 0 ? _localVol : LevelOf(Lv);
 
             public void SetSize(double size)
             {
@@ -2487,7 +2466,7 @@ namespace MyDeck
                     }
                     _down = true; _moved = false; _repeated = false; _held = false;
                     _shade.Background = new SolidColorBrush(Color.FromArgb(70, 0, 0, 0));
-                    if (IsSlider) { CaptureMouse(); var sp = e.GetPosition(this); _startY = sp.Y; _startX = sp.X; _startVol = Math.Max(0, CurVol); }
+                    if (Lv != null) { CaptureMouse(); var sp = e.GetPosition(this); _startY = sp.Y; _startX = sp.X; _startVol = Math.Max(0, CurVol); }
                     else if (HasHold) _holdTimer.Start();
                     else if (Repeats) { _repeat.Interval = TimeSpan.FromMilliseconds(400); _repeat.Start(); }
                 };
@@ -2499,7 +2478,7 @@ namespace MyDeck
                         var am = e.GetPosition(this);
                         if (Math.Abs(am.X - _startX) > 8 || Math.Abs(am.Y - _startY) > 8) _arrTimer.Stop();
                     }
-                    if (!_down || !IsSlider || !IsMouseCaptured) return;
+                    if (!_down || Lv == null || !IsMouseCaptured) return;
                     var mp = e.GetPosition(this);
                     double dy = _startY - mp.Y, dx = mp.X - _startX;
                     if (!_moved)
@@ -2510,7 +2489,7 @@ namespace MyDeck
                     }
                     _moved = true;
                     var v = Math.Clamp((int)Math.Round(_startVol + dy * 100 / (_size * 2)), 0, 100);
-                    if (v != _localVol) { _localVol = v; Refresh(); _w.QueueLevel((JsonObject)A, v); }
+                    if (v != _localVol) { _localVol = v; Refresh(); _w.QueueLevel((JsonObject)Lv, v); }
                 };
                 MouseLeftButtonUp += (s, e) =>
                 {
@@ -2521,7 +2500,7 @@ namespace MyDeck
                     _shade.Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
                     var wasDown = _down; _down = false;
                     if (!wasDown) return;
-                    if (IsSlider && _moved) { ResetLocalSoon(); return; }
+                    if (Lv != null && _moved) { ResetLocalSoon(); return; }
                     if (_repeated || _held) return;
                     if (HasDouble)
                     {
@@ -2540,8 +2519,8 @@ namespace MyDeck
                     _localVol = v; Refresh(); _w.QueueLevel((JsonObject)A, v);
                     ResetLocalSoon();
                 };
-                DragOver += (s, e) => { e.Effects = _pos >= 0 && ImageFile(e) != null ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-                Drop += (s, e) => { var f = ImageFile(e); if (f != null && _pos >= 0) _w.ImageTo(_pos, f); e.Handled = true; };
+                DragOver += (s, e) => { e.Effects = _pos >= 0 && !Data.Str("id").StartsWith("__") && ImageFile(e) != null ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+                Drop += (s, e) => { var f = ImageFile(e); if (f != null && _pos >= 0 && !Data.Str("id").StartsWith("__")) _w.ImageTo(_pos, f); e.Handled = true; };
             }
 
             /// 한글은 WPF가 아무 글자 사이에서나 줄을 바꿔서 '해/제'처럼 잘림 → 띄어쓰기에서만 줄을 바꾸고,
@@ -2555,41 +2534,15 @@ namespace MyDeck
                 var tf = new Typeface(t.FontFamily ?? _w.FontFamily, t.FontStyle, t.FontWeight, FontStretches.Normal);
                 double W(string x, double size) =>
                     new FormattedText(x, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, tf, size, Brushes.White, ppd).WidthIncludingTrailingWhitespace;
-                List<string> Wrap(double size)
-                {
-                    var lines = new List<string>();
-                    foreach (var para in text.Replace("\r", "").Split('\n'))
-                    {
-                        var cur = "";
-                        foreach (var word in para.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                        {
-                            var tryLine = cur == "" ? word : cur + " " + word;
-                            if (cur != "" && W(tryLine, size) > maxW) { lines.Add(cur); cur = word; }
-                            else cur = tryLine;
-                        }
-                        lines.Add(cur);
-                    }
-                    return lines;
-                }
-                for (double size = fs; size >= 8; size -= 0.5)
-                {
-                    var lines = Wrap(size);
-                    if (lines.Count <= 2 && lines.All(l => W(l, size) <= maxW))
-                    {
-                        t.FontSize = size;
-                        t.Text = string.Join("\n", lines);
-                        t.TextWrapping = TextWrapping.NoWrap;
-                        return;
-                    }
-                }
-                t.FontSize = 8;   // 그래도 안 맞으면 예전처럼 (글자 단위로 줄바꿈)
+                (t.Text, t.FontSize) = Labels.Fit(text, fs, maxW, W);
+                t.TextWrapping = TextWrapping.NoWrap;
             }
 
             static string MonitorName(JsonNode a)
             {
                 if (a.Str("type") == "stat" && a.Str("show") is "output" or "input") return a.Str("show") == "output" ? "출력 장치" : "입력 장치";
-                if (a.Str("type") == "slider" && a.Str("target") is "" or "output") return KeyItem.DevShort(State.Current["output"]?.GetValue<string>());
-                if (a.Str("type") == "slider" && a.Str("target") == "mic") return KeyItem.DevShort(State.Current["input"]?.GetValue<string>());
+                if (a.Str("type") == "slider" && a.Str("target") is "" or "output") return DevNames.Current(false);
+                if (a.Str("type") == "slider" && a.Str("target") == "mic") return DevNames.Current(true);
                 if (a.Str("type") != "slider" || (a.Str("target") != "brightness" && a.Str("target") != "contrast")) return "";
                 var mon = a.Str("monitor", "all");
                 if (mon == "all" || mon == "") return "";
@@ -2840,17 +2793,18 @@ namespace MyDeck
                     if (st.Str("color") != "") color = st.Str("color");
                     if (st.Str("label") != "") label = st.Str("label");
                 }
-                if (!(on && st.Str("label") != "")) label = Labels.Auto(label, b);
+                if (!(on && st.Str("label") != "")) label = Labels.Auto(DevNames.Label(label, A), b);
                 label = Labels.Fill(label, b, IsSlider ? CurVol : -1, _w.PageIndexLabel());
                 // 모든 모니터를 같이 바꾸는 밝기·명암 버튼은 이름 앞에 '전체' (모니터별 버튼과 헷갈리지 않게)
                 if (IsSlider && (A.Str("target") == "brightness" || A.Str("target") == "contrast") && A.Str("monitor", "all") is "all" or "" && label != "" && !label.StartsWith("전체")) label = "전체 " + label;
+                if (DragLv) label = _localVol + "%";
                 return (on, off, icon, image, color, label);
             }
 
             string StateSig()
             {
                 var r = Resolve();
-                return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.StatusRing(Data)}|{(IsSlider ? CurVol : -1)}|{MonitorName(A)}";
+                return $"{r.on}|{r.off}|{r.icon}|{r.image}|{r.color}|{r.label}|{State.Current["run"]?[Data.Str("id")] != null}|{State.StatusRing(Data)}|{(IsSlider || DragLv ? CurVol : -1)}|{MonitorName(A)}";
             }
             string _stSig;
 
@@ -2884,6 +2838,7 @@ namespace MyDeck
                 }
                 double iz = Math.Clamp(b.Int("imageZoom", 100), 20, 500) / 100.0;
                 double ix = Math.Clamp(b.Num("imageX", 0), -400, 400) / 100.0, iy = Math.Clamp(b.Num("imageY", 0), -400, 400) / 100.0;
+                if (image == "" && b.Str("imageFit") != "") { iz = 1; ix = iy = 0; }   // 이미지를 뺀 버튼: 옛 이미지 값은 아이콘에 안 씀
                 bool cover = b.Str("imageFit") == "cover" && image != "";
                 double imgOpacity = _w.Op("image");   // 그림 불투명도는 버튼판 설정 하나로
                 double textOpacity = _w.Op("text");
@@ -2909,7 +2864,7 @@ namespace MyDeck
                 var ring = State.StatusRing(b);
                 if (ring != null) { _edge.BorderBrush = Hex(ring); _edge.BorderThickness = new Thickness(2.5); _edge.Opacity = 1; }
 
-                if (IsSlider)
+                if (IsSlider || DragLv)
                 {
                     // 게이지: 남은 위쪽을 어둡게 (0%면 전부 어둡고 100%면 그대로)
                     _fill.VerticalAlignment = VerticalAlignment.Top;
@@ -2934,7 +2889,7 @@ namespace MyDeck
                 {
                     var t = new TextBlock
                     {
-                        Text = label, Foreground = textBrush, FontSize = Math.Clamp(_size * 0.14 * labelScale, 8, 30), TextAlignment = TextAlignment.Center,
+                        Text = label, Foreground = textBrush, FontSize = Math.Clamp(_size * Labels.TextSize * labelScale, 8, 30), TextAlignment = TextAlignment.Center,
                         TextWrapping = TextWrapping.Wrap, MaxHeight = _size * 0.5, TextTrimming = TextTrimming.CharacterEllipsis,
                         MaxWidth = _size - 8, HorizontalAlignment = HorizontalAlignment.Center,
                         FontWeight = g.Bool("fontBold") ? FontWeights.Bold : FontWeights.Medium,
@@ -2974,19 +2929,19 @@ namespace MyDeck
                 if (cover)
                 {
                     var img = Icons.FromImage(image, _size, cover: true);
-                    if (img != null) { img.Opacity = imgOpacity; Place(img); _content.Children.Add(img); }
+                    if (img != null) { img.Opacity = imgOpacity * (b.Bool("over") ? Labels.DimPic : 1); Place(img); _content.Children.Add(img); }
                 }
 
-                bool stacked = showLabel && labelPos == "below" && !cover;
-                double isz = (stacked ? _size * 0.38 : _size * 0.5) * iconScale;
+                bool std = showLabel && !cover && (image == "" || labelPos == "below");   // 배치 규격대로 그리는 버튼 (Labels)
+                double isz = (std ? _size * Labels.IconSize : _size * 0.5) * iconScale;
                 FrameworkElement ic = null;
                 if (!cover)
                 {
-                    ic = image != "" ? Icons.FromImage(image, (stacked ? _size * 0.46 : _size * 0.66) * iconScale) : null;
+                    ic = image != "" ? Icons.FromImage(image, (std ? _size * 0.46 : _size * 0.66) * iconScale) : null;
                     if (ic != null) { ic.Opacity = imgOpacity; Place(ic); }
                     if (ic == null)
                     {
-                        ic = Icons.Make(icon, iconBrush, isz, 1.8);
+                        ic = Icons.Make(icon, iconBrush, isz, 1.8, norm: true);
                         if (ic != null) ic.Opacity = _w.Op("icon");
                         if (ic != null && (iz != 1 || ix != 0 || iy != 0))
                         {
@@ -2999,16 +2954,19 @@ namespace MyDeck
                     }
                 }
 
-                if (stacked)
+                bool over = cover && b.Bool("over");   // 꺼진 방송: 그림 위에 달
+                if (over) { ic = Icons.Make(icon, iconBrush, _size * Labels.IconSize, 1.8, norm: true); if (ic != null) ic.Opacity = _w.Op("icon"); }
+
+                if (ic != null)
                 {
-                    var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-                    if (ic != null) { ic.HorizontalAlignment = HorizontalAlignment.Center; sp.Children.Add(ic); }
-                    var t = MakeLabel(); t.Margin = new Thickness(4, ic != null ? _size * 0.06 : 0, 4, 0);
-                    sp.Children.Add(t);
-                    _content.Children.Add(sp);
-                    return;
+                    ic.HorizontalAlignment = HorizontalAlignment.Center; ic.VerticalAlignment = VerticalAlignment.Center;
+                    if (std || over)
+                    {
+                        double dy = (Labels.IconCenter(labelPos, b["labelY"]?.GetValue<double>() ?? 50) - 0.5) * _size;
+                        ic.Margin = new Thickness(0, Math.Max(0, dy * 2), 0, Math.Max(0, -dy * 2));
+                    }
+                    _content.Children.Add(ic);
                 }
-                if (ic != null) { ic.HorizontalAlignment = HorizontalAlignment.Center; ic.VerticalAlignment = VerticalAlignment.Center; _content.Children.Add(ic); }
                 if (showLabel)
                 {
                     var t = MakeLabel();
@@ -3019,6 +2977,12 @@ namespace MyDeck
                         t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center;
                         t.MaxWidth = _size * 0.88;
                         t.RenderTransform = new TranslateTransform((lx - 0.5) * _size, (ly - 0.5) * _size);
+                    }
+                    else if (labelPos is "below" or "bottom")
+                    {
+                        // 마지막 줄 가운데가 TextY 높이에
+                        t.VerticalAlignment = VerticalAlignment.Bottom;
+                        t.Margin = new Thickness(4, 0, 4, Math.Max(0, _size * (1 - Labels.TextY) - t.FontSize * 0.67));
                     }
                     else
                     {
@@ -3055,6 +3019,32 @@ namespace MyDeck
     static class Labels
     {
         static string N(int x) => x >= 0 ? x.ToString() : "-";
+
+        // ---------- 버튼 배치 규격 (버튼 한 변 = 1, 웹 style.css '버튼 배치 규격'과 같음) ----------
+        // 아이콘은 모든 버튼에서 같은 크기 · 같은 자리, 이름은 작게 한 줄로 같은 높이
+        public const double IconSize = 0.38, IconY = 0.44, TextY = 0.87, TextSize = 0.125;
+        /// 꺼진 방송 버튼 뒤 그림의 진하기
+        public const double DimPic = .42;
+        /// 아이콘 가운데 높이: 이름을 위로 옮긴 버튼만 조금 아래, 가운데에 둔 버튼은 한가운데
+        public static double IconCenter(string pos, double labelY) => pos switch { "below" or "bottom" => IconY, "free" => labelY >= 70 ? IconY : 0.5, "top" => 0.56, _ => 0.5 };
+
+        static readonly System.Text.RegularExpressions.Regex Tail = new(@"^(.*\S)(\s+[(\d-]\S*)$");
+        /// 이름을 한 줄에: 조금(80%까지) 줄여 보고, 그래도 길면 … 으로 자름. 끝의 (2) · 80% 같은 값은 남김. 줄바꿈이 든 글은 줄마다
+        public static (string text, double size) Fit(string text, double fs, double maxW, Func<string, double, double> width)
+        {
+            var lines = (text ?? "").Replace("\r", "").Split('\n');
+            double min = Math.Min(fs, Math.Max(8, fs * 0.8)), size = fs;
+            while (size > min && lines.Any(l => width(l, size) > maxW)) size = Math.Max(min, size - 0.5);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (width(lines[i], size) <= maxW) continue;
+                var m = Tail.Match(lines[i]);
+                string head = m.Success ? m.Groups[1].Value : lines[i], tail = m.Success ? m.Groups[2].Value : "";
+                while (head.Length > 1 && width(head.TrimEnd() + "…" + tail, size) > maxW) head = head[..^1];
+                lines[i] = head.TrimEnd() + "…" + tail;
+            }
+            return (string.Join("\n", lines), size);
+        }
 
         // ---------- 시계 · 달력 (웹 clockText와 같음) ----------
         public static bool IsClock(JsonNode a) => a.Str("type") is "clock" or "calendar";
@@ -3140,17 +3130,6 @@ namespace MyDeck
         }
 
         // ---------- 타이머·PC 상태 ----------
-        static readonly string[] GenericDev = { "스피커", "Speakers", "Speaker", "마이크", "Microphone", "헤드폰", "Headphones", "헤드셋", "Headset",
-            "Headset Earphone", "Headset Microphone", "이어폰", "Earphones", "라인", "Line", "디지털 오디오", "Digital Audio", "마이크 배열", "Microphone Array" };
-        /// 장치 이름에서 보여 줄 부분: 윈도우에서 이름을 바꿨으면 그 이름(괄호 앞), 아니면 괄호 안 제품명. "스피커(3- FiiO KA13)" → "FiiO KA13", "1 (FiiO KA13)" → "1"
-        public static string DevShort(string name)
-        {
-            name ??= "";
-            var m = System.Text.RegularExpressions.Regex.Match(name, @"^(.*?)\s*\((?:\d+-\s*)?(.+)\)\s*$");
-            if (!m.Success) return name.Trim();
-            var head = m.Groups[1].Value.Trim();
-            return head == "" || GenericDev.Any(g => g.Equals(head, StringComparison.OrdinalIgnoreCase)) ? m.Groups[2].Value.Trim() : head;
-        }
         static JsonNode Stat => State.Current["stat"];
         static string Pct(string k) { var v = Stat.Int(k, -1); return v < 0 ? "-" : v.ToString(); }
         public static JsonNode TimerOf(JsonNode key) => State.Current["timer"]?[key.Str("id")];
@@ -3229,8 +3208,8 @@ namespace MyDeck
         /// PC 상태 '전체' 버튼의 줄들
         public static List<(string name, string value)> StatRows() => new()
         {
-            ("출력", DevShort(State.Current.Str("output")) is var o && o != "" ? o : "-"),
-            ("입력", DevShort(State.Current.Str("input")) is var i && i != "" ? i : "-"),
+            ("출력", DevNames.Current(false) is var o && o != "" ? o : "-"),
+            ("입력", DevNames.Current(true) is var i && i != "" ? i : "-"),
             ("CPU", Pct("cpu") + "%" + (Stat.Int("cpuTemp", -1) > 0 ? $" {Pct("cpuTemp")}°" : "")),
             ("GPU", Stat.Int("gpu", -1) < 0 ? "-" : Pct("gpu") + "%" + (Stat.Int("gpuTemp", -1) >= 0 ? $" {Pct("gpuTemp")}°" : "")),
             ("RAM", Stat.Int("ram", -1) < 0 ? "-" : Pct("ram") + "%"),
@@ -3257,7 +3236,7 @@ namespace MyDeck
                 .Replace("{contrast}", N(con)).Replace("{sitevolume}", N(site)).Replace("{tilevolume}", N(tile)).Replace("{page}", page ?? "")
                 .Replace("{rgbnow}", State.Current.Str("rgbNow") is var rn && rn != "" ? rn : "-")
                 .Replace("{timer}", a.Str("type") == "timer" && label.Contains("{timer}") ? TimerText(key) : "-")
-                .Replace("{output}", DevShort(State.Current.Str("output"))).Replace("{input}", DevShort(State.Current.Str("input")))
+                .Replace("{output}", DevNames.Current(false)).Replace("{input}", DevNames.Current(true))
                 .Replace("{cpu}", Pct("cpu")).Replace("{gpu}", Pct("gpu")).Replace("{gputemp}", Pct("gpuTemp")).Replace("{cputemp}", Pct("cpuTemp"))
                 .Replace("{cpuclock}", Clock(Stat.Int("cpuMhz", -1))).Replace("{gpuclock}", Clock(Stat.Int("gpuClock", -1))).Replace("{ram}", Pct("ram"))
                 .Replace("{down}", Stats.Speed(Stat.Int("down", -1))).Replace("{up}", Stats.Speed(Stat.Int("up", -1)))

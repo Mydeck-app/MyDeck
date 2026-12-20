@@ -90,6 +90,18 @@ namespace MyDeck
     static class Log
     {
         static readonly object L = new object();
+        static readonly Dictionary<string, (DateTime at, int skipped)> _quiet = new();
+        /// 자주 되풀이되는 기록 (확장 다시 연결 등): 같은 key는 10분에 한 번만, 그 사이 몇 번 더 있었는지 붙여서
+        public static void Quiet(string key, string msg)
+        {
+            lock (_quiet)
+            {
+                if (_quiet.TryGetValue(key, out var q) && DateTime.Now - q.at < TimeSpan.FromMinutes(10)) { _quiet[key] = (q.at, q.skipped + 1); return; }
+                _quiet[key] = (DateTime.Now, 0);
+                if (q.skipped > 0) msg += $" (그 사이 {q.skipped}번 더)";
+            }
+            Write(msg);
+        }
         public static void Write(string msg)
         {
             try
@@ -196,7 +208,13 @@ namespace MyDeck
             if (File.Exists(Paths.Config))
             {
                 try { _cfg = JsonNode.Parse(File.ReadAllText(Paths.Config, Encoding.UTF8)) as JsonObject; }
-                catch (Exception e) { Log.Write("config 읽기 실패, 백업 후 새로 만듦: " + e.Message); File.Copy(Paths.Config, Paths.Config + ".broken", true); }
+                catch (Exception e) { Log.Write("config 읽기 실패: " + e.Message); }
+                if (_cfg?["settings"] is not JsonObject)
+                {
+                    // 깨진 설정(정전 · 강제 종료 등): 깨진 건 따로 두고, 가장 최근에 제대로 읽히는 백업으로 되살림 (없을 때만 기본 설정)
+                    try { File.Copy(Paths.Config, Paths.Config + ".broken", true); } catch { }
+                    _cfg = Recover();
+                }
                 if (_cfg?["pages"] is JsonArray) Backup("before-schema2");
                 if (_cfg?["settings"] is JsonObject s0 && !s0.Bool("sets1") && _cfg["profiles"] is JsonArray) Backup("before-sets");   // 프로필 묶음으로 옮기기 전 원본 보관   // 예전 구조 → 새 구조로 옮기기 전 원본 보관
             }
@@ -209,7 +227,10 @@ namespace MyDeck
                 Log.Write("기본 설정 생성");
             }
             else if (Model.Normalize(_cfg)) Write(Paths.Config, _cfg);
-            try { _tokens = JsonSerializer.Deserialize<Dictionary<string, JsonObject>>(File.ReadAllText(Paths.Tokens)); } catch { }
+            foreach (var f in new[] { Paths.Tokens, Paths.Tokens + ".tmp" })
+            {
+                try { _tokens = JsonSerializer.Deserialize<Dictionary<string, JsonObject>>(File.ReadAllText(f)); if (_tokens != null) break; } catch { }
+            }
             _tokens ??= new Dictionary<string, JsonObject>();
         }
 
@@ -226,12 +247,48 @@ namespace MyDeck
             catch { }
         }
 
+        /// 깨진 설정 대신 쓸 것: 저장 중이던 .tmp(다 써졌으면), 아니면 data\backups 의 최근 것부터. 다 안 되면 null(기본 설정)
+        static JsonObject Recover()
+        {
+            var cands = new List<string> { Paths.Config + ".tmp" };
+            try
+            {
+                var dir = Path.Combine(Paths.Data, "backups");
+                if (Directory.Exists(dir)) cands.AddRange(new DirectoryInfo(dir).GetFiles("config-*.json").OrderByDescending(f => f.LastWriteTime).Select(f => f.FullName));
+            }
+            catch { }
+            foreach (var f in cands)
+            {
+                try
+                {
+                    if (!File.Exists(f)) continue;
+                    if (JsonNode.Parse(File.ReadAllText(f, Encoding.UTF8)) is JsonObject o && o["settings"] is JsonObject)
+                    {
+                        Log.Write("설정 파일이 깨져서 되살림: " + Path.GetFileName(f));
+                        Write(Paths.Config, o);
+                        return o;
+                    }
+                }
+                catch { }
+            }
+            Log.Write("설정 파일이 깨졌고 되살릴 백업이 없어 기본 설정으로 (깨진 파일: config.json.broken)");
+            return null;
+        }
+
         DateTime _lastBackup = DateTime.MinValue;
 
-        static void Write(string path, JsonNode node)
+        static void Write(string path, JsonNode node) => WriteText(path, node.ToJsonString(J.Pretty));
+
+        /// 끝까지 디스크에 쓴 뒤 바꿔치기 (도중에 꺼져도 옛 파일이나 새 파일 중 하나는 온전히 남음)
+        public static void WriteText(string path, string text)
         {
             var tmp = path + ".tmp";
-            File.WriteAllText(tmp, node.ToJsonString(J.Pretty), new UTF8Encoding(false));
+            var bytes = new UTF8Encoding(false).GetBytes(text);
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                fs.Write(bytes, 0, bytes.Length);
+                fs.Flush(true);
+            }
             File.Move(tmp, path, true);
         }
 
@@ -320,13 +377,22 @@ namespace MyDeck
             return (true, ver);
         }
         public (int undo, int redo) History { get { lock (_lock) return (_undo.Count, _redo.Count); } }
+        /// 지금 설정과 되돌리기 · 다시하기 기록 (안 쓰는 그림 찾기용)
+        public List<string> AllJson() { lock (_lock) return _undo.Concat(_redo).Append(_cfg).Select(c => c.ToJsonString()).ToList(); }
 
         /// PC 창에서 바꾸는 작은 수정용
         public void Mutate(Action<JsonObject> f)
         {
-            var c = Get();
-            f(c);
-            Save(c, c.Int("version"));
+            // 그 사이 폰 등에서 먼저 저장했으면(충돌) 새 설정에 같은 수정을 다시 적용 (조용히 버려지지 않게)
+            for (int i = 0; i < 5; i++)
+            {
+                var c = Get();
+                f(c);
+                var (ok, _, err) = Save(c, c.Int("version"));
+                if (ok) return;
+                if (err != "conflict") { Log.Write("설정 저장 실패: " + err); return; }
+            }
+            Log.Write("설정 저장 실패: 계속 충돌");
         }
 
         public bool TokenValid(string t) { if (string.IsNullOrEmpty(t)) return false; lock (_lock) return _tokens.ContainsKey(t); }
@@ -337,7 +403,7 @@ namespace MyDeck
             lock (_lock)
             {
                 _tokens[t] = new JsonObject { ["created"] = DateTimeOffset.Now.ToUnixTimeSeconds(), ["ip"] = ip, ["ua"] = ua?.Length > 120 ? ua.Substring(0, 120) : ua };
-                File.WriteAllText(Paths.Tokens, JsonSerializer.Serialize(_tokens, J.Pretty));
+                SaveTokens();
             }
             return t;
         }
@@ -345,7 +411,7 @@ namespace MyDeck
         // ---------- 로그인한 기기 목록 (설정 › 연결) ----------
         DateTime _tokSavedAt;
         static string TokId(string t) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(t)))[..10].ToLowerInvariant();
-        void SaveTokens() { _tokSavedAt = DateTime.Now; File.WriteAllText(Paths.Tokens, JsonSerializer.Serialize(_tokens, J.Pretty)); }
+        void SaveTokens() { _tokSavedAt = DateTime.Now; WriteText(Paths.Tokens, JsonSerializer.Serialize(_tokens, J.Pretty)); }
         /// 요청이 올 때마다 마지막 접속 시각 (파일은 5분에 한 번만 씀)
         public void TouchToken(string t, string ip)
         {
@@ -402,7 +468,7 @@ namespace MyDeck
             lock (_lock)
             {
                 _tokens.Clear();
-                File.WriteAllText(Paths.Tokens, "{}");
+                WriteText(Paths.Tokens, "{}");
             }
             TokensCleared?.Invoke();
         }

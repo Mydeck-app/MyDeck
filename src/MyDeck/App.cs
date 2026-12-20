@@ -17,11 +17,11 @@ namespace MyDeck
         {
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             // CPU 온도 도우미 (관리자 권한으로 따로 실행됨, 창 없음)
-            if (args.Contains("--cpu-temp")) { Environment.Exit(CpuTempHelper.RunHelper()); return; }
+            // 관리자 권한 도우미 등록 (UAC로 켜짐). 도우미 본체는 Program Files의 MyDeckHelper.exe (AdminHelper 참고)
             if (args.Contains("--cpu-temp-setup")) { Environment.Exit(CpuTempHelper.Setup()); return; }
-            // 입력 도우미 (관리자 권한 창에도 마우스 · 키 입력)
-            if (args.Contains("--input-helper")) { Environment.Exit(InputHelper.RunHelper()); return; }
             if (args.Contains("--input-helper-setup")) { Environment.Exit(InputHelper.Setup()); return; }
+            // 예전 방식으로 등록된 작업이 이 파일을 관리자 권한으로 켠 경우: 아무것도 안 함 (다시 등록하면 새 방식으로 바뀜)
+            if (args.Contains("--cpu-temp") || args.Contains("--input-helper")) { Environment.Exit(0); return; }
             using var mutex = new Mutex(true, "MyDeck.SingleInstance", out bool first);
             using var showEvt = new EventWaitHandle(false, EventResetMode.AutoReset, "MyDeck.Show");
             if (!first) { showEvt.Set(); return; }   // 이미 켜져 있으면 그 창을 보여주고 끝
@@ -82,6 +82,7 @@ namespace MyDeck
             bool firstRun = !File.Exists(Paths.Config);
             new Store();
             Icons.Load();
+            IconSweep.Start();
             State.Start();
             Audio.StartMicWatch();
             // 메모리 기록 (누수 찾기, 30분마다): 전체 · .NET · 핸들

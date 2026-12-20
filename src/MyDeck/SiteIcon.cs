@@ -15,6 +15,22 @@ namespace MyDeck
     static class SiteIcon
     {
         static readonly HttpClient Http = MakeClient();
+        /// 공개 주소로만 나가는 HttpClient (집 안 기기 · 이 PC로는 연결 안 함: 다시 연결하는 주소 · 넘겨주기까지 매번 확인)
+        public static HttpClient PublicClient(TimeSpan timeout)
+        {
+            var h = new SocketsHttpHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 5, ConnectCallback = PublicOnly };
+            var c = new HttpClient(h) { Timeout = timeout };
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36");
+            return c;
+        }
+        static async System.Threading.Tasks.ValueTask<Stream> PublicOnly(SocketsHttpConnectionContext ctx, System.Threading.CancellationToken ct)
+        {
+            var addrs = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct);
+            var ip = addrs.FirstOrDefault(a => !IsPrivate(a)) ?? throw new HttpRequestException("내부 주소");
+            var s = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try { await s.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), ct); return new NetworkStream(s, true); }
+            catch { s.Dispose(); throw; }
+        }
         static HttpClient MakeClient()
         {
             var h = new SocketsHttpHandler
@@ -35,14 +51,14 @@ namespace MyDeck
             c.DefaultRequestHeaders.AcceptLanguage.ParseAdd("ko-KR,ko;q=0.9,en;q=0.8");
             return c;
         }
-        static bool IsPrivate(IPAddress a)
+        internal static bool IsPrivate(IPAddress a)
         {
             if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
-            if (IPAddress.IsLoopback(a) || a.IsIPv6LinkLocal || a.IsIPv6SiteLocal || a.IsIPv6UniqueLocal) return true;
+            if (IPAddress.IsLoopback(a) || a.IsIPv6LinkLocal || a.IsIPv6SiteLocal || a.IsIPv6UniqueLocal || a.IsIPv6Multicast || a.Equals(IPAddress.IPv6Any)) return true;
             if (a.AddressFamily != AddressFamily.InterNetwork) return false;
             var b = a.GetAddressBytes();
             return b[0] == 10 || b[0] == 127 || b[0] == 0 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168)
-                || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
+                || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || b[0] >= 224;
         }
 
         static readonly Dictionary<string, string> Cache = new();

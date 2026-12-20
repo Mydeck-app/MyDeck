@@ -32,6 +32,7 @@ namespace MyDeck
             catch { ctx.Response.StatusCode = 500; ctx.Response.Close(); return; }
             if (Interlocked.Increment(ref _socks) == 1) Log.Write("트랙패드 연결됨");
             var buf = new byte[4096];
+            var whole = new MemoryStream(); bool tooBig = false;   // 한 메시지가 여러 조각으로 올 때 모음 (다시 연결할 때 몰린 움직임 · 긴 글)
             bool l = false, r = false, m = false;   // 이 연결이 누르고 있는 버튼 (끊기면 떼 줌)
             var sendLock = new SemaphoreSlim(1, 1);
             int[] want = null; var wantSig = new SemaphoreSlim(0); bool shotLogged = false;
@@ -147,8 +148,13 @@ namespace MyDeck
                 {
                     var res = await ws.ReceiveAsync(buf, CancellationToken.None);
                     if (res.MessageType == WebSocketMessageType.Close) break;
-                    if (!res.EndOfMessage) continue;   // 짧은 메시지만 씀
-                    foreach (var line in Encoding.ASCII.GetString(buf, 0, res.Count).Split('\n'))
+                    if (!tooBig) whole.Write(buf, 0, res.Count);
+                    if (whole.Length > 1 << 20) { tooBig = true; whole.SetLength(0); }   // 1MB 넘는 건 버림
+                    if (!res.EndOfMessage) continue;
+                    if (tooBig) { tooBig = false; continue; }
+                    var text = Encoding.ASCII.GetString(whole.GetBuffer(), 0, (int)whole.Length);
+                    whole.SetLength(0);
+                    foreach (var line in text.Split('\n'))
                     {
                         var p = line.Split(',');
                         if (p.Length < 1 || p[0] == "") continue;
@@ -226,7 +232,7 @@ namespace MyDeck
         /// 망 속도 맞추기: 보낸 장마다 폰이 답(a)을 보냄. 답이 오는 데 걸린 시간이 가장 짧을 때보다 계속 길어지면 망이 밀리는 것 →
         /// 실제로 받은 양(초당 비트)에 맞춰 비트레이트를 낮춤. 안 밀리면 조금씩 올림. 비트레이트로 크기(해상도 단계)와 JPEG 화질도 정함
         /// 와이파이는 가끔 튀므로 한 번 늦은 건 무시하고, 키 프레임(큰 장)은 재지 않음
-        sealed class Flow
+        internal sealed class Flow
         {
             readonly object _lk = new();
             readonly System.Collections.Generic.Queue<(long t, int b, bool k)> _sent = new();

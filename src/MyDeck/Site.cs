@@ -29,7 +29,7 @@ namespace MyDeck
             catch { ctx.Response.StatusCode = 500; ctx.Response.Close(); return; }
             var id = Guid.NewGuid();
             Socks[id] = ws;
-            Log.Write("사이트 볼륨 확장 연결됨");
+            Log.Quiet("site", "사이트 볼륨 확장 연결됨");
             var buf = new byte[64 * 1024];
             try
             {
@@ -66,7 +66,37 @@ namespace MyDeck
             }
         }
 
-        public static JsonObject Snapshot() { lock (L) return Socks.IsEmpty || _sites == null ? null : (JsonObject)_sites.DeepClone(); }
+        /// 일반 탭만
+        static JsonObject Tabs() { lock (L) return Socks.IsEmpty || _sites == null ? null : (JsonObject)_sites.DeepClone(); }
+
+        /// 일반 탭 + 멀티뷰에 켜진 칸
+        public static JsonObject Snapshot() => Merge(Tabs(), Mv.Current()?["tiles"] as JsonArray);
+
+        /// 멀티뷰 칸이 그 사이트 방송인지. 칸에 platform이 없으면(예전 확장) 치지직 · 숲 어느 쪽인지 몰라 둘 다로 봄
+        internal static bool IsTile(JsonObject t, string site)
+        {
+            if (t == null || t.Bool("parked") || t.Str("live") == "CLOSE" || t.Int("vol", -1) < 0) return false;
+            if (site == "all" || site == "") return true;
+            var p = t.Str("platform");
+            return p != "" ? p == site : site != "youtube";
+        }
+
+        /// 일반 탭이 있으면 그 볼륨, 없으면 멀티뷰 칸 볼륨 (소리 나는 칸 먼저)
+        internal static JsonObject Merge(JsonObject sites, JsonArray tiles)
+        {
+            if (tiles == null) return sites;
+            foreach (var n in Names)
+            {
+                var mine = tiles.OfType<JsonObject>().Where(t => IsTile(t, n)).ToList();
+                if (mine.Count == 0) continue;
+                sites ??= new JsonObject();
+                int tabs = sites[n].Int("tabs", 0);
+                var pick = mine.FirstOrDefault(t => !t.Bool("muted")) ?? mine[0];
+                if (tabs == 0) sites[n] = new JsonObject { ["tabs"] = mine.Count, ["vol"] = pick.Int("vol"), ["muted"] = pick.Bool("muted") };
+                else sites[n]["tabs"] = tabs + mine.Count;
+            }
+            return sites;
+        }
 
         /// 그 사이트 탭이 열려 있는지 (all: 하나라도)
         public static bool Has(string site)
@@ -96,8 +126,9 @@ namespace MyDeck
         /// mode: set(value) / up / down / mute(전환)
         public static string Command(string site, string mode, int amount, int value = -1)
         {
-            if (Socks.IsEmpty) throw new Exception("멀티뷰 확장 연결 안 됨 · 크롬 확장에서 새로고침");
-            if (!Has(site)) throw new Exception($"{Label(site)} 탭 없음");
+            if (Socks.IsEmpty && !Mv.Connected) throw new Exception("멀티뷰 확장 연결 안 됨 · 크롬 확장에서 새로고침");
+            if (!Has(site)) throw new Exception($"{Label(site)} 방송 없음");
+            bool muted = Muted(site);
             int cur = Math.Max(0, Vol(site));
             int v = mode switch
             {
@@ -107,6 +138,12 @@ namespace MyDeck
                 _ => -1,
             };
             if (v >= 0) v = Math.Clamp(v, 0, 100);
+            // 멀티뷰 칸
+            foreach (var t in ((Mv.Current()?["tiles"] as JsonArray)?.OfType<JsonObject>().Where(t => IsTile(t, site)) ?? Enumerable.Empty<JsonObject>()).ToList())
+            {
+                if (v >= 0) Mv.Send(new JsonObject { ["cmd"] = "vol", ["slot"] = t.Int("slot"), ["value"] = v });
+                else if (t.Bool("muted") == muted) Mv.Send(new JsonObject { ["cmd"] = "mute", ["slot"] = t.Int("slot") });
+            }
             // 화면 표시가 바로 따라오도록 미리 반영
             lock (L)
             {
